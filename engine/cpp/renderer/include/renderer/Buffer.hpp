@@ -14,6 +14,10 @@ class RenderDevice;
 /// handful of uses every backend supports the same way — anything more
 /// exotic goes through the escape hatch on the concrete RenderDevice,
 /// not through this enum (see RenderDevice.hpp's class comment).
+///
+/// TransferDst is what RenderDevice::UploadBuffer() and CopyBuffer() need on the buffer they
+/// write to, TransferSrc what CopyBuffer() needs on the buffer it reads from; a buffer that is
+/// only ever written with Buffer::Write() needs neither.
 enum class BufferUsage : std::uint32_t {
     None = 0,
     VertexBuffer = 1u << 0,
@@ -33,13 +37,15 @@ constexpr bool HasFlag(BufferUsage value, BufferUsage flag) noexcept
     return (static_cast<std::uint32_t>(value) & static_cast<std::uint32_t>(flag)) != 0;
 }
 
-/// Where a buffer's memory should live: left device-local for the GPU
-/// to read fastest (CPU writes would go through a staging buffer, not
-/// modeled yet), or made host-visible for direct CPU access in one
-/// direction or the other.
+/// Where a buffer's memory should live: device-local for the GPU to read fastest, or host-visible
+/// for direct CPU access in one direction or the other.
 enum class BufferMemoryUsage {
+    /// Device-local; the CPU cannot touch it (Buffer::Write()/Read() return Unsupported). Fill it
+    /// with RenderDevice::UploadBuffer() (CPU data, through a staging buffer) or CopyBuffer()
+    /// (from another buffer) - the buffer needs BufferUsage::TransferDst for that. This is where
+    /// static vertex/index data belongs.
     GpuOnly,
-    CpuToGpu, ///< Host-visible, optimized for sequential CPU writes (uploads).
+    CpuToGpu, ///< Host-visible, optimized for sequential CPU writes (per-frame data).
     GpuToCpu, ///< Host-visible, optimized for CPU reads (readback).
 };
 
@@ -82,11 +88,20 @@ public:
 
     /// Copies `size` bytes from `data` into the buffer at byte `offset`. Only valid for
     /// host-visible buffers (BufferMemoryUsage::CpuToGpu / GpuToCpu); a GpuOnly buffer
-    /// returns RenderErrorCode::Unsupported. The range must lie inside the buffer. The caller
-    /// must make sure the GPU is not still reading the range (write before the frame that
-    /// uses it, or double-buffer) - there is no staging or synchronization here.
+    /// returns RenderErrorCode::Unsupported (use RenderDevice::UploadBuffer()). The range must lie
+    /// inside the buffer. The caller must make sure the GPU is not still reading the range (write
+    /// before the frame that uses it, or double-buffer) - there is no staging or synchronization
+    /// here.
     [[nodiscard]] std::expected<void, RenderError>
     Write(const void* data, std::size_t size, std::size_t offset = 0) noexcept;
+
+    /// Copies `size` bytes starting at byte `offset` out of the buffer into `data`. Same rules as
+    /// Write(): host-visible buffers only (GpuOnly returns Unsupported - copy it into a GpuToCpu
+    /// buffer with RenderDevice::CopyBuffer() first), range inside the buffer, and the GPU must be
+    /// done writing the range (UploadBuffer()/CopyBuffer() return only after the copy finished, a
+    /// frame's results are there once its fence has signaled / after WaitIdle()).
+    [[nodiscard]] std::expected<void, RenderError>
+    Read(void* data, std::size_t size, std::size_t offset = 0) const noexcept;
 
     /// Backend-owned opaque resource pointer. Not for general use — it
     /// exists so a concrete backend's own APIs (e.g. a Vulkan command

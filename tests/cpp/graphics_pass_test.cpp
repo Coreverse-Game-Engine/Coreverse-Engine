@@ -267,30 +267,32 @@ struct Scene {
         }
         sync = std::move(*syncResult);
 
+        // Static geometry lives in device-local memory and is filled through the staging path
+        // (UploadBuffer returns once the copy is done, so the very first frame can draw from it).
         renderer::BufferDesc vertexDesc{};
         vertexDesc.size = sizeof(kCubeVertices);
-        vertexDesc.usage = renderer::BufferUsage::VertexBuffer;
-        vertexDesc.memoryUsage = renderer::BufferMemoryUsage::CpuToGpu;
+        vertexDesc.usage = renderer::BufferUsage::VertexBuffer | renderer::BufferUsage::TransferDst;
+        vertexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
         auto vertexResult = device->CreateBuffer(vertexDesc);
         if (!vertexResult) {
             return Fail("CreateBuffer (vertex) failed", vertexResult.error());
         }
         vertexBuffer = std::move(*vertexResult);
-        if (auto written = vertexBuffer.Write(kCubeVertices, sizeof(kCubeVertices)); !written) {
-            return Fail("Buffer::Write (vertex) failed", written.error());
+        if (auto uploaded = device->UploadBuffer(vertexBuffer, kCubeVertices, sizeof(kCubeVertices)); !uploaded) {
+            return Fail("UploadBuffer (vertex) failed", uploaded.error());
         }
 
         renderer::BufferDesc indexDesc{};
         indexDesc.size = sizeof(kCubeIndices);
-        indexDesc.usage = renderer::BufferUsage::IndexBuffer;
-        indexDesc.memoryUsage = renderer::BufferMemoryUsage::CpuToGpu;
+        indexDesc.usage = renderer::BufferUsage::IndexBuffer | renderer::BufferUsage::TransferDst;
+        indexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
         auto indexResult = device->CreateBuffer(indexDesc);
         if (!indexResult) {
             return Fail("CreateBuffer (index) failed", indexResult.error());
         }
         indexBuffer = std::move(*indexResult);
-        if (auto written = indexBuffer.Write(kCubeIndices, sizeof(kCubeIndices)); !written) {
-            return Fail("Buffer::Write (index) failed", written.error());
+        if (auto uploaded = device->UploadBuffer(indexBuffer, kCubeIndices, sizeof(kCubeIndices)); !uploaded) {
+            return Fail("UploadBuffer (index) failed", uploaded.error());
         }
 
         // The built-in shader module through the loader (no reader: built-in only; the VFS/file
@@ -490,10 +492,27 @@ bool CheckMisuse(Scene& scene)
         r || r.error().code != renderer::RenderErrorCode::Unsupported) {
         return Fail("Buffer::Write on a GpuOnly buffer must fail with Unsupported");
     }
-    if (scene.vertexBuffer.Write(zeros, sizeof(zeros), sizeof(kCubeVertices))) {
+    // Created without TransferDst: the staging path must refuse it with a message, not leave it to
+    // the validation layer (buffer_upload_test covers the rest of UploadBuffer's contract).
+    if (scene.device->UploadBuffer(*gpuBuffer, zeros, sizeof(zeros))) {
+        return Fail("UploadBuffer to a buffer without TransferDst unexpectedly succeeded");
+    }
+    // The scene's own buffers are GpuOnly now, so the Write() bounds checks need a host-visible one.
+    renderer::BufferDesc hostDesc{};
+    hostDesc.size = 64;
+    hostDesc.usage = renderer::BufferUsage::VertexBuffer;
+    hostDesc.memoryUsage = renderer::BufferMemoryUsage::CpuToGpu;
+    auto hostBuffer = scene.device->CreateBuffer(hostDesc);
+    if (!hostBuffer) {
+        return Fail("CreateBuffer (CpuToGpu) failed", hostBuffer.error());
+    }
+    if (!hostBuffer->Write(zeros, sizeof(zeros))) {
+        return Fail("Buffer::Write into a CpuToGpu buffer failed");
+    }
+    if (hostBuffer->Write(zeros, sizeof(zeros), 64)) {
         return Fail("Buffer::Write past the end of the buffer unexpectedly succeeded");
     }
-    if (scene.vertexBuffer.Write(nullptr, 4)) {
+    if (hostBuffer->Write(nullptr, 4)) {
         return Fail("Buffer::Write(nullptr) unexpectedly succeeded");
     }
     if (renderer::Buffer{}.Write(zeros, 4)) {

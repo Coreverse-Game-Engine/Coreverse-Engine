@@ -368,30 +368,35 @@ void ViewportRenderer::simulateDeviceLoss() noexcept
 
 std::expected<void, QString> ViewportRenderer::createSceneResources()
 {
+    // Static geometry: device-local buffers, filled through the staging path. UploadBuffer()
+    // returns once the copy has finished on the GPU, so the first frame can already draw from them.
     renderer::BufferDesc vertexDesc{};
     vertexDesc.size = sizeof(renderer::kCubeVertices);
-    vertexDesc.usage = renderer::BufferUsage::VertexBuffer;
-    vertexDesc.memoryUsage = renderer::BufferMemoryUsage::CpuToGpu;
+    vertexDesc.usage = renderer::BufferUsage::VertexBuffer | renderer::BufferUsage::TransferDst;
+    vertexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
     auto vertexBuffer = m_device->CreateBuffer(vertexDesc);
     if (!vertexBuffer) {
         return std::unexpected(QStringLiteral("vertex buffer: %1").arg(ToQString(vertexBuffer.error())));
     }
     m_vertexBuffer = std::move(*vertexBuffer);
-    if (auto written = m_vertexBuffer.Write(renderer::kCubeVertices, sizeof(renderer::kCubeVertices)); !written) {
-        return std::unexpected(QStringLiteral("vertex buffer upload: %1").arg(ToQString(written.error())));
+    if (auto uploaded =
+            m_device->UploadBuffer(m_vertexBuffer, renderer::kCubeVertices, sizeof(renderer::kCubeVertices));
+        !uploaded) {
+        return std::unexpected(QStringLiteral("vertex buffer upload: %1").arg(ToQString(uploaded.error())));
     }
 
     renderer::BufferDesc indexDesc{};
     indexDesc.size = sizeof(renderer::kCubeIndices);
-    indexDesc.usage = renderer::BufferUsage::IndexBuffer;
-    indexDesc.memoryUsage = renderer::BufferMemoryUsage::CpuToGpu;
+    indexDesc.usage = renderer::BufferUsage::IndexBuffer | renderer::BufferUsage::TransferDst;
+    indexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
     auto indexBuffer = m_device->CreateBuffer(indexDesc);
     if (!indexBuffer) {
         return std::unexpected(QStringLiteral("index buffer: %1").arg(ToQString(indexBuffer.error())));
     }
     m_indexBuffer = std::move(*indexBuffer);
-    if (auto written = m_indexBuffer.Write(renderer::kCubeIndices, sizeof(renderer::kCubeIndices)); !written) {
-        return std::unexpected(QStringLiteral("index buffer upload: %1").arg(ToQString(written.error())));
+    if (auto uploaded = m_device->UploadBuffer(m_indexBuffer, renderer::kCubeIndices, sizeof(renderer::kCubeIndices));
+        !uploaded) {
+        return std::unexpected(QStringLiteral("index buffer upload: %1").arg(ToQString(uploaded.error())));
     }
 
     // Built-in shader only for now: the editor has no project (and so no VFS) when it starts.

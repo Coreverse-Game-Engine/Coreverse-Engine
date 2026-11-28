@@ -85,6 +85,13 @@ public:
 
     [[nodiscard]] std::expected<Buffer, RenderError> CreateBuffer(const BufferDesc& desc) noexcept override;
 
+    [[nodiscard]] std::expected<void, RenderError>
+    UploadBuffer(const Buffer& dst, const void* data, std::size_t size, std::size_t dstOffset) noexcept override;
+
+    [[nodiscard]] std::expected<void, RenderError> CopyBuffer(
+        const Buffer& src, const Buffer& dst, std::size_t size, std::size_t srcOffset, std::size_t dstOffset
+    ) noexcept override;
+
     [[nodiscard]] std::expected<ShaderModule, RenderError>
     CreateShaderModule(std::span<const std::uint32_t> spirv) noexcept override;
 
@@ -146,6 +153,8 @@ protected:
     void ReleaseShaderModule(void* nativeHandle) noexcept override;
     std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept override;
+    std::expected<void, RenderError>
+    ReadBufferData(void* bufferHandle, void* data, std::size_t size, std::size_t offset) noexcept override;
     void ReleaseSurface(void* nativeHandle) noexcept override;
     void ReleaseSwapchain(void* nativeHandle) noexcept override;
     void ReleaseFrameSync(void* nativeHandle) noexcept override;
@@ -206,6 +215,13 @@ private:
     [[nodiscard]] std::expected<void, RenderError> CreateAllocator();
     [[nodiscard]] std::expected<void, RenderError> CreateCommandPool();
 
+    // --- UploadBuffer()/CopyBuffer(): one command buffer + fence + a growing staging buffer,
+    // created on first use, used one synchronous submit at a time. ---
+    [[nodiscard]] std::expected<void, RenderError> BeginUploadCommands() noexcept;
+    [[nodiscard]] std::expected<void, RenderError> EndUploadCommandsAndWait() noexcept;
+    [[nodiscard]] std::expected<void, RenderError> EnsureStagingBuffer(std::size_t wanted) noexcept;
+    void DestroyUploadResources() noexcept;
+
     static bool ValidationLayersRequestedAndSupported();
 
     VkInstance m_instance = VK_NULL_HANDLE;
@@ -223,6 +239,21 @@ private:
     /// feature, and CreateLogicalDevice() enabled it. The graphics pass needs it; ClearColor()
     /// and everything else work without.
     bool m_dynamicRendering = false;
+
+    /// Barriers are recorded with Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); otherwise
+    /// with the legacy vkCmdPipelineBarrier - same stages, same accesses. True when the device
+    /// reports 1.3 and the feature and CreateLogicalDevice() enabled it, unless the environment
+    /// variable CV_RENDERER_LEGACY_BARRIERS=1 asks for the legacy path (so the fallback, which only
+    /// pre-1.3 devices take, stays under test on a 1.3 driver).
+    bool m_synchronization2 = false;
+
+    // Upload path (see BeginUploadCommands()); all null/0 until the first UploadBuffer()/CopyBuffer().
+    VkCommandBuffer m_uploadCommandBuffer = VK_NULL_HANDLE; ///< From m_commandPool; freed with the pool.
+    VkFence m_uploadFence = VK_NULL_HANDLE;
+    VkBuffer m_stagingBuffer = VK_NULL_HANDLE; ///< Host-visible TRANSFER_SRC, grows up to kMaxStagingBytes.
+    VmaAllocation m_stagingAllocation = VK_NULL_HANDLE;
+    void* m_stagingMapped = nullptr;
+    std::size_t m_stagingCapacity = 0;
 
     /// Set by SimulateDeviceLossForTesting(): frame-level calls then fail with DeviceLost.
     std::atomic<bool> m_deviceLostSimulated{false};

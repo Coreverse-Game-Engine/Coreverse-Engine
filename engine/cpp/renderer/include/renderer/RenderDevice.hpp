@@ -136,6 +136,30 @@ public:
     /// other device-owned resource.
     [[nodiscard]] virtual std::expected<Buffer, RenderError> CreateBuffer(const BufferDesc& desc) noexcept = 0;
 
+    /// Copies `size` bytes from CPU memory into `dst` at byte `dstOffset`, on the GPU, through an
+    /// internal staging buffer: the way to fill a GpuOnly buffer (`dst` needs BufferUsage::TransferDst).
+    /// Large uploads are split into staging-sized chunks transparently.
+    ///
+    /// Synchronous: it returns once the copy has finished on the GPU and the data is visible to
+    /// everything submitted afterwards, so `data` may be freed or reused immediately and the buffer
+    /// can be drawn from in the very next frame. That makes it the right call for loading time
+    /// (meshes, constant tables) and the wrong one inside a frame - it stalls the calling thread
+    /// for the duration of a GPU round trip. The caller must make sure the GPU is not still
+    /// reading the destination range (same rule as Buffer::Write()). Like every call on this
+    /// device it must come from the thread that drives the device. An empty upload (size 0) is a
+    /// no-op; a range outside the buffer, a missing TransferDst, a null `data`, or a buffer of
+    /// another device is an error.
+    [[nodiscard]] virtual std::expected<void, RenderError>
+    UploadBuffer(const Buffer& dst, const void* data, std::size_t size, std::size_t dstOffset = 0) noexcept = 0;
+
+    /// Copies `size` bytes from `src` (needs BufferUsage::TransferSrc) to `dst` (needs TransferDst)
+    /// on the GPU. Same synchronous contract as UploadBuffer(). Ranges inside the same buffer must
+    /// not overlap. Typical use: read back a GpuOnly buffer by copying it into a GpuToCpu buffer and
+    /// calling Buffer::Read() on that.
+    [[nodiscard]] virtual std::expected<void, RenderError> CopyBuffer(
+        const Buffer& src, const Buffer& dst, std::size_t size, std::size_t srcOffset = 0, std::size_t dstOffset = 0
+    ) noexcept = 0;
+
     /// Creates a shader module from SPIR-V words (the Vulkan backend; other backends will take
     /// their own bytecode format here). The renderer checks the header (magic number, minimum size)
     /// and walks the instruction stream to learn the module's entry points - a malformed stream is
@@ -265,6 +289,12 @@ protected:
         return ShaderModule(device, nativeHandle);
     }
 
+    /// The device that created `buffer` (nullptr for an empty buffer); see DeviceOf(ShaderModule).
+    static const RenderDevice* DeviceOf(const Buffer& buffer) noexcept
+    {
+        return buffer.m_device;
+    }
+
     /// The device that created `module` (nullptr for an empty module), so a backend can reject a
     /// module that belongs to another device before touching its native handle.
     static const RenderDevice* DeviceOf(const ShaderModule& module) noexcept
@@ -288,6 +318,10 @@ protected:
     /// Backs Buffer::Write() (bounds are already checked there).
     virtual std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept = 0;
+
+    /// Backs Buffer::Read() (bounds are already checked there).
+    virtual std::expected<void, RenderError>
+    ReadBufferData(void* bufferHandle, void* data, std::size_t size, std::size_t offset) noexcept = 0;
 
     /// Same contract as ReleaseBuffer(), for Surface — called only by
     /// Surface's destructor/move-assignment.

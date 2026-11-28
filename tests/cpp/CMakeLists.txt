@@ -126,6 +126,15 @@ if(BUILD_RENDERER)
     add_test(NAME shader_loader_test COMMAND shader_loader_test)
     set_tests_properties(shader_loader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
+    # Renderer M3 proof: RenderDevice::UploadBuffer()/CopyBuffer() and Buffer::Read() -- a
+    # GpuOnly buffer filled through the staging buffer and read back byte for byte
+    # (offsets, many small uploads, staging growth, an upload larger than the staging
+    # maximum), every misuse refused with an error, DeviceLost after a simulated loss.
+    add_executable(buffer_upload_test buffer_upload_test.cpp)
+    target_link_libraries(buffer_upload_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME buffer_upload_test COMMAND buffer_upload_test)
+    set_tests_properties(buffer_upload_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
     # Renderer M2 proof: the same loader behind renderer_vfs::MakeVfsShaderReader()
     # against the real Rust VFS (Development mode, temporary project) -- the
     # shader file under Assets/shaders wins over the built-in copy, bad files
@@ -207,6 +216,19 @@ if(BUILD_RENDERER)
     endif()
     add_test(NAME graphics_pass_test COMMAND graphics_pass_test)
     set_tests_properties(graphics_pass_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
+    # Renderer M3 proof: the legacy barrier path. The renderer records its barriers with
+    # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
+    # feature takes the legacy vkCmdPipelineBarrier path, which a 1.3 driver would never
+    # exercise on its own. CV_RENDERER_LEGACY_BARRIERS=1 forces it, so the same three
+    # executables that cover every barrier site (uploads, ClearColor, the graphics pass)
+    # run once more through the fallback.
+    foreach(legacy_barrier_test buffer_upload_test frame_sync_test graphics_pass_test)
+        add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
+        set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
+                ${CV_GPU_TEST_PROPERTIES}
+                ENVIRONMENT "CV_RENDERER_LEGACY_BARRIERS=1")
+    endforeach()
 
     # Phase 5 (Wayland milestone) proof: the same single-shot render loop as
     # render_loop_test.cpp above, but through a real wl_surface instead of

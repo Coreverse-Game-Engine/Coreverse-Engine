@@ -49,6 +49,22 @@ std::expected<void, RenderError> Buffer::Write(const void* data, std::size_t siz
     return m_device->WriteBufferData(m_nativeHandle, data, size, offset);
 }
 
+std::expected<void, RenderError> Buffer::Read(void* data, std::size_t size, std::size_t offset) const noexcept
+{
+    if (!IsValid()) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, "Buffer::Read on an invalid Buffer"});
+    }
+    if (data == nullptr || offset > m_size || size > m_size - offset) {
+        return std::unexpected(
+            RenderError{RenderErrorCode::InitializationFailed, "Buffer::Read range is out of bounds"}
+        );
+    }
+    if (size == 0) {
+        return {};
+    }
+    return m_device->ReadBufferData(m_nativeHandle, data, size, offset);
+}
+
 void Buffer::Release() noexcept
 {
     if (m_nativeHandle != nullptr && m_device != nullptr) {
