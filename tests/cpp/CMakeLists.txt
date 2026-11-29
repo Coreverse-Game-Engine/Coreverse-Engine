@@ -302,3 +302,21 @@ if(BUILD_RENDERER)
     endif()
 
 endif()
+
+# ------------------------------------------------------------------
+# Environment of the GPU tests: find the vcpkg validation layer, keep OBS's
+# implicit Vulkan layer out (see cmake/VulkanValidationLayer.cmake). Runs last so
+# it covers every test defined above.
+# ------------------------------------------------------------------
+include(VulkanValidationLayer)
+cv_vulkan_test_environment(CV_VULKAN_TEST_ENVIRONMENT)
+get_property(_cv_all_tests DIRECTORY PROPERTY TESTS)
+foreach(_cv_test IN LISTS _cv_all_tests)
+    get_test_property(${_cv_test} LABELS _cv_labels)
+    if(_cv_labels MATCHES "(^|;)gpu(;|$)")
+        set_property(TEST ${_cv_test} APPEND PROPERTY ENVIRONMENT ${CV_VULKAN_TEST_ENVIRONMENT})
+    endif()
+endforeach()
+unset(_cv_all_tests)
+unset(_cv_test)
+unset(_cv_labels)

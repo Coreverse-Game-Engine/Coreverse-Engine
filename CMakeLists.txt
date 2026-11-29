@@ -71,6 +71,23 @@ if(CMAKE_GENERATOR MATCHES "Ninja")
         add_compile_options(-fdiagnostics-color=always)
     endif()
 endif()
+
+# ------------------------------------------------------------------
+# C++ exceptions on the MSVC-style command line (cl.exe and clang-cl).
+# CMake's default CMAKE_CXX_FLAGS carry /EHsc, but a -DCMAKE_CXX_FLAGS=... on the
+# command line REPLACES those defaults, and clang-cl then compiles with exceptions
+# off ("cannot use 'try' with exceptions disabled"). The engine's C++ code uses
+# exceptions at the FFI boundary (ffi-cpp Window.cpp), so request them explicitly.
+# ------------------------------------------------------------------
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+endif()
+
+# ------------------------------------------------------------------
+# Optional sanitizers: -DCV_SANITIZE=address / undefined (see cmake/Sanitizers.cmake)
+# ------------------------------------------------------------------
+include(Sanitizers)
+
 include(Ccache)
 
 # ------------------------------------------------------------------

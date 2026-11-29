@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Run each CTest-registered native executable under LLDB, serially."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+EXIT_RE = re.compile(r"Process\s+\d+\s+exited\s+with\s+status\s*=\s*(-?\d+)", re.IGNORECASE)
+
+
+def properties_to_dict(properties: Any) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    if isinstance(properties, dict):
+        return properties
+    if isinstance(properties, list):
+        for item in properties:
+            if isinstance(item, dict) and "name" in item:
+                result[str(item["name"])] = item.get("value")
+    return result
+
+
+def environment_items(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return value.split(";") if value else []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
+def truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().upper() in {"1", "ON", "TRUE", "YES"}
+
+
+def as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def as_int_set(value: Any) -> set[int]:
+    if value is None:
+        return set()
+    values = value if isinstance(value, list) else [value]
+    result: set[int] = set()
+    for item in values:
+        try:
+            result.add(int(item))
+        except (TypeError, ValueError):
+            pass
+    return result
+
+
+def resolve_executable(command_value: str, build_dir: Path) -> Path:
+    candidate = Path(command_value)
+    if candidate.is_absolute():
+        return candidate.resolve()
+
+    # CMake target commands are normally absolute, but preserve a fallback for
+    # relative paths and Windows executables emitted without their suffix.
+    names = [candidate.name]
+    if candidate.suffix.lower() != ".exe":
+        names.append(candidate.name + ".exe")
+    roots = [build_dir, build_dir / "bin", build_dir / "bin" / "RelWithDebInfo"]
+    for base in roots:
+        for name in names:
+            path = (base / candidate.parent / name).resolve()
+            if path.is_file():
+                return path
+    return (build_dir / candidate).resolve()
+
+
+def default_working_directory(test_name: str, build_dir: Path) -> Path:
+    # CTest uses the CMAKE_CURRENT_BINARY_DIR of the directory that called
+    # add_test() when WORKING_DIRECTORY was not explicitly set.
+    if test_name == "coreverse_runtime_headless":
+        return (build_dir / "engine" / "cpp" / "runtime").resolve()
+    return (build_dir / "tests" / "cpp").resolve()
+
+
+def process_exit_code(output: str) -> int | None:
+    matches = EXIT_RE.findall(output)
+    if matches:
+        try:
+            return int(matches[-1])
+        except ValueError:
+            return None
+    return None
+
+
+# A crash of lldb-server itself (not of the program under test) prints a stack
+# trace of lldb-server.exe frames and loses the connection to the debuggee.
+LLDB_SERVER_CRASH_RE = re.compile(r"lldb-server\.exe\+0x", re.IGNORECASE)
+
+
+def debugger_infrastructure_crashed(output: str) -> bool:
+    return bool(LLDB_SERVER_CRASH_RE.search(output)) and (
+        "PLEASE submit a bug report" in output or "lost connection" in output
+    )
+
+
+def run_without_debugger(
+    executable: Path, arguments: list[str], working_dir: Path, env: dict[str, str], timeout_seconds: int
+) -> tuple[int | None, str]:
+    """Plain run of the same executable, used only after lldb-server itself crashed."""
+    try:
+        completed = subprocess.run(
+            [str(executable), *arguments],
+            cwd=str(working_dir),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_seconds,
+            check=False,
+        )
+        return completed.returncode, completed.stdout or ""
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {timeout_seconds}s\n"
+    except OSError as exc:
+        return None, f"could not launch: {exc}\n"
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        print("Usage: python run_ctest_under_lldb.py <build-dir> <ctest-json> <log-file>")
+        return 2
+
+    build_dir = Path(sys.argv[1]).resolve()
+    json_path = Path(sys.argv[2]).resolve()
+    log_path = Path(sys.argv[3]).resolve()
+    lldb = shutil.which("lldb.exe") or shutil.which("lldb")
+    if not lldb:
+        print("ERROR: lldb.exe was not found on PATH.")
+        return 2
+
+    try:
+        document = json.loads(json_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: Could not read CTest JSON: {exc}")
+        return 2
+
+    tests = document.get("tests", [])
+    if not isinstance(tests, list) or not tests:
+        print("ERROR: CTest discovered zero tests; refusing a false-green run.")
+        return 2
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    passed = failed = skipped = 0
+    without_debugger: list[str] = []
+    # CV_LLDB_STRICT=1: a test whose LLDB session crashed counts as failed even if
+    # the plain run passes.
+    strict = truthy(os.environ.get("CV_LLDB_STRICT", "0"))
+    total = len(tests)
+    base_env = os.environ.copy()
+
+    with log_path.open("w", encoding="utf-8", errors="replace") as log:
+        log.write(f"LLDB executable: {lldb}\n")
+        log.write(f"Build directory: {build_dir}\n")
+        log.write(f"CTest tests discovered: {total}\n")
+        log.write("Configuration: RelWithDebInfo\n")
+        log.write("=" * 96 + "\n")
+
+        for index, test in enumerate(tests, start=1):
+            name = str(test.get("name", f"test-{index}"))
+            command = test.get("command") or []
+            props = properties_to_dict(test.get("properties") or [])
+
+            if truthy(props.get("DISABLED", False)):
+                skipped += 1
+                log.write(f"\n[SKIP] [{index}/{total}] {name}: disabled by CTest\n")
+                continue
+
+            if not command:
+                failed += 1
+                log.write(f"\n[FAIL] [{index}/{total}] {name}: missing command in CTest JSON\n")
+                continue
+
+            executable = resolve_executable(str(command[0]), build_dir)
+            if executable.suffix.lower() != ".exe":
+                failed += 1
+                log.write(f"\n[FAIL] [{index}/{total}] {name}: not a native .exe target: {command[0]!r}\n")
+                continue
+            if not executable.is_file():
+                failed += 1
+                log.write(f"\n[FAIL] [{index}/{total}] {name}: executable not found: {executable}\n")
+                continue
+
+            env = base_env.copy()
+            for item in environment_items(props.get("ENVIRONMENT")):
+                if "=" in item:
+                    key, value = item.split("=", 1)
+                    env[key] = value
+
+            workdir_value = props.get("WORKING_DIRECTORY")
+            if workdir_value:
+                working_dir = Path(str(workdir_value))
+                if not working_dir.is_absolute():
+                    working_dir = (build_dir / working_dir).resolve()
+            else:
+                working_dir = default_working_directory(name, build_dir)
+
+            if not working_dir.is_dir():
+                failed += 1
+                log.write(f"\n[FAIL] [{index}/{total}] {name}: working directory missing: {working_dir}\n")
+                continue
+
+            timeout_seconds = max(30, as_int(props.get("TIMEOUT"), 120) + 60)
+            arguments = [str(item) for item in command[1:]]
+            lldb_command = [
+                lldb,
+                "--no-lldbinit",
+                "--batch",
+                "-o", "run",
+                "-o", "process status",
+                "--",
+                str(executable),
+                *arguments,
+            ]
+
+            log.write(f"\n[{index}/{total}] {name}\n")
+            log.write(f"working directory: {working_dir}\n")
+            log.write(f"executable: {executable}\n")
+            log.write(f"arguments: {arguments!r}\n")
+            log.write(f"timeout: {timeout_seconds}s\n")
+            log.flush()
+
+            try:
+                completed = subprocess.run(
+                    lldb_command,
+                    cwd=str(working_dir),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+                output = completed.stdout or ""
+                log.write(output)
+                if output and not output.endswith("\n"):
+                    log.write("\n")
+
+                exit_code = process_exit_code(output)
+                skip_codes = as_int_set(props.get("SKIP_RETURN_CODE"))
+                will_fail = truthy(props.get("WILL_FAIL", False))
+
+                if exit_code in skip_codes:
+                    skipped += 1
+                    log.write(f"[SKIP] {name}: exit code {exit_code} is configured as SKIP_RETURN_CODE\n")
+                    continue
+
+                process_ok = exit_code is not None and exit_code == 0
+                if will_fail:
+                    process_ok = exit_code is not None and exit_code != 0
+
+                # A crash/stopped process usually has no normal exit-status
+                # line. That must not be treated as success even when LLDB
+                # itself returns zero after printing diagnostics.
+                success = completed.returncode == 0 and process_ok
+
+                if not success and debugger_infrastructure_crashed(output):
+                    log.write(
+                        f"[INFRA] {name}: lldb-server crashed (debugger bug, not a program result); "
+                        "running the executable once without the debugger\n"
+                    )
+                    direct_code, direct_output = run_without_debugger(
+                        executable, arguments, working_dir, env, timeout_seconds
+                    )
+                    log.write(direct_output)
+                    if direct_output and not direct_output.endswith("\n"):
+                        log.write("\n")
+                    direct_ok = direct_code is not None and (
+                        direct_code != 0 if will_fail else direct_code == 0
+                    )
+                    if direct_ok and not strict:
+                        passed += 1
+                        without_debugger.append(name)
+                        log.write(f"[PASS-NO-DEBUGGER] {name} (direct exit {direct_code}; LLDB crashed)\n")
+                    else:
+                        failed += 1
+                        log.write(f"[FAIL] {name} (direct exit {direct_code}; LLDB crashed; strict={strict})\n")
+                    continue
+
+                if success:
+                    passed += 1
+                    log.write(f"[PASS] {name} (program exit {exit_code}; LLDB exit {completed.returncode})\n")
+                else:
+                    failed += 1
+                    log.write(f"[FAIL] {name} (program exit {exit_code}; LLDB exit {completed.returncode})\n")
+            except subprocess.TimeoutExpired as exc:
+                failed += 1
+                partial = exc.stdout or ""
+                if isinstance(partial, bytes):
+                    partial = partial.decode("utf-8", errors="replace")
+                log.write(partial)
+                log.write(f"[FAIL] {name}: timed out after {timeout_seconds}s\n")
+            except OSError as exc:
+                failed += 1
+                log.write(f"[FAIL] {name}: could not launch LLDB: {exc}\n")
+
+        log.write("\n" + "=" * 96 + "\n")
+        log.write(f"SUMMARY: {passed} passed, {failed} failed, {skipped} skipped; {total} discovered\n")
+        if without_debugger:
+            log.write(
+                f"NOTE: {len(without_debugger)} test(s) passed only WITHOUT the debugger because lldb-server "
+                "crashed: " + ", ".join(without_debugger) + "\n"
+            )
+
+    print(f"LLDB C++ tests: {passed} passed, {failed} failed, {skipped} skipped; {total} discovered")
+    if without_debugger:
+        print(f"WARNING: {len(without_debugger)} test(s) ran without the debugger (lldb-server crashed): " + ", ".join(without_debugger))
+    print(f"Detailed log: {log_path}")
+    return 0 if failed == 0 and passed + skipped == total else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

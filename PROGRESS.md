@@ -1,5 +1,11 @@
 # PROGRESS.md
-Last changed 22.11.2026 by KING-MASTER2012.
+Last changed 29.11.2026 by KING-MASTER2012.
+
+## What happened compared to the previous commit? (C++ validation run: LLDB, ASan, UBSan)
+- fixed (build): clang-cl compiled without exceptions when `CMAKE_CXX_FLAGS` was given on the command line (that replaces CMake's default `/EHsc`): `ffi-cpp/src/Window.cpp` and `tests/cpp/cv_ffi_window_test.cpp` failed with "cannot use 'try'/'throw' with exceptions disabled" in the UBSan build. The root `CMakeLists.txt` now adds `/EHsc` explicitly for MSVC-style compilers.
+- added (build): `cmake/Sanitizers.cmake`, `-DCV_SANITIZE=address|undefined` (+ `CV_SANITIZE_RECOVER`). With clang-cl, CMake links through `lld-link`, so `-fsanitize=address` in the linker flags was ignored and the ASan configure check failed (`undefined symbol: __asan_init`); the module links the compiler-rt libraries itself (static for `/MT`, DLL for `/MD`), replaces the unknown `-fno-omit-frame-pointer` with `/Oy-` and drops `/RTC` in Debug.
+- fixed (tests): GPU tests failed with "CV_REQUIRE_VALIDATION is set but the validation layer is not running": the Vulkan loader does not search the vcpkg tree on Windows. `cmake/VulkanValidationLayer.cmake` sets `VK_ADD_LAYER_PATH` for every `gpu` test (warns at configure time when the layer manifest is not in the vcpkg tree) and `DISABLE_VULKAN_OBS_CAPTURE=1` (OBS's implicit Vulkan layer was loaded into every test process; every test that creates a swapchain crashed `lldb-server` with 0xC0000005).
+- docs: new `docs/src/sanitizers.md` describes both (add `- [Sanitizers and the GPU test environment](sanitizers.md)` to `docs/src/SUMMARY.md` to put it in the book).
 
 ## What happened compared to the previous commit? (renderer, P1 item 4 / milestone M4: images, samplers and texture upload)
 - added (renderer): `Image` (`renderer/Image.hpp`), a move-only RAII handle to a single-layer 2D image in device-local memory, with `ImageDesc {width, height, mipLevels, format, usage}`, `ImageFormat` (`R8Unorm`, `Rg8Unorm`, `Rgba8Unorm`, `Rgba8Srgb`, `Rgba16Float`; `BytesPerPixel()`), `ImageUsage` (`Sampled`, `TransferSrc`, `TransferDst`), `FullMipChainLength()`/`MipDimension()` and getters including `GetMipWidth/Height/SizeBytes(level)`. `mipLevels = 0` means the full chain; `GetMipLevels()` returns the resolved count. `Sampler` (`renderer/Sampler.hpp`) with `SamplerDesc` (min/mag filter, mipmap mode, address mode U/V, anisotropy, LOD range).

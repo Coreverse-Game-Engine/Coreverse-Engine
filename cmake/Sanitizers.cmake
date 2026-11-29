@@ -1,0 +1,188 @@
+# cmake/Sanitizers.cmake
+# Opt-in AddressSanitizer / UndefinedBehaviorSanitizer for every C++ target.
+#
+#   cmake ... -DCV_SANITIZE=address              # ASan
+#   cmake ... -DCV_SANITIZE=undefined            # UBSan
+#   cmake ... "-DCV_SANITIZE=address;undefined"  # both (',' works as well)
+#
+# Use this instead of putting -fsanitize=... into CMAKE_CXX_FLAGS /
+# CMAKE_EXE_LINKER_FLAGS on the command line. With clang-cl that does not work:
+#
+#   * CMake links with lld-link directly (not through the clang-cl driver), so
+#     "-fsanitize=..." in the linker flags is ignored ("ignoring unknown
+#     argument") and the sanitizer runtime libraries are never linked:
+#         lld-link: error: undefined symbol: __asan_init
+#   * The compiler check in project() already fails for the same reason, long
+#     before any project file runs.
+#   * Setting CMAKE_CXX_FLAGS on the command line also REPLACES CMake's
+#     default flags, which drops /EHsc: "cannot use 'try' with exceptions
+#     disabled".
+#
+# This file runs after project(), adds the compile flags, and for clang-cl links
+# the runtime libraries from the compiler's resource directory the way the
+# driver would.
+#
+# CV_SANITIZE_RECOVER (default OFF): let UBSan continue after a finding instead
+# of aborting at the first one.
+
+set(CV_SANITIZE "" CACHE STRING "Sanitizers to enable: address, undefined (list or comma separated)")
+option(CV_SANITIZE_RECOVER "Let UBSan report and continue instead of aborting" OFF)
+
+set(_cv_san "${CV_SANITIZE}")
+string(REPLACE "," ";" _cv_san "${_cv_san}")
+list(REMOVE_DUPLICATES _cv_san)
+list(REMOVE_ITEM _cv_san "")
+
+if(NOT _cv_san)
+    unset(_cv_san)
+    return()
+endif()
+
+foreach(_cv_item IN LISTS _cv_san)
+    if(NOT _cv_item MATCHES "^(address|undefined)$")
+        message(FATAL_ERROR "CV_SANITIZE: unknown sanitizer '${_cv_item}' (supported: address, undefined)")
+    endif()
+endforeach()
+unset(_cv_item)
+
+list(JOIN _cv_san "," _cv_san_csv)
+
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    message(FATAL_ERROR "CV_SANITIZE needs Clang, clang-cl or GCC (compiler is ${CMAKE_CXX_COMPILER_ID})")
+endif()
+
+set(_cv_has_asan FALSE)
+set(_cv_has_ubsan FALSE)
+if("address" IN_LIST _cv_san)
+    set(_cv_has_asan TRUE)
+endif()
+if("undefined" IN_LIST _cv_san)
+    set(_cv_has_ubsan TRUE)
+endif()
+
+# ------------------------------------------------------------------
+# GNU-style drivers (clang, gcc, Apple Clang): the driver does the linking.
+# ------------------------------------------------------------------
+if(NOT MSVC)
+    add_compile_options(-fsanitize=${_cv_san_csv} -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=${_cv_san_csv})
+    if(_cv_has_ubsan AND NOT CV_SANITIZE_RECOVER)
+        add_compile_options(-fno-sanitize-recover=undefined)
+    endif()
+    message(STATUS "Coreverse: sanitizers enabled: ${_cv_san_csv}")
+    return()
+endif()
+
+# ------------------------------------------------------------------
+# clang-cl: compile flags + explicit runtime libraries for lld-link.
+# ------------------------------------------------------------------
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "CV_SANITIZE on Windows needs clang-cl (cl.exe is not supported by this module)")
+endif()
+
+# Architecture suffix used by the compiler-rt libraries.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64|arm64")
+    set(_cv_arch "aarch64")
+else()
+    set(_cv_arch "x86_64")
+endif()
+
+# <resource dir>/lib/windows holds clang_rt.*.lib
+set(_cv_resource_dir "")
+foreach(_cv_query "/clang:-print-resource-dir" "-print-resource-dir")
+    if(NOT _cv_resource_dir)
+        execute_process(
+                COMMAND "${CMAKE_CXX_COMPILER}" ${_cv_query}
+                OUTPUT_VARIABLE _cv_resource_dir
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+                RESULT_VARIABLE _cv_rc)
+        if(NOT _cv_rc EQUAL 0)
+            set(_cv_resource_dir "")
+        endif()
+    endif()
+endforeach()
+unset(_cv_query)
+unset(_cv_rc)
+if(NOT _cv_resource_dir)
+    message(FATAL_ERROR "CV_SANITIZE: could not ask ${CMAKE_CXX_COMPILER} for its resource directory")
+endif()
+file(TO_CMAKE_PATH "${_cv_resource_dir}" _cv_resource_dir)
+set(_cv_rt_dir "${_cv_resource_dir}/lib/windows")
+
+# Static CRT (/MT) or dynamic CRT (/MD)? Decides which ASan runtime is needed.
+set(_cv_dynamic_crt TRUE)
+if(DEFINED CMAKE_MSVC_RUNTIME_LIBRARY AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL ""
+        AND NOT CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
+    set(_cv_dynamic_crt FALSE)
+endif()
+
+set(_cv_link_args "/INCREMENTAL:NO" "/LIBPATH:${_cv_rt_dir}")
+set(_cv_needed_libs)
+
+function(_cv_runtime_lib out name)
+    set(_path "${_cv_rt_dir}/clang_rt.${name}-${_cv_arch}.lib")
+    if(NOT EXISTS "${_path}")
+        message(FATAL_ERROR
+                "CV_SANITIZE: ${_path} does not exist. This LLVM installation does not ship the "
+                "'${name}' sanitizer runtime for ${_cv_arch} (CRT: ${_cv_dynamic_crt}; "
+                "CMAKE_MSVC_RUNTIME_LIBRARY='${CMAKE_MSVC_RUNTIME_LIBRARY}'). "
+                "Pick the other CRT (MultiThreaded vs MultiThreadedDLL) or another LLVM build.")
+    endif()
+    set(${out} "${_path}" PARENT_SCOPE)
+endfunction()
+
+if(_cv_has_asan)
+    if(_cv_dynamic_crt)
+        # /MD: the runtime is a DLL (clang_rt.asan_dynamic-<arch>.dll, next to
+        # the .lib; it must be on PATH when a test runs).
+        _cv_runtime_lib(_cv_asan_dyn "asan_dynamic")
+        _cv_runtime_lib(_cv_asan_thunk "asan_dynamic_runtime_thunk")
+        list(APPEND _cv_link_args "${_cv_asan_dyn}" "/WHOLEARCHIVE:${_cv_asan_thunk}")
+        set(CV_SANITIZER_RUNTIME_DIR "${_cv_rt_dir}" CACHE INTERNAL "Directory with the sanitizer runtime DLLs")
+    else()
+        # /MT: static runtime, linked whole so the interceptors are not dropped.
+        _cv_runtime_lib(_cv_asan "asan")
+        _cv_runtime_lib(_cv_asan_cxx "asan_cxx")
+        list(APPEND _cv_link_args "/WHOLEARCHIVE:${_cv_asan}" "/WHOLEARCHIVE:${_cv_asan_cxx}")
+        # Newer LLVM splits out the instrumentation helpers; the driver adds it when present.
+        if(EXISTS "${_cv_rt_dir}/clang_rt.asan_static-${_cv_arch}.lib")
+            list(APPEND _cv_link_args "${_cv_rt_dir}/clang_rt.asan_static-${_cv_arch}.lib")
+        endif()
+    endif()
+endif()
+
+if(_cv_has_ubsan)
+    _cv_runtime_lib(_cv_ubsan "ubsan_standalone")
+    _cv_runtime_lib(_cv_ubsan_cxx "ubsan_standalone_cxx")
+    list(APPEND _cv_link_args "/WHOLEARCHIVE:${_cv_ubsan}" "/WHOLEARCHIVE:${_cv_ubsan_cxx}")
+endif()
+
+# Compile side. clang-cl has no -fno-omit-frame-pointer ("unknown argument
+# ignored"); its spelling is /Oy-.
+add_compile_options(-fsanitize=${_cv_san_csv} /Oy-)
+if(_cv_has_ubsan AND NOT CV_SANITIZE_RECOVER)
+    add_compile_options(-fno-sanitize-recover=undefined)
+endif()
+
+# /RTC (Debug) is rejected together with ASan.
+foreach(_cv_var CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG)
+    if(DEFINED ${_cv_var})
+        string(REGEX REPLACE "[-/]RTC[1csu]+" "" ${_cv_var} "${${_cv_var}}")
+    endif()
+endforeach()
+unset(_cv_var)
+
+add_link_options(${_cv_link_args})
+
+message(STATUS "Coreverse: sanitizers enabled: ${_cv_san_csv} (runtime: ${_cv_rt_dir}, dynamic CRT: ${_cv_dynamic_crt})")
+
+unset(_cv_san)
+unset(_cv_san_csv)
+unset(_cv_has_asan)
+unset(_cv_has_ubsan)
+unset(_cv_arch)
+unset(_cv_resource_dir)
+unset(_cv_rt_dir)
+unset(_cv_dynamic_crt)
+unset(_cv_link_args)
