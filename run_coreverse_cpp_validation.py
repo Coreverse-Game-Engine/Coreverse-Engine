@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -19,6 +20,11 @@ from typing import Sequence
 CONFIG = "RelWithDebInfo"
 TRIPLET = "x64-windows-static"
 GENERATOR = "Ninja Multi-Config"
+PHASES = (
+    ("lldb", "LLDB"),
+    ("asan", "AddressSanitizer"),
+    ("ubsan", "UndefinedBehaviorSanitizer"),
+)
 
 
 @dataclass
@@ -78,6 +84,69 @@ def remove_tree(path: Path) -> None:
     if path.exists():
         raise OSError(f"could not delete {path}: {last_error}. Close programs that use it "
                       "(editor, Explorer, running tests) and retry.")
+
+
+def which_tool(name: str) -> str | None:
+    """Absolute path of a tool on PATH, WITHOUT following symlinks.
+
+    Path.resolve() must not be used here: rustup installs cargo.exe / rustc.exe / ... as
+    links to rustup.exe and decides what to do from the name it was started under.
+    Resolving the link starts the proxy as "rustup", which is why tool_versions.log
+    showed the rustup banner ("This is the version for the rustup toolchain manager")
+    for both cargo and rustc instead of their versions.
+    """
+    found = shutil.which(name)
+    return os.path.abspath(found) if found else None
+
+
+def vcpkg_registered_but_missing(installed: Path) -> list[str]:
+    """Packages that vcpkg's database lists as installed but whose files are gone.
+
+    In manifest mode vcpkg keeps its database inside the installed directory:
+    <installed>/vcpkg/info/<port>_<version>_<triplet>.list names every file of a package.
+    Deleting only <installed>/<triplet>/ (what this runner used to do) leaves the database
+    behind, so the next configure printed "The following packages are already installed"
+    after 0.8 ms, installed nothing, and find_package(VulkanHeaders) then found an empty
+    tree. A non-empty result means the directory must be removed as a whole.
+    """
+    info_dir = installed / "vcpkg" / "info"
+    broken: list[str] = []
+    if not info_dir.is_dir():
+        return broken
+    for list_file in sorted(info_dir.glob("*.list")):
+        try:
+            lines = list_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        # The first entry that is not a directory (directories end with "/").
+        first_file = next((ln.strip() for ln in lines if ln.strip() and not ln.strip().endswith("/")), None)
+        if first_file and not (installed / first_file).exists():
+            broken.append(list_file.stem)
+    return broken
+
+
+def prepare_vcpkg_installed(root: Path, clean: bool) -> None:
+    """Make <root>/vcpkg_installed consistent before CMake runs vcpkg.
+
+    By default the directory is KEPT: vcpkg is incremental and only builds what is
+    missing (qtbase alone takes a long time). It is removed as a whole, database
+    included, when --clean-vcpkg is given or when the database and the files disagree.
+    """
+    installed = root / "vcpkg_installed"
+    if not installed.exists():
+        return
+    if clean:
+        print_status(f"Cleaning (--clean-vcpkg): {installed}")
+        remove_tree(installed)
+        return
+    broken = vcpkg_registered_but_missing(installed)
+    if broken:
+        shown = ", ".join(broken[:5]) + (" ..." if len(broken) > 5 else "")
+        print_status(
+            f"vcpkg_installed is inconsistent: {len(broken)} package(s) are registered but their files "
+            f"are missing ({shown}). Removing the whole directory so that vcpkg reinstalls everything."
+        )
+        remove_tree(installed)
 
 
 def path_arg(path: Path) -> str:
@@ -237,9 +306,9 @@ def check_prerequisites(root: Path, env: dict[str, str], logs: Path) -> tuple[bo
     resolved: dict[str, str] = {}
     missing: list[str] = []
     for tool in tools:
-        found = shutil.which(tool)
+        found = which_tool(tool)
         if found:
-            resolved[tool] = str(Path(found).resolve())
+            resolved[tool] = found
         else:
             missing.append(tool)
 
@@ -304,16 +373,17 @@ def build_environment(root: Path, env: dict[str, str], tools: dict[str, str]) ->
     result = env.copy()
     triplet_bin = root / "vcpkg_installed" / TRIPLET / "bin"
     result["PATH"] = os.pathsep.join([str(triplet_bin), result.get("PATH", "")])
-    # The validation layer directory is not guessed here: vcpkg_installed is wiped
-    # and rebuilt by every run, so the layer is looked up after configure
-    # (see apply_validation_layer_env).
+    # The validation layer directory is not guessed here: it only exists once vcpkg has
+    # installed the "vulkan-validation" feature, so the layer is looked up after
+    # configure (see apply_validation_layer_env).
     result.pop("VK_LAYER_PATH", None)
     result["CV_REQUIRE_VALIDATION"] = "1"
     # OBS Studio's implicit Vulkan layer (graphics-hook) is loaded into every Vulkan
     # process; with it, lldb-server crashed (0xC0000005) in every swapchain test.
     result["DISABLE_VULKAN_OBS_CAPTURE"] = "1"
 
-    # Clang's ASan runtime DLL and symbolizer are not necessarily on PATH.
+    # Clang's ASan runtime DLL and symbolizer are not necessarily on PATH. Since LLVM 19 the
+    # DLL (clang_rt.asan_dynamic-x86_64.dll) is needed for /MT builds as well.
     clang_code, clang_runtime = run_capture(
         [tools["clang-cl"], "--print-runtime-dir"], result, root
     )
@@ -624,7 +694,24 @@ def write_summary(logs: Path, results: list[PhaseResult], started: float) -> boo
     return all_ok
 
 
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Coreverse Engine C++ validation (LLDB, ASan, UBSan).")
+    parser.add_argument(
+        "--phase",
+        action="append",
+        choices=[name for name, _ in PHASES],
+        help="run only this phase (repeatable); default: all phases",
+    )
+    parser.add_argument(
+        "--clean-vcpkg",
+        action="store_true",
+        help="delete the whole vcpkg_installed directory first (full dependency rebuild)",
+    )
+    return parser.parse_args(argv)
+
+
 def main() -> int:
+    args = parse_args()
     root = Path(__file__).resolve().parent
     logs = root / "logs"
     build_root = root / "build"
@@ -647,19 +734,21 @@ def main() -> int:
         return 2
 
     env = build_environment(root, env, tools)
-    vcpkg_installed_triplet = root / "vcpkg_installed" / TRIPLET
 
-    # Clean only this runner's build trees, its static vcpkg triplet, and logs.
-    # Do not touch regular build presets or any other vcpkg triplet.
+    # Clean only this runner's build trees and logs; regular build presets stay untouched.
     for path in [
         build_root / "validation-lldb",
         build_root / "validation-asan",
         build_root / "validation-ubsan",
-        vcpkg_installed_triplet,
     ]:
         if path.exists():
             print_status(f"Cleaning: {path}")
             remove_tree(path)
+
+    # vcpkg_installed is shared and is kept between runs (see prepare_vcpkg_installed);
+    # deleting only its <triplet> folder, as this runner used to, leaves vcpkg's database
+    # behind and breaks every following configure.
+    prepare_vcpkg_installed(root, args.clean_vcpkg)
     if logs.exists():
         remove_tree(logs)
     logs.mkdir(parents=True, exist_ok=True)
@@ -676,11 +765,15 @@ def main() -> int:
     )
 
     results: list[PhaseResult] = []
-    phases = [
-        ("lldb", "LLDB"),
-        ("asan", "AddressSanitizer"),
-        ("ubsan", "UndefinedBehaviorSanitizer"),
-    ]
+    selected = set(args.phase or [name for name, _ in PHASES])
+    phases = [(name, display) for name, display in PHASES if name in selected]
+    total = len(phases)
+
+    if "asan" in selected and not shutil.which("clang_rt.asan_dynamic-x86_64.dll", path=env.get("PATH")):
+        print_status(
+            "WARNING: clang_rt.asan_dynamic-x86_64.dll is not on PATH; ASan executables will not start. "
+            "It lives next to the compiler-rt libraries (clang-cl --print-runtime-dir)."
+        )
 
     for phase, display_name in phases:
         result = PhaseResult(name=display_name)
@@ -688,19 +781,19 @@ def main() -> int:
         build_dir = build_root / f"validation-{phase}"
 
         print_status("")
-        print_status(f"[{len(results)}/3] {display_name}: configure")
+        print_status(f"[{len(results)}/{total}] {display_name}: configure")
         result.configured = configure_phase(phase, build_dir, root, logs, env, tools)
         if not result.configured:
             result.detail = "CMake configure failed; see configure log."
             continue
 
-        print_status(f"[{len(results)}/3] {display_name}: build all CMake targets")
+        print_status(f"[{len(results)}/{total}] {display_name}: build all CMake targets")
         result.built = build_phase(phase, build_dir, root, logs, env, tools)
         if not result.built:
             result.detail = "Build failed; see build log."
             continue
 
-        print_status(f"[{len(results)}/3] {display_name}: execute the complete CTest suite")
+        print_status(f"[{len(results)}/{total}] {display_name}: execute the complete CTest suite")
         phase_env = env.copy()
         apply_validation_layer_env(root, phase_env, logs, phase)
         phase_env.pop("ASAN_OPTIONS", None)
@@ -726,7 +819,7 @@ def main() -> int:
 
     all_ok = write_summary(logs, results, started)
     print_status("")
-    print_status(("ALL THREE PHASES PASSED." if all_ok else "ONE OR MORE PHASES FAILED OR WERE INCOMPLETE."))
+    print_status(("ALL SELECTED PHASES PASSED." if all_ok else "ONE OR MORE PHASES FAILED OR WERE INCOMPLETE."))
     print_status(f"Summary: {logs / 'summary.txt'}")
     print_status(f"Logs: {logs}")
     return 0 if all_ok else 1

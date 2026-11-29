@@ -110,7 +110,7 @@ endif()
 file(TO_CMAKE_PATH "${_cv_resource_dir}" _cv_resource_dir)
 set(_cv_rt_dir "${_cv_resource_dir}/lib/windows")
 
-# Static CRT (/MT) or dynamic CRT (/MD)? Decides which ASan runtime is needed.
+# Static CRT (/MT) or dynamic CRT (/MD)? Decides which ASan thunk library is needed.
 set(_cv_dynamic_crt TRUE)
 if(DEFINED CMAKE_MSVC_RUNTIME_LIBRARY AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL ""
         AND NOT CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
@@ -125,23 +125,36 @@ function(_cv_runtime_lib out name)
     if(NOT EXISTS "${_path}")
         message(FATAL_ERROR
                 "CV_SANITIZE: ${_path} does not exist. This LLVM installation does not ship the "
-                "'${name}' sanitizer runtime for ${_cv_arch} (CRT: ${_cv_dynamic_crt}; "
+                "'${name}' sanitizer runtime for ${_cv_arch} (dynamic CRT: ${_cv_dynamic_crt}; "
                 "CMAKE_MSVC_RUNTIME_LIBRARY='${CMAKE_MSVC_RUNTIME_LIBRARY}'). "
-                "Pick the other CRT (MultiThreaded vs MultiThreadedDLL) or another LLVM build.")
+                "Libraries present in ${_cv_rt_dir}: see the directory listing for clang_rt.*.lib.")
     endif()
     set(${out} "${_path}" PARENT_SCOPE)
 endfunction()
 
 if(_cv_has_asan)
+    # LLVM 19 and newer (llvm/llvm-project#81677, "Eliminate the static asan runtime on
+    # windows") ship ONE ASan runtime, the DLL clang_rt.asan_dynamic-<arch>.dll, for BOTH
+    # CRTs. The old static runtime (clang_rt.asan-<arch>.lib + clang_rt.asan_cxx-<arch>.lib,
+    # used for /MT) no longer exists. What differs per CRT is only the thunk library that
+    # is linked whole next to the import library clang_rt.asan_dynamic-<arch>.lib:
+    #     /MD  ->  asan_dynamic_runtime_thunk
+    #     /MT  ->  asan_static_runtime_thunk
+    # In both cases the DLL must be on PATH when the program runs (the runner scripts
+    # take care of that; the directory is exported as CV_SANITIZER_RUNTIME_DIR).
     if(_cv_dynamic_crt)
-        # /MD: the runtime is a DLL (clang_rt.asan_dynamic-<arch>.dll, next to
-        # the .lib; it must be on PATH when a test runs).
         _cv_runtime_lib(_cv_asan_dyn "asan_dynamic")
         _cv_runtime_lib(_cv_asan_thunk "asan_dynamic_runtime_thunk")
         list(APPEND _cv_link_args "${_cv_asan_dyn}" "/WHOLEARCHIVE:${_cv_asan_thunk}")
         set(CV_SANITIZER_RUNTIME_DIR "${_cv_rt_dir}" CACHE INTERNAL "Directory with the sanitizer runtime DLLs")
+    elseif(EXISTS "${_cv_rt_dir}/clang_rt.asan_static_runtime_thunk-${_cv_arch}.lib")
+        # /MT, LLVM >= 19: the DLL runtime plus the static-CRT thunk.
+        _cv_runtime_lib(_cv_asan_dyn "asan_dynamic")
+        _cv_runtime_lib(_cv_asan_thunk "asan_static_runtime_thunk")
+        list(APPEND _cv_link_args "${_cv_asan_dyn}" "/WHOLEARCHIVE:${_cv_asan_thunk}")
+        set(CV_SANITIZER_RUNTIME_DIR "${_cv_rt_dir}" CACHE INTERNAL "Directory with the sanitizer runtime DLLs")
     else()
-        # /MT: static runtime, linked whole so the interceptors are not dropped.
+        # /MT, LLVM <= 18: the old static runtime, linked whole so the interceptors are not dropped.
         _cv_runtime_lib(_cv_asan "asan")
         _cv_runtime_lib(_cv_asan_cxx "asan_cxx")
         list(APPEND _cv_link_args "/WHOLEARCHIVE:${_cv_asan}" "/WHOLEARCHIVE:${_cv_asan_cxx}")
