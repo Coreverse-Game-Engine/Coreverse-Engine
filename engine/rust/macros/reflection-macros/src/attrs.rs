@@ -13,6 +13,9 @@ pub(crate) struct ContainerAttrs {
     pub(crate) data: Vec<Path>,
     /// `no_from_reflect`: do not write `Typed::from_reflect`.
     pub(crate) no_from_reflect: bool,
+    /// `remote = path`: the type the implementations are written for (the annotated type is only a mirror of
+    /// its shape).
+    pub(crate) remote: Option<Path>,
     pub(crate) meta: MetaAttrs,
 }
 
@@ -169,6 +172,12 @@ pub(crate) fn container(attrs: &[Attribute]) -> Result<ContainerAttrs> {
             } else if meta.path.is_ident("no_from_reflect") {
                 out.no_from_reflect = true;
                 Ok(())
+            } else if meta.path.is_ident("remote") {
+                if out.remote.is_some() {
+                    return Err(meta.error("`remote` is given twice"));
+                }
+                out.remote = Some(meta.value()?.parse()?);
+                Ok(())
             } else if meta
                 .path
                 .segments
@@ -179,7 +188,7 @@ pub(crate) fn container(attrs: &[Attribute]) -> Result<ContainerAttrs> {
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unsupported `reflect` attribute on a type; expected `name = \"...\"`, `alias = \"...\"`, `no_from_reflect`, `tooltip = \"...\"`, `category = \"...\"`, `hidden`, `readonly`, `transient`, `attr = <expression>` or the name of a type data (`Default`, `Clone`, `PartialEq`, `Debug`, `Hash`, or a type that implements `FromType`)",
+                    "unsupported `reflect` attribute on a type; expected `name = \"...\"`, `alias = \"...\"`, `no_from_reflect`, `remote = <path>`, `tooltip = \"...\"`, `category = \"...\"`, `hidden`, `readonly`, `transient`, `attr = <expression>` or the name of a type data (`Default`, `Clone`, `PartialEq`, `Debug`, `Hash`, or a type that implements `FromType`)",
                 ))
             }
         })?;

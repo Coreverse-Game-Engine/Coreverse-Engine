@@ -4,15 +4,15 @@
 a way to read and change values without knowing their type at compile time. It is being built in milestones; this
 page describes what exists (R1, the core model, R2, `#[derive(Reflect)]`, R3, the type registry and type data, and
 R4, paths, `apply`, structural clone and equality, dynamic values and `from_reflect`, and R5, metadata, typed custom
-attributes and the visitor) and what is planned. The crate uses `std`, `utilities` (the name
+attributes and the visitor, and R6, the engine types) and what is planned. The crate uses `std`, `utilities` (the name
 hash and poison-tolerant locks) and `ccore` (`ReflectError` converts into `CoreError`), and contains no `unsafe`
 code.
 
 > **Verification status.** R1, R2 and R3 were verified by the maintainer (`cargo fmt`, `cargo clippy --workspace
-> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R4 and R5 were written in a sandbox without a
-> Rust toolchain; R5 has not been compiled, linted or tested yet: run the same four commands before merging it (and
-> `cargo test -p reflection` once without `--all-features`, which is the only way to run the tests of the
-> no-`docs` case).
+> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R4, R5 and R6 were written in a sandbox
+> without a Rust toolchain; R5 and R6 have not been compiled, linted or tested yet: run the same four commands before
+> merging them (and `cargo test -p reflection` once without `--all-features`, which is the only way to run the tests of
+> the no-`docs` case and of the build without the `math` feature).
 
 ## What is there (R1)
 
@@ -51,8 +51,8 @@ fields; `[T; N]`; `Vec<T>`; `Option<T>` (an enum with the variants `None` and `S
   another one except through the type arguments of a generic path (`Option<Box<Node>>` needs the path of
   `Box<Node>`, which needs the path of `Node`), so a description never asks for itself.
 * **`Box<T>` is a tuple struct with one field**, not a new kind. Serializers and inspectors that do not care about
-  the indirection step through it. `Rc` and `Arc` are not implemented (`Reflect` requires `Send + Sync`; `Arc` waits
-  for R6).
+  the indirection step through it. `Rc` cannot be implemented (`Reflect` requires `Send + Sync`); `Arc` is a tuple
+  struct like `Box` (R6).
 * **`Option<T>` is an enum.** How it is written (`null`, a tagged union, ...) is up to the serializer.
 * **Reflection does not serialize.** It only describes and gives access; formats belong to the `serialization`
   crate, which walks values through the visitor of R5.
@@ -229,6 +229,58 @@ R5-specific decisions:
   snapshot) gives its fields' metadata too; a dynamic value that stands for nothing (a hand-made `DynamicStruct`)
   has `field()` equal to `None`.
 
+## Engine types and the standard library (R6)
+
+| Type | Reflected as | Name |
+|:-----|:-------------|:-----|
+| `Arc<T>` | tuple struct with one field, like `Box<T>`; writable only while it is the only owner | `Arc<T>` |
+| `Cow<'static, str>`, `PathBuf` | opaque values (with `Default`, `Clone`, `PartialEq`, `Debug`, `Hash` type data) | `Cow<str>`, `PathBuf` |
+| `ccore::Version` | struct (`major`, `minor`, `patch`) | `ccore::Version` |
+| `ccore::types::Rect<T>`, `Color` | structs | `ccore::Rect<T>`, `ccore::Color` |
+| `GenerationId`, `UuidId`, `ByteSize`, `FrameNumber`, `Timestamp` | opaque values (private fields) | `ccore::<Type>` |
+| `Handle<T>`, `WeakHandle<T>` | opaque values, generic over `T: Typed` | `ccore::Handle<T>` |
+| `math` (feature `math`): `Vec2`..`UVec4` (12), `Mat2`..`DMat4` (6), `Quat`, `DQuat`, `Aabb2/3`, `Sphere`, `Plane`, `Ray`, `Transform`, `Frustum` and their `D` forms | structs with the public fields of the type (matrices: the columns `x_axis`, `y_axis`, ...; `Frustum`: `planes: [Plane; 6]`) | `math::<Type>` |
+| `math::Degrees<T>`, `Radians<T>` | tuple struct over the scalar | `math::Degrees<f32>` |
+| `math::EulerRot` (24 variants), `Containment` | enums with unit variants | `math::<Type>` |
+| `math::F16` | opaque value | `math::F16` |
+
+The types that have public fields are written with the `remote` attribute of the derive (see below); the types with
+private fields (ids, counters, `F16`) can only be opaque values, because a reflected field has to be readable and
+writable through a reference. The `math` types are behind the `math` cargo feature (`reflection` then depends on
+the `math` crate; `math` does not know `reflection`). The `ccore` types are always there, because `reflection`
+already depends on `ccore`.
+
+`#[reflect(remote = path, name = "...")]` on a *mirror* type (same public fields or variants as the real type)
+writes `Typed`, `Reflect` and the kind trait **for the real type**. The mirror is never used afterwards. The
+compiler checks the mirror against the real type: a missing or extra field, a field of another type and a missing
+variant all fail to compile, because the generated code builds and matches the real type. `name` is required (the
+default would be the name of the mirror). Non-generic remote types are submitted to `inventory` like derived ones,
+so `TypeRegistry::from_inventory()` also knows `math::Vec3`, `ccore::Version`, ... when the feature is on.
+
+R6-specific decisions:
+
+* **`Rc<T>` is not reflected**, and cannot be: `Reflect` requires `Send + Sync`. A `compile_fail` example in the
+  crate documents it.
+* **An `Arc` that is shared cannot be edited through reflection** (`field_mut(0)` is `None`, so `path_set` through
+  it fails), because that would change the value for every owner. Replacing the whole `Arc` always works and leaves
+  the other owners with the old value.
+* **Names are chosen here, not derived from `module_path!()`.** `math::Vec3` stays `math::Vec3` if `math` moves its
+  types around; a file that stores type names does not break.
+* **`Handle<T>` needs `T: Typed`**, so that `Handle<Texture>` and `Handle<Mesh>` have different names and types. A
+  handle to a type that is not reflected cannot be a reflected field; derive `Reflect` for the asset type or keep
+  the handle out of the reflected struct. A handle is runtime plumbing, so a serializer should treat it as
+  `transient`.
+* **`from_reflect` and `try_replace` are structural.** A value of another type with the same shape is accepted: a
+  `Degrees<f64>` can replace a `Radians<f64>` and its number is copied unchanged, with no conversion of units;
+  a `Vec3` can be built from any struct with `x`, `y` and `z` fields. Only opaque values (ids, `Handle<T>`, `F16`)
+  need the exact type. Code that must not mix such types has to compare `type_info()` first.
+* **Opaque does not mean unusable.** An opaque value is replaced, cloned and compared as a whole; how it is written
+  to a file is up to the serializer (type data or `Display`/`FromStr`), as for the numbers.
+* **Not covered:** `ccore::BuildInfo` (its fields are `&'static str`, which are not reflected), `Platform`,
+  `Architecture` and `Endian` (build-time information, not data), `camino`'s `Utf8PathBuf` (`reflection` does not
+  depend on `camino`), `Cow` of anything but `str`, and the noise, curve and random types of `math` (they are
+  algorithms with private state, not data).
+
 ## Example
 
 ```rust
@@ -262,6 +314,6 @@ program, so each has its own `inventory`).
 | R3 | `TypeRegistry` (lookup by key, name and alias; collision errors), automatic collection with `inventory`, `TypeData` (`ReflectDefault`, `ReflectClone`, `ReflectPartialEq`, `ReflectDebug`, `ReflectHash`). Implemented. |
 | R4 | Paths (`a.b[2].c`), `apply`, `clone_value`, `reflect_eq`, dynamic values and `FromReflect`. Implemented. |
 | R5 | Field and type metadata (range, tooltip, category, readonly, hidden, transient, custom attributes, optional doc comments) and a visitor. Implemented. |
-| R6 | Engine types behind features (`math`, `ccore` ids, `Version`, `Handle`), `Arc` and `Cow`, edge cases. |
+| R6 | Engine types behind features (`math`, `ccore` ids, `Version`, `Handle`), `Arc` and `Cow`, edge cases. Implemented. |
 | R7 | `registry.validate()`, diagnostics (optional `logging` feature), text and JSON schema export, an optional FFI surface for the editor. |
 | R8 | Benchmarks, remaining documentation, Miri. |

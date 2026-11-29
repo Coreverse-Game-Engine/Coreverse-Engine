@@ -64,6 +64,9 @@ macro_rules! impl_opaque {
     };
 }
 
+// Also used by `foreign.rs` for opaque values of other crates (that module imports the same names).
+pub(super) use impl_opaque;
+
 impl_opaque! {
     () => "()": [ReflectDefault, ReflectClone, ReflectPartialEq, ReflectDebug, ReflectHash],
     bool => "bool": [ReflectDefault, ReflectClone, ReflectPartialEq, ReflectDebug, ReflectHash],

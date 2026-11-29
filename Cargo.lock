@@ -1425,6 +1425,7 @@ version = "0.1.0"
 dependencies = [
  "ccore",
  "inventory",
+ "math",
  "reflection-macros",
  "utilities",
 ]

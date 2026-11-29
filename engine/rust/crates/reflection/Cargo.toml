@@ -9,10 +9,13 @@ license.workspace = true
 [dependencies]
 ccore = { path = "../ccore" }
 inventory.workspace = true
+math = { path = "../math", optional = true }
 reflection-macros = { path = "../../macros/reflection-macros" }
 utilities = { path = "../utilities" }
 
 [features]
+# Reflection of the types of the `math` crate: vectors, matrices, quaternions, angles and geometry.
+math = ["dep:math"]
 # Capture doc comments as `Metadata::docs()` (they are not kept otherwise, to keep the binary small).
 docs = ["reflection-macros/docs"]
 

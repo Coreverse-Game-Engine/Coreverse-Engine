@@ -28,6 +28,16 @@ pub(crate) fn derive(input: &DeriveInput) -> Result<TokenStream> {
             "type data attributes are not supported on generic types; register the data with `TypeRegistry::add_type_data`",
         ));
     }
+    if let Some(remote) = container
+        .remote
+        .as_ref()
+        .filter(|_| container.name.is_none())
+    {
+        return Err(Error::new_spanned(
+            remote,
+            "`remote` needs an explicit `name = \"...\"`: the default name would be the one of the mirror type",
+        ));
+    }
     let key = key_expr(&input.ident, &container, &input.generics);
     match &input.data {
         Data::Struct(data) => expand_struct(input, data, &container, &key),
@@ -309,7 +319,14 @@ fn assemble(
     from_reflect: &TokenStream,
     container: &ContainerAttrs,
 ) -> TokenStream {
-    let ident = &input.ident;
+    // With `remote`, the implementations are for the remote type; `input` is only the mirror of its shape.
+    let target = match &container.remote {
+        Some(path) => quote!(#path),
+        None => {
+            let ident = &input.ident;
+            quote!(#ident)
+        }
+    };
     let generics = bounded(&input.generics);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let cell = if input.generics.params.is_empty() {
@@ -342,7 +359,7 @@ fn assemble(
         quote! {
             ::reflection::__private::inventory::submit! {
                 ::reflection::__private::TypeEntry::new(
-                    ::reflection::TypeRegistration::of::<#ident>
+                    ::reflection::TypeRegistration::of::<#target>
                 )
             }
         }
@@ -351,7 +368,7 @@ fn assemble(
     };
     quote! {
         #[automatically_derived]
-        impl #impl_generics ::reflection::Typed for #ident #ty_generics #where_clause {
+        impl #impl_generics ::reflection::Typed for #target #ty_generics #where_clause {
             fn static_type_info() -> &'static ::reflection::TypeInfo {
                 #cell
             }
@@ -362,7 +379,7 @@ fn assemble(
         }
 
         #[automatically_derived]
-        impl #impl_generics ::reflection::Reflect for #ident #ty_generics #where_clause {
+        impl #impl_generics ::reflection::Reflect for #target #ty_generics #where_clause {
             ::reflection::impl_reflect_boilerplate!();
 
             fn reflect_ref(&self) -> ::reflection::ReflectRef<'_> {
@@ -375,7 +392,7 @@ fn assemble(
         }
 
         #[automatically_derived]
-        impl #impl_generics #kind_trait for #ident #ty_generics #where_clause {
+        impl #impl_generics #kind_trait for #target #ty_generics #where_clause {
             #kind_body
         }
 

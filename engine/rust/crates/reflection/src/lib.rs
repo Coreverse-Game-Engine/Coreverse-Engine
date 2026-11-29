@@ -1,9 +1,10 @@
 //! `reflection` — runtime type information for the Coreverse Engine: what a type is and what it is made
 //! of, and a way to read and change values without knowing their type at compile time.
 //!
-//! The crate is built in milestones (see `docs/src/reflection.md`). This is **R5**: the core model (R1),
+//! The crate is built in milestones (see `docs/src/reflection.md`). This is **R6**: the core model (R1),
 //! `#[derive(Reflect)]` (R2), the type registry and type data (R3), paths, `apply`, structural clone and
-//! equality, dynamic values and `from_reflect` (R4), metadata, typed custom attributes and the visitor (R5).
+//! equality, dynamic values and `from_reflect` (R4), metadata, typed custom attributes and the visitor (R5), the engine types and the
+//! last standard-library types (R6).
 //!
 //! # What is here today
 //!
@@ -22,6 +23,12 @@
 //! * Implementations for the integer and float types, `bool`, `char`, `String` and `()` (opaque values),
 //!   tuples of up to eight fields, `[T; N]`, `Vec<T>`, `Option<T>` (an enum), `Box<T>` (a tuple struct with
 //!   one field), `HashMap`, `BTreeMap`, `HashSet` and `BTreeSet`.
+//! * R6: `Arc<T>` (a tuple struct, like `Box`; writable only while it is the only owner), `Cow<'static, str>`
+//!   and `PathBuf` (opaque values); `Rc<T>` is not reflected because `Reflect` requires `Send + Sync`. The engine
+//!   types of `ccore`: `Version`, `Rect<T>`, `Color` (structs), the ids, `ByteSize`, `FrameNumber` and
+//!   `Timestamp` (opaque values) and `Handle<T>` / `WeakHandle<T>` (opaque values named after `T`). With the
+//!   `math` feature, the types of the `math` crate: vectors, matrices, quaternions, `Degrees<T>` / `Radians<T>`,
+//!   the geometry types, `EulerRot`, `Containment` and `F16`; all are named `math::<Type>`.
 //! * `#[derive(Reflect)]` (from the `reflection-macros` crate, re-exported here as `Reflect`, next to the
 //!   trait): writes `Typed`, `Reflect` and the trait of the kind for structs, tuple structs, unit structs and
 //!   enums, generic ones included. See the attributes below.
@@ -152,6 +159,37 @@
 //! let mut names = Names(Vec::new());
 //! visit(&Health { current: 1.0, regen: 2.0 }, &mut names).unwrap();
 //! assert_eq!(names.0, ["", "current"]);
+//! ```
+//!
+//! # Types of other crates
+//!
+//! The derive cannot be put on a type you do not own, so it has `remote`: a *mirror* with the same public
+//! fields stands in, the implementations are written for the real type, and the compiler checks that the mirror
+//! matches. This is how the `ccore` and `math` types are reflected.
+//!
+//! ```
+//! use reflection::{GetPath, Reflect, Typed};
+//!
+//! // Imagine this struct lives in a crate you cannot change.
+//! #[derive(Clone, Copy, Debug, Default, PartialEq)]
+//! pub struct Point {
+//!     pub x: f32,
+//!     pub y: f32,
+//! }
+//!
+//! // The mirror is never used; the implementations are written for `Point`.
+//! #[derive(Reflect)]
+//! #[reflect(remote = Point, name = "other_crate::Point", Default, Clone, PartialEq, Debug)]
+//! #[allow(dead_code)]
+//! struct PointMirror {
+//!     x: f32,
+//!     y: f32,
+//! }
+//!
+//! let mut point = Point { x: 1.0, y: 2.0 };
+//! assert_eq!(Point::static_type_info().path(), "other_crate::Point");
+//! *point.get_path_mut::<f32>("y").unwrap() = 5.0;
+//! assert_eq!(point.y, 5.0);
 //! ```
 //!
 //! # The registry

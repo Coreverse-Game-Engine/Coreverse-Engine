@@ -42,6 +42,13 @@ mod expand;
 /// Every non-generic type also submits a `TypeEntry` to `inventory`, which `TypeRegistry::from_inventory`
 /// collects.
 ///
+/// `remote = <path>` (milestone R6) writes the implementations for a type you cannot put the derive on (a type of
+/// another crate): the annotated item is only a *mirror* with the same fields or variants, its name is never
+/// used, and `name = \"...\"` is required for the stable name. The remote type must have public fields (or only unit
+/// variants, ...) because the generated code reads and writes them: a mirror that has a field or variant too few or
+/// too many, or a different type for it, does not compile. The mirror itself is not used afterwards, so mark it
+/// `#[allow(dead_code)]`.
+///
 /// Metadata attributes (read back through `Metadata`, see the `reflection` crate), on a type, a field or a
 /// variant unless noted:
 ///
