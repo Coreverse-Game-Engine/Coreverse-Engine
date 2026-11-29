@@ -169,6 +169,29 @@ if(_cv_has_ubsan)
     _cv_runtime_lib(_cv_ubsan "ubsan_standalone")
     _cv_runtime_lib(_cv_ubsan_cxx "ubsan_standalone_cxx")
     list(APPEND _cv_link_args "/WHOLEARCHIVE:${_cv_ubsan}" "/WHOLEARCHIVE:${_cv_ubsan_cxx}")
+
+    # The UBSan runtime of LLVM >= 19 is built against the dynamic CRT, so with /MT the link
+    # fails with "undefined symbol: __declspec(dllimport) _stricmp". The shim defines that
+    # import pointer (see cmake/ubsan_win_crt_shim.c). link_libraries() adds it to every
+    # target created after this point.
+    if(NOT _cv_dynamic_crt)
+        get_property(_cv_languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+        if(NOT "C" IN_LIST _cv_languages)
+            message(FATAL_ERROR "CV_SANITIZE=undefined with the static CRT needs the C language enabled (project(... C CXX))")
+        endif()
+        add_library(cv_ubsan_crt_shim STATIC "${CMAKE_CURRENT_LIST_DIR}/ubsan_win_crt_shim.c")
+        link_libraries(cv_ubsan_crt_shim)
+        unset(_cv_languages)
+    endif()
+endif()
+
+if(_cv_has_asan)
+    # With -fsanitize=address the MSVC STL annotates std::string / std::vector storage and
+    # records that choice with #pragma detect_mismatch("annotate_string"/"annotate_vector").
+    # Objects built without ASan (the vcpkg Qt plugins) carry the value 0, ours would carry 1:
+    #     lld-link: error: /failifmismatch: mismatch detected for 'annotate_string'
+    # Turning the annotations off everywhere gives the same value in all objects.
+    add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
 endif()
 
 # Compile side. clang-cl has no -fno-omit-frame-pointer ("unknown argument

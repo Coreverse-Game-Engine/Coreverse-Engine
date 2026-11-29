@@ -1184,15 +1184,13 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
     enabledCore.samplerAnisotropy = m_samplerAnisotropy ? VK_TRUE : VK_FALSE;
     deviceCreateInfo.pEnabledFeatures = &enabledCore;
 
-    // Device-layer validation is deprecated (instance-layer validation
-    // has covered everything since Vulkan 1.1) but harmless to set for
-    // older loaders that might still be present — cheap to keep.
-    std::vector<const char*> layers;
-    if (m_validationEnabled) {
-        layers.push_back(kValidationLayerName);
-    }
-    deviceCreateInfo.enabledLayerCount = static_cast<uint32_t>(layers.size());
-    deviceCreateInfo.ppEnabledLayerNames = layers.data();
+    // No device layers: they were deprecated in Vulkan 1.0.13 and the validation layer is
+    // enabled on the instance only (see CreateInstance). The spec requires
+    // VkDeviceCreateInfo::enabledLayerCount to be 0 (VUID-VkDeviceCreateInfo-enabledLayerCount-12384),
+    // and the validation layer reports a violation of it as an error, which made every GPU
+    // test fail under CV_REQUIRE_VALIDATION.
+    deviceCreateInfo.enabledLayerCount = 0;
+    deviceCreateInfo.ppEnabledLayerNames = nullptr;
 
     if (const VkResult result = vkCreateDevice(m_physicalDevice, &deviceCreateInfo, nullptr, &m_device);
         result != VK_SUCCESS) {

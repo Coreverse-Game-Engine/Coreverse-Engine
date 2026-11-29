@@ -110,29 +110,69 @@ def debugger_infrastructure_crashed(output: str) -> bool:
     )
 
 
+def kill_process_tree(process: subprocess.Popen) -> None:  # type: ignore[type-arg]
+    """Kill a process and its children (lldb, lldb-server, the debuggee).
+
+    subprocess.run(timeout=...) only kills the direct child. A hung lldb run therefore
+    left lldb-server.exe and the test executable (which holds the GPU / a window) behind.
+    """
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    else:
+        process.kill()
+
+
+def run_with_timeout(
+    command: list[str], working_dir: Path, env: dict[str, str], timeout_seconds: int
+) -> tuple[int | None, str, bool]:
+    """Run a command; returns (exit code or None, combined output, timed_out)."""
+    process = subprocess.Popen(
+        command,
+        cwd=str(working_dir),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    try:
+        output, _ = process.communicate(timeout=timeout_seconds)
+        return process.returncode, output or "", False
+    except subprocess.TimeoutExpired:
+        kill_process_tree(process)
+        try:
+            output, _ = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            output = ""
+        return None, output or "", True
+
+
+# lldb prints "Process <pid> launched: ..." when the debuggee started. A run that
+# timed out after that line, without ever printing an exit status, is a debugger hang
+# (lldb-server stopped answering), not a verdict on the program.
+LAUNCHED_RE = re.compile(r"Process\s+\d+\s+launched", re.IGNORECASE)
+
+
+def debugger_hung_after_launch(output: str) -> bool:
+    return bool(LAUNCHED_RE.search(output) or "Launched '" in output) and process_exit_code(output) is None
+
+
 def run_without_debugger(
     executable: Path, arguments: list[str], working_dir: Path, env: dict[str, str], timeout_seconds: int
 ) -> tuple[int | None, str]:
-    """Plain run of the same executable, used only after lldb-server itself crashed."""
+    """Plain run of the same executable, used only after LLDB itself crashed or hung."""
     try:
-        completed = subprocess.run(
-            [str(executable), *arguments],
-            cwd=str(working_dir),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_seconds,
-            check=False,
-        )
-        return completed.returncode, completed.stdout or ""
-    except subprocess.TimeoutExpired:
-        return None, f"timed out after {timeout_seconds}s\n"
+        code, output, timed_out = run_with_timeout([str(executable), *arguments], working_dir, env, timeout_seconds)
     except OSError as exc:
         return None, f"could not launch: {exc}\n"
+    if timed_out:
+        return None, output + f"timed out after {timeout_seconds}s\n"
+    return code, output
 
 
 def main() -> int:
@@ -240,20 +280,7 @@ def main() -> int:
             log.flush()
 
             try:
-                completed = subprocess.run(
-                    lldb_command,
-                    cwd=str(working_dir),
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=timeout_seconds,
-                    check=False,
-                )
-                output = completed.stdout or ""
+                lldb_code, output, timed_out = run_with_timeout(lldb_command, working_dir, env, timeout_seconds)
                 log.write(output)
                 if output and not output.endswith("\n"):
                     log.write("\n")
@@ -262,7 +289,7 @@ def main() -> int:
                 skip_codes = as_int_set(props.get("SKIP_RETURN_CODE"))
                 will_fail = truthy(props.get("WILL_FAIL", False))
 
-                if exit_code in skip_codes:
+                if not timed_out and exit_code in skip_codes:
                     skipped += 1
                     log.write(f"[SKIP] {name}: exit code {exit_code} is configured as SKIP_RETURN_CODE\n")
                     continue
@@ -274,11 +301,21 @@ def main() -> int:
                 # A crash/stopped process usually has no normal exit-status
                 # line. That must not be treated as success even when LLDB
                 # itself returns zero after printing diagnostics.
-                success = completed.returncode == 0 and process_ok
+                success = (not timed_out) and lldb_code == 0 and process_ok
 
-                if not success and debugger_infrastructure_crashed(output):
+                hung = timed_out and debugger_hung_after_launch(output)
+                if timed_out and not hung:
+                    failed += 1
+                    log.write(f"[FAIL] {name}: timed out after {timeout_seconds}s (the program never started under LLDB)\n")
+                    continue
+
+                if not success and (hung or debugger_infrastructure_crashed(output)):
+                    reason = (
+                        f"LLDB hung for {timeout_seconds}s after launching the program (the whole process tree was killed)"
+                        if hung else "lldb-server crashed"
+                    )
                     log.write(
-                        f"[INFRA] {name}: lldb-server crashed (debugger bug, not a program result); "
+                        f"[INFRA] {name}: {reason} (debugger problem, not a program result); "
                         "running the executable once without the debugger\n"
                     )
                     direct_code, direct_output = run_without_debugger(
@@ -293,25 +330,18 @@ def main() -> int:
                     if direct_ok and not strict:
                         passed += 1
                         without_debugger.append(name)
-                        log.write(f"[PASS-NO-DEBUGGER] {name} (direct exit {direct_code}; LLDB crashed)\n")
+                        log.write(f"[PASS-NO-DEBUGGER] {name} (direct exit {direct_code}; LLDB failed)\n")
                     else:
                         failed += 1
-                        log.write(f"[FAIL] {name} (direct exit {direct_code}; LLDB crashed; strict={strict})\n")
+                        log.write(f"[FAIL] {name} (direct exit {direct_code}; LLDB failed; strict={strict})\n")
                     continue
 
                 if success:
                     passed += 1
-                    log.write(f"[PASS] {name} (program exit {exit_code}; LLDB exit {completed.returncode})\n")
+                    log.write(f"[PASS] {name} (program exit {exit_code}; LLDB exit {lldb_code})\n")
                 else:
                     failed += 1
-                    log.write(f"[FAIL] {name} (program exit {exit_code}; LLDB exit {completed.returncode})\n")
-            except subprocess.TimeoutExpired as exc:
-                failed += 1
-                partial = exc.stdout or ""
-                if isinstance(partial, bytes):
-                    partial = partial.decode("utf-8", errors="replace")
-                log.write(partial)
-                log.write(f"[FAIL] {name}: timed out after {timeout_seconds}s\n")
+                    log.write(f"[FAIL] {name} (program exit {exit_code}; LLDB exit {lldb_code})\n")
             except OSError as exc:
                 failed += 1
                 log.write(f"[FAIL] {name}: could not launch LLDB: {exc}\n")
@@ -326,7 +356,7 @@ def main() -> int:
 
     print(f"LLDB C++ tests: {passed} passed, {failed} failed, {skipped} skipped; {total} discovered")
     if without_debugger:
-        print(f"WARNING: {len(without_debugger)} test(s) ran without the debugger (lldb-server crashed): " + ", ".join(without_debugger))
+        print(f"WARNING: {len(without_debugger)} test(s) ran without the debugger (LLDB crashed or hung): " + ", ".join(without_debugger))
     print(f"Detailed log: {log_path}")
     return 0 if failed == 0 and passed + skipped == total else 1
 

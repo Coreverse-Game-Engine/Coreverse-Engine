@@ -543,6 +543,9 @@ def build_phase(
         "--config", CONFIG,
         "--parallel",
         "--verbose",
+        # Ninja: -k 0 keeps going after a failed target, so one run reports every link
+        # error instead of only the first few (the build used to stop at 3-4 of 150 steps).
+        "--", "-k", "0",
     ]
     log_path = logs / f"{phase}_build.log"
     return_code = run_logged(command, log_path, cwd=root, env=env)
