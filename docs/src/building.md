@@ -43,10 +43,15 @@ the Vulkan validation layer is not running.
 * **Editor tests.** The editor links the shared Qt of vcpkg's `x64-windows` triplet. A post-build step copies Qt's
   `platforms` (and `styles`) plugin next to `editor.exe`, so `ctest` and the editor itself work without setting
   `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH`.
-* **clang-cl and the manifest tool.** CMake would pick LLVM's `llvm-mt` for clang-cl, and the manifest it embeds in
-  `editor.exe` makes Windows' side-by-side loader refuse to start the program (ctest reports "bad command").
-  `cmake/PreferMsvcMt.cmake` therefore sets `CMAKE_MT` to the Windows SDK's `mt.exe` (from `PATH`, otherwise the newest
-  installed SDK). Pass `-DCMAKE_MT=<path>` to override it; if no `mt.exe` is found configure prints a warning.
+* **clang-cl and the manifest.** The manifest lld-link generates for `editor.exe` has a `requestedExecutionLevel`
+  without a `level` attribute, so Windows refuses to start the program (error 14001, SideBySide event 62; ctest reports
+  "Process not started"). For clang-cl the editor therefore links with `/MANIFEST:NO` and embeds
+  `engine/cpp/editor/editor.manifest` instead. To see why an executable does not start, run
+  `wevtutil qe Application /q:"*[System[Provider[@Name='SideBySide']]]" /c:3 /rd:true /f:text`.
+* **clang-cl and the manifest tool.** CMake would pick LLVM's `llvm-mt` for clang-cl. `cmake/PreferMsvcMt.cmake` sets
+  `CMAKE_MT` to the Windows SDK's `mt.exe` (from `PATH`, otherwise the newest installed SDK) so both compilers embed
+  manifests with the same tool. Pass `-DCMAKE_MT=<path>` to override it; if no `mt.exe` is found configure prints a
+  warning.
 
 ## Benchmarks
 

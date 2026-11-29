@@ -126,6 +126,19 @@ if(WIN32)
     cv_deploy_qt_plugin(Qt6::QModernWindowsStylePlugin styles)
 endif()
 
+# clang-cl (MSVC ABI) + lld-link: the manifest lld generates by itself contains a
+# <requestedExecutionLevel> without its required `level` attribute, so Windows
+# refuses to start editor.exe ("application could not be started because its
+# side-by-side configuration is incorrect", error 14001; SideBySide event 62;
+# ctest: "Process not started"). Link with /MANIFEST:NO instead and embed the
+# manifest in editor.manifest, which CMake merges into the executable with mt.
+# MSVC's link.exe writes a valid manifest, so that build is left alone.
+if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+        AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_sources(editor PRIVATE editor.manifest)
+    target_link_options(editor PRIVATE /MANIFEST:NO)
+endif()
+
 if(APPLE)
     # The .mm file includes headers that use std::expected, so it needs
     # the same language level as the C++ sources.
