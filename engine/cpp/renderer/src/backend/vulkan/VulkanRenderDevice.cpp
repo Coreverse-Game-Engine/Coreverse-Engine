@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -79,6 +80,7 @@ static_assert(SameBits(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_A
 static_assert(SameBits(VK_PIPELINE_STAGE_2_HOST_BIT, VK_PIPELINE_STAGE_HOST_BIT));
 static_assert(SameBits(VK_ACCESS_2_HOST_READ_BIT, VK_ACCESS_HOST_READ_BIT));
 static_assert(SameBits(VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT));
+static_assert(SameBits(VK_ACCESS_2_TRANSFER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT));
 static_assert(SameBits(VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT));
 static_assert(SameBits(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT));
 static_assert(SameBits(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT));
@@ -202,6 +204,101 @@ void CmdMakeTransferWritesVisible(
     );
 }
 
+// ---- images ----
+
+VkFormat ToVkFormat(ImageFormat format) noexcept
+{
+    switch (format) {
+        case ImageFormat::R8Unorm:
+            return VK_FORMAT_R8_UNORM;
+        case ImageFormat::Rg8Unorm:
+            return VK_FORMAT_R8G8_UNORM;
+        case ImageFormat::Rgba8Unorm:
+            return VK_FORMAT_R8G8B8A8_UNORM;
+        case ImageFormat::Rgba8Srgb:
+            return VK_FORMAT_R8G8B8A8_SRGB;
+        case ImageFormat::Rgba16Float:
+            return VK_FORMAT_R16G16B16A16_SFLOAT;
+    }
+    return VK_FORMAT_UNDEFINED;
+}
+
+VkImageUsageFlags ToVkImageUsage(ImageUsage usage) noexcept
+{
+    VkImageUsageFlags flags = 0;
+    if (HasFlag(usage, ImageUsage::Sampled)) {
+        flags |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    }
+    if (HasFlag(usage, ImageUsage::TransferSrc)) {
+        flags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
+    if (HasFlag(usage, ImageUsage::TransferDst)) {
+        flags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    }
+    return flags;
+}
+
+/// Where an image rests between device calls: the layout shaders read it in, or GENERAL for an
+/// image that is only ever transferred to/from.
+VkImageLayout RestingLayoutFor(ImageUsage usage) noexcept
+{
+    return HasFlag(usage, ImageUsage::Sampled) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+}
+
+VkImageSubresourceRange ColorRange(std::uint32_t baseMipLevel, std::uint32_t levelCount) noexcept
+{
+    return {VK_IMAGE_ASPECT_COLOR_BIT, baseMipLevel, levelCount, 0, 1};
+}
+
+constexpr VkPipelineStageFlags2 kAllCommandsStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+constexpr VkAccessFlags2 kMemoryReadWrite = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+/// A transition that starts a transfer on `range`: ordered after everything earlier in the queue
+/// (execution dependency only - reads need no availability), into `dstStage`/`dstAccess`.
+ImageBarrier BeginTransfer(
+    VkImage image,
+    VkImageSubresourceRange range,
+    VkImageLayout oldLayout,
+    VkImageLayout newLayout,
+    VkPipelineStageFlags2 dstStage,
+    VkAccessFlags2 dstAccess
+) noexcept
+{
+    return {image, range, oldLayout, newLayout, kAllCommandsStage, 0, dstStage, dstAccess};
+}
+
+/// A transition that ends a transfer on `range` and hands the levels to everything later in the
+/// queue (shaders, further transfers).
+ImageBarrier EndTransfer(
+    VkImage image,
+    VkImageSubresourceRange range,
+    VkImageLayout oldLayout,
+    VkImageLayout newLayout,
+    VkPipelineStageFlags2 srcStage,
+    VkAccessFlags2 srcAccess
+) noexcept
+{
+    return {image, range, oldLayout, newLayout, srcStage, srcAccess, kAllCommandsStage, kMemoryReadWrite};
+}
+
+VkFilter ToVkFilter(FilterMode mode) noexcept
+{
+    return mode == FilterMode::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+}
+
+VkSamplerAddressMode ToVkAddressMode(AddressMode mode) noexcept
+{
+    switch (mode) {
+        case AddressMode::Repeat:
+            return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        case AddressMode::MirroredRepeat:
+            return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        case AddressMode::ClampToEdge:
+            return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    }
+    return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+}
+
 /// Turns a failed Vulkan call into a RenderError. Device loss and memory
 /// exhaustion get their own codes (a render loop reacts to them very
 /// differently from anything else); everything else keeps `fallback`, and
@@ -264,6 +361,23 @@ struct VulkanBufferHandle {
     /// Value-initialized instead of spelled BufferUsage::None: X11's X.h #defines `None`, and this file
     /// includes it on Linux.
     BufferUsage usage{};
+};
+
+/// What Image's void* points at for the Vulkan backend.
+struct VulkanImageHandle {
+    VkImage image = VK_NULL_HANDLE;
+    /// 2D view of every mip level, what descriptors will use; null for an image without
+    /// ImageUsage::Sampled (Vulkan does not allow a view on a transfer-only image).
+    VkImageView view = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    /// The layout the image is in between device calls (see Image's class comment).
+    VkImageLayout restingLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+
+/// What Sampler's void* points at for the Vulkan backend.
+struct VulkanSamplerHandle {
+    VkSampler sampler = VK_NULL_HANDLE;
 };
 
 /// Everything Phase 5.4's swapchain owns beyond the VkSwapchainKHR handle
@@ -1060,6 +1174,15 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
     if (m_dynamicRendering || hasSynchronization2) {
         deviceCreateInfo.pNext = &enabled13;
     }
+
+    // Core features: only anisotropic filtering, and only when the device has it.
+    VkPhysicalDeviceFeatures supportedCore{};
+    vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedCore);
+    m_samplerAnisotropy = supportedCore.samplerAnisotropy == VK_TRUE;
+    m_maxSamplerAnisotropy = deviceProps.limits.maxSamplerAnisotropy;
+    VkPhysicalDeviceFeatures enabledCore{};
+    enabledCore.samplerAnisotropy = m_samplerAnisotropy ? VK_TRUE : VK_FALSE;
+    deviceCreateInfo.pEnabledFeatures = &enabledCore;
 
     // Device-layer validation is deprecated (instance-layer validation
     // has covered everything since Vulkan 1.1) but harmless to set for
@@ -2322,6 +2445,507 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyBuffer(
     CmdMakeTransferWritesVisible(
         m_uploadCommandBuffer, m_synchronization2, dstHandle->buffer, region.dstOffset, region.size
     );
+    return EndUploadCommandsAndWait();
+}
+
+// ---------------------------------------------------------------------------
+// Images and samplers (milestone M4)
+//
+// Every image rests in one layout between device calls (Image's class comment): the calls below
+// move the levels they touch into a transfer layout and back, inside one submit-and-wait on the
+// upload command buffer, so nothing outside this file ever tracks a layout.
+// ---------------------------------------------------------------------------
+
+std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDesc& desc) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (desc.width == 0 || desc.height == 0) {
+        return invalid("CreateImage: width and height must be at least 1");
+    }
+    if (desc.usage == ImageUsage{}) {
+        return invalid("CreateImage: usage must not be empty");
+    }
+    const std::uint32_t fullChain = FullMipChainLength(desc.width, desc.height);
+    const std::uint32_t mipLevels = desc.mipLevels == 0 ? fullChain : desc.mipLevels;
+    if (mipLevels > fullChain) {
+        return invalid(
+            "CreateImage: " + std::to_string(mipLevels) + " mip levels requested, but a " + std::to_string(desc.width) +
+            "x" + std::to_string(desc.height) + " image has at most " + std::to_string(fullChain)
+        );
+    }
+    if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
+        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+    }
+
+    const VkFormat format = ToVkFormat(desc.format);
+    const VkImageUsageFlags usage = ToVkImageUsage(desc.usage);
+
+    VkImageFormatProperties formatProperties{};
+    if (const VkResult result = vkGetPhysicalDeviceImageFormatProperties(
+            m_physicalDevice, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0, &formatProperties
+        );
+        result == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported, "CreateImage: the device does not support this format/usage combination"
+            }
+        );
+    } else if (result != VK_SUCCESS) {
+        return std::unexpected(
+            MakeVkError(RenderErrorCode::InitializationFailed, "vkGetPhysicalDeviceImageFormatProperties", result)
+        );
+    }
+    if (desc.width > formatProperties.maxExtent.width || desc.height > formatProperties.maxExtent.height ||
+        mipLevels > formatProperties.maxMipLevels) {
+        return invalid(
+            "CreateImage: the device supports at most " + std::to_string(formatProperties.maxExtent.width) + "x" +
+            std::to_string(formatProperties.maxExtent.height) + " with " +
+            std::to_string(formatProperties.maxMipLevels) + " mip levels for this format"
+        );
+    }
+
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {desc.width, desc.height, 1};
+    imageInfo.mipLevels = mipLevels;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = usage;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+
+    VkImage image = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    if (const VkResult result = vmaCreateImage(m_allocator, &imageInfo, &allocInfo, &image, &allocation, nullptr);
+        result != VK_SUCCESS) {
+        return std::unexpected(MakeVkError(
+            result == VK_ERROR_OUT_OF_DEVICE_MEMORY ? RenderErrorCode::OutOfMemory
+                                                    : RenderErrorCode::InitializationFailed,
+            "vmaCreateImage",
+            result
+        ));
+    }
+
+    // Only a Sampled image gets a view: Vulkan forbids a view on an image whose usage is transfer
+    // only (VUID-VkImageViewCreateInfo-image-04441), and nothing else in the renderer needs one yet.
+    VkImageView view = VK_NULL_HANDLE;
+    if (HasFlag(desc.usage, ImageUsage::Sampled)) {
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = format;
+        viewInfo.subresourceRange = ColorRange(0, mipLevels);
+        if (const VkResult result = vkCreateImageView(m_device, &viewInfo, nullptr, &view); result != VK_SUCCESS) {
+            vmaDestroyImage(m_allocator, image, allocation);
+            return std::unexpected(MakeVkError(RenderErrorCode::InitializationFailed, "vkCreateImageView", result));
+        }
+    }
+
+    // Born UNDEFINED; one transition puts every level into the resting layout, so no later call
+    // has to know whether the image was ever touched.
+    const VkImageLayout resting = RestingLayoutFor(desc.usage);
+    auto begun = BeginUploadCommands();
+    if (begun) {
+        CmdImageBarrier(
+            m_uploadCommandBuffer,
+            m_synchronization2,
+            BeginTransfer(
+                image, ColorRange(0, mipLevels), VK_IMAGE_LAYOUT_UNDEFINED, resting, kAllCommandsStage, kMemoryReadWrite
+            )
+        );
+        begun = EndUploadCommandsAndWait();
+    }
+    if (!begun) {
+        vkDestroyImageView(m_device, view, nullptr);
+        vmaDestroyImage(m_allocator, image, allocation);
+        return std::unexpected(begun.error());
+    }
+
+    auto* handle = new (std::nothrow) VulkanImageHandle{image, view, allocation, format, resting};
+    if (handle == nullptr) {
+        vkDestroyImageView(m_device, view, nullptr);
+        vmaDestroyImage(m_allocator, image, allocation);
+        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for image handle"});
+    }
+    ImageDesc resolved = desc;
+    resolved.mipLevels = mipLevels;
+    return MakeImage(this, handle, resolved);
+}
+
+void VulkanRenderDevice::ReleaseImage(void* nativeHandle) noexcept
+{
+    if (nativeHandle == nullptr) {
+        return;
+    }
+    auto* handle = static_cast<VulkanImageHandle*>(nativeHandle);
+    vkDestroyImageView(m_device, handle->view, nullptr);
+    vmaDestroyImage(m_allocator, handle->image, handle->allocation);
+    delete handle;
+}
+
+std::expected<Sampler, RenderError> VulkanRenderDevice::CreateSampler(const SamplerDesc& desc) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (std::isnan(desc.maxAnisotropy) || std::isnan(desc.minLod) || std::isnan(desc.maxLod)) {
+        return invalid("CreateSampler: maxAnisotropy, minLod and maxLod must not be NaN");
+    }
+    if (desc.minLod < 0.0f || desc.maxLod < desc.minLod) {
+        return invalid("CreateSampler: needs 0 <= minLod <= maxLod");
+    }
+
+    const bool anisotropy = desc.maxAnisotropy > 1.0f && m_samplerAnisotropy;
+    VkSamplerCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    info.magFilter = ToVkFilter(desc.magFilter);
+    info.minFilter = ToVkFilter(desc.minFilter);
+    info.mipmapMode =
+        desc.mipmapMode == MipmapMode::Nearest ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    info.addressModeU = ToVkAddressMode(desc.addressModeU);
+    info.addressModeV = ToVkAddressMode(desc.addressModeV);
+    info.addressModeW = info.addressModeU; // 2D images only; the value must still be valid
+    info.anisotropyEnable = anisotropy ? VK_TRUE : VK_FALSE;
+    info.maxAnisotropy = anisotropy ? std::min(desc.maxAnisotropy, m_maxSamplerAnisotropy) : 1.0f;
+    info.minLod = desc.minLod;
+    info.maxLod = desc.maxLod;
+    info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+
+    VkSampler sampler = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateSampler(m_device, &info, nullptr, &sampler); result != VK_SUCCESS) {
+        return std::unexpected(MakeVkError(RenderErrorCode::InitializationFailed, "vkCreateSampler", result));
+    }
+    auto* handle = new (std::nothrow) VulkanSamplerHandle{sampler};
+    if (handle == nullptr) {
+        vkDestroySampler(m_device, sampler, nullptr);
+        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for sampler handle"});
+    }
+    return MakeSampler(this, handle);
+}
+
+void VulkanRenderDevice::ReleaseSampler(void* nativeHandle) noexcept
+{
+    if (nativeHandle == nullptr) {
+        return;
+    }
+    auto* handle = static_cast<VulkanSamplerHandle*>(nativeHandle);
+    vkDestroySampler(m_device, handle->sampler, nullptr);
+    delete handle;
+}
+
+std::expected<void, RenderError>
+VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t size, std::uint32_t mipLevel) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (!dst.IsValid() || DeviceOf(dst) != this) {
+        return invalid("UploadImage: the destination is not a valid Image of this device");
+    }
+    if (!HasFlag(dst.GetUsage(), ImageUsage::TransferDst)) {
+        return invalid("UploadImage: the image was not created with ImageUsage::TransferDst");
+    }
+    if (mipLevel >= dst.GetMipLevels()) {
+        return invalid(
+            "UploadImage: mip level " + std::to_string(mipLevel) + " is out of range (the image has " +
+            std::to_string(dst.GetMipLevels()) + ")"
+        );
+    }
+    const std::size_t expected = dst.GetMipSizeBytes(mipLevel);
+    if (data == nullptr || size != expected) {
+        return invalid(
+            "UploadImage: data is null or its size (" + std::to_string(size) + " bytes) is not the mip level's size (" +
+            std::to_string(expected) + " bytes)"
+        );
+    }
+    if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
+        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+    }
+
+    const auto* handle = static_cast<const VulkanImageHandle*>(dst.GetNativeHandle());
+    const std::uint32_t width = dst.GetMipWidth(mipLevel);
+    const std::uint32_t height = dst.GetMipHeight(mipLevel);
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * BytesPerPixel(dst.GetFormat());
+    if (rowBytes > kMaxStagingBytes) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported, "UploadImage: one row of pixels is larger than the staging buffer"
+            }
+        );
+    }
+    const VkImageSubresourceRange range = ColorRange(mipLevel, 1);
+
+    // The level is copied in bands of whole rows that fit the staging buffer; the first band's
+    // submit moves it into TRANSFER_DST (its old contents are overwritten completely, hence
+    // UNDEFINED), the last one's moves it back to the resting layout.
+    const auto* bytes = static_cast<const std::byte*>(data);
+    std::uint32_t row = 0;
+    while (row < height) {
+        const std::size_t wantedRows = std::min<std::size_t>(height - row, kMaxStagingBytes / rowBytes);
+        if (auto ensured = EnsureStagingBuffer(wantedRows * rowBytes); !ensured && m_stagingCapacity == 0) {
+            return std::unexpected(ensured.error());
+        }
+        const std::size_t bandRows = std::min(wantedRows, m_stagingCapacity / rowBytes);
+        if (bandRows == 0) {
+            return std::unexpected(
+                RenderError{RenderErrorCode::OutOfMemory, "UploadImage: the staging buffer cannot hold one row"}
+            );
+        }
+        const std::size_t bandBytes = bandRows * rowBytes;
+        std::memcpy(m_stagingMapped, bytes + static_cast<std::size_t>(row) * rowBytes, bandBytes);
+        vmaFlushAllocation(m_allocator, m_stagingAllocation, 0, bandBytes); // no-op on coherent memory
+
+        const bool first = row == 0;
+        const bool last = row + bandRows == height;
+        if (auto begun = BeginUploadCommands(); !begun) {
+            return begun;
+        }
+        if (first) {
+            CmdImageBarrier(
+                m_uploadCommandBuffer,
+                m_synchronization2,
+                BeginTransfer(
+                    handle->image,
+                    range,
+                    VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT
+                )
+            );
+        }
+        VkBufferImageCopy region{};
+        region.bufferOffset = 0;
+        region.bufferRowLength = 0; // tightly packed
+        region.bufferImageHeight = 0;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, 0, 1};
+        region.imageOffset = {0, static_cast<std::int32_t>(row), 0};
+        region.imageExtent = {width, static_cast<std::uint32_t>(bandRows), 1};
+        vkCmdCopyBufferToImage(
+            m_uploadCommandBuffer, m_stagingBuffer, handle->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region
+        );
+        if (last) {
+            CmdImageBarrier(
+                m_uploadCommandBuffer,
+                m_synchronization2,
+                EndTransfer(
+                    handle->image,
+                    range,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    handle->restingLayout,
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT
+                )
+            );
+        }
+        if (auto finished = EndUploadCommandsAndWait(); !finished) {
+            return finished;
+        }
+        row += static_cast<std::uint32_t>(bandRows);
+    }
+    return {};
+}
+
+std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& image) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (!image.IsValid() || DeviceOf(image) != this) {
+        return invalid("GenerateMips: not a valid Image of this device");
+    }
+    if (!HasFlag(image.GetUsage(), ImageUsage::TransferSrc) || !HasFlag(image.GetUsage(), ImageUsage::TransferDst)) {
+        return invalid("GenerateMips: the image needs both ImageUsage::TransferSrc and ImageUsage::TransferDst");
+    }
+    const std::uint32_t levels = image.GetMipLevels();
+    if (levels <= 1) {
+        return {}; // nothing to generate
+    }
+    const auto* handle = static_cast<const VulkanImageHandle*>(image.GetNativeHandle());
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(m_physicalDevice, handle->format, &formatProperties);
+    constexpr VkFormatFeatureFlags kNeeded = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if ((formatProperties.optimalTilingFeatures & kNeeded) != kNeeded) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported, "GenerateMips: the device cannot blit this format with linear filtering"
+            }
+        );
+    }
+    if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
+        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+    }
+
+    if (auto begun = BeginUploadCommands(); !begun) {
+        return begun;
+    }
+    const VkCommandBuffer commandBuffer = m_uploadCommandBuffer;
+    const VkImage vkImage = handle->image;
+    // Level 0 (uploaded) becomes the first blit source; the levels to fill start as scratch.
+    CmdImageBarrier(
+        commandBuffer,
+        m_synchronization2,
+        BeginTransfer(
+            vkImage,
+            ColorRange(0, 1),
+            handle->restingLayout,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT
+        )
+    );
+    CmdImageBarrier(
+        commandBuffer,
+        m_synchronization2,
+        BeginTransfer(
+            vkImage,
+            ColorRange(1, levels - 1),
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT
+        )
+    );
+    for (std::uint32_t level = 1; level < levels; ++level) {
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+        blit.srcOffsets[1] = {
+            static_cast<std::int32_t>(image.GetMipWidth(level - 1)),
+            static_cast<std::int32_t>(image.GetMipHeight(level - 1)),
+            1
+        };
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        blit.dstOffsets[1] = {
+            static_cast<std::int32_t>(image.GetMipWidth(level)), static_cast<std::int32_t>(image.GetMipHeight(level)), 1
+        };
+        vkCmdBlitImage(
+            commandBuffer,
+            vkImage,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            vkImage,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &blit,
+            VK_FILTER_LINEAR
+        );
+        // This level is done writing and is the source of the next blit.
+        CmdImageBarrier(
+            commandBuffer,
+            m_synchronization2,
+            {vkImage,
+             ColorRange(level, 1),
+             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+             VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+             VK_ACCESS_2_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+             VK_ACCESS_2_TRANSFER_READ_BIT}
+        );
+    }
+    CmdImageBarrier(
+        commandBuffer,
+        m_synchronization2,
+        EndTransfer(
+            vkImage,
+            ColorRange(0, levels),
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            handle->restingLayout,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT
+        )
+    );
+    return EndUploadCommandsAndWait();
+}
+
+std::expected<void, RenderError> VulkanRenderDevice::CopyImageToBuffer(
+    const Image& src, const Buffer& dst, std::uint32_t mipLevel, std::size_t dstOffset
+) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (!src.IsValid() || DeviceOf(src) != this) {
+        return invalid("CopyImageToBuffer: the source is not a valid Image of this device");
+    }
+    if (!dst.IsValid() || DeviceOf(dst) != this) {
+        return invalid("CopyImageToBuffer: the destination is not a valid Buffer of this device");
+    }
+    const auto* dstHandle = static_cast<const VulkanBufferHandle*>(dst.GetNativeHandle());
+    if (!HasFlag(src.GetUsage(), ImageUsage::TransferSrc)) {
+        return invalid("CopyImageToBuffer: the image was not created with ImageUsage::TransferSrc");
+    }
+    if (!HasFlag(dstHandle->usage, BufferUsage::TransferDst)) {
+        return invalid("CopyImageToBuffer: the buffer was not created with BufferUsage::TransferDst");
+    }
+    if (mipLevel >= src.GetMipLevels()) {
+        return invalid(
+            "CopyImageToBuffer: mip level " + std::to_string(mipLevel) + " is out of range (the image has " +
+            std::to_string(src.GetMipLevels()) + ")"
+        );
+    }
+    const std::size_t bytes = src.GetMipSizeBytes(mipLevel);
+    if (dstOffset % 4 != 0 || dstOffset % BytesPerPixel(src.GetFormat()) != 0) {
+        return invalid("CopyImageToBuffer: dstOffset must be a multiple of 4 and of the format's bytes per pixel");
+    }
+    if (dstOffset > dst.GetSize() || bytes > dst.GetSize() - dstOffset) {
+        return invalid(
+            "CopyImageToBuffer: the mip level (" + std::to_string(bytes) +
+            " bytes) does not fit into the buffer at that offset"
+        );
+    }
+    if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
+        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+    }
+
+    const auto* srcHandle = static_cast<const VulkanImageHandle*>(src.GetNativeHandle());
+    const VkImageSubresourceRange range = ColorRange(mipLevel, 1);
+    if (auto begun = BeginUploadCommands(); !begun) {
+        return begun;
+    }
+    CmdImageBarrier(
+        m_uploadCommandBuffer,
+        m_synchronization2,
+        BeginTransfer(
+            srcHandle->image,
+            range,
+            srcHandle->restingLayout,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT
+        )
+    );
+    VkBufferImageCopy region{};
+    region.bufferOffset = dstOffset;
+    region.bufferRowLength = 0; // tightly packed
+    region.bufferImageHeight = 0;
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, 0, 1};
+    region.imageExtent = {src.GetMipWidth(mipLevel), src.GetMipHeight(mipLevel), 1};
+    vkCmdCopyImageToBuffer(
+        m_uploadCommandBuffer, srcHandle->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstHandle->buffer, 1, &region
+    );
+    CmdImageBarrier(
+        m_uploadCommandBuffer,
+        m_synchronization2,
+        EndTransfer(
+            srcHandle->image,
+            range,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            srcHandle->restingLayout,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT
+        )
+    );
+    CmdMakeTransferWritesVisible(m_uploadCommandBuffer, m_synchronization2, dstHandle->buffer, dstOffset, bytes);
     return EndUploadCommandsAndWait();
 }
 

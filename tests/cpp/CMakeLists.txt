@@ -135,6 +135,16 @@ if(BUILD_RENDERER)
     add_test(NAME buffer_upload_test COMMAND buffer_upload_test)
     set_tests_properties(buffer_upload_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
+    # Renderer M4 proof: Image, Sampler and the image side of the staging path --
+    # every format round-trips through UploadImage/CopyImageToBuffer, mip levels are
+    # independent, GenerateMips matches a CPU box filter, a level larger than the
+    # staging buffer is uploaded in bands, samplers of every kind, every misuse
+    # refused, DeviceLost after a simulated loss.
+    add_executable(image_test image_test.cpp)
+    target_link_libraries(image_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME image_test COMMAND image_test)
+    set_tests_properties(image_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
     # Renderer M2 proof: the same loader behind renderer_vfs::MakeVfsShaderReader()
     # against the real Rust VFS (Development mode, temporary project) -- the
     # shader file under Assets/shaders wins over the built-in copy, bad files
@@ -221,9 +231,9 @@ if(BUILD_RENDERER)
     # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
     # feature takes the legacy vkCmdPipelineBarrier path, which a 1.3 driver would never
     # exercise on its own. CV_RENDERER_LEGACY_BARRIERS=1 forces it, so the same three
-    # executables that cover every barrier site (uploads, ClearColor, the graphics pass)
-    # run once more through the fallback.
-    foreach(legacy_barrier_test buffer_upload_test frame_sync_test graphics_pass_test)
+    # executables that cover every barrier site (buffer and image uploads, mip generation,
+    # ClearColor, the graphics pass) run once more through the fallback.
+    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test)
         add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
         set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
                 ${CV_GPU_TEST_PROPERTIES}

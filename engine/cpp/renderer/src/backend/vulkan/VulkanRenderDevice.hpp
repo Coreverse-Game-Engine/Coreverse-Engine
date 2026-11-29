@@ -92,6 +92,19 @@ public:
         const Buffer& src, const Buffer& dst, std::size_t size, std::size_t srcOffset, std::size_t dstOffset
     ) noexcept override;
 
+    [[nodiscard]] std::expected<Image, RenderError> CreateImage(const ImageDesc& desc) noexcept override;
+
+    [[nodiscard]] std::expected<Sampler, RenderError> CreateSampler(const SamplerDesc& desc) noexcept override;
+
+    [[nodiscard]] std::expected<void, RenderError>
+    UploadImage(const Image& dst, const void* data, std::size_t size, std::uint32_t mipLevel) noexcept override;
+
+    [[nodiscard]] std::expected<void, RenderError> GenerateMips(const Image& image) noexcept override;
+
+    [[nodiscard]] std::expected<void, RenderError> CopyImageToBuffer(
+        const Image& src, const Buffer& dst, std::uint32_t mipLevel, std::size_t dstOffset
+    ) noexcept override;
+
     [[nodiscard]] std::expected<ShaderModule, RenderError>
     CreateShaderModule(std::span<const std::uint32_t> spirv) noexcept override;
 
@@ -151,6 +164,8 @@ protected:
     void ReleaseBuffer(void* nativeHandle) noexcept override;
     void ReleaseGraphicsPipeline(void* nativeHandle) noexcept override;
     void ReleaseShaderModule(void* nativeHandle) noexcept override;
+    void ReleaseImage(void* nativeHandle) noexcept override;
+    void ReleaseSampler(void* nativeHandle) noexcept override;
     std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept override;
     std::expected<void, RenderError>
@@ -246,6 +261,11 @@ private:
     /// variable CV_RENDERER_LEGACY_BARRIERS=1 asks for the legacy path (so the fallback, which only
     /// pre-1.3 devices take, stays under test on a 1.3 driver).
     bool m_synchronization2 = false;
+
+    /// VkPhysicalDeviceFeatures::samplerAnisotropy was available and enabled, and the device's
+    /// maximum anisotropy; CreateSampler() clamps SamplerDesc::maxAnisotropy to them.
+    bool m_samplerAnisotropy = false;
+    float m_maxSamplerAnisotropy = 1.0f;
 
     // Upload path (see BeginUploadCommands()); all null/0 until the first UploadBuffer()/CopyBuffer().
     VkCommandBuffer m_uploadCommandBuffer = VK_NULL_HANDLE; ///< From m_commandPool; freed with the pool.
