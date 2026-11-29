@@ -547,6 +547,7 @@ The wrapper scripts `devkit/scripts/configure-linux.sh`, `configure-macos.sh` an
 cargo test --workspace --all-features                              # Rust
 cargo test -p math --no-default-features --features no_std         # math, libm backend
 ctest --preset linux-gcc-release-nogpu                             # C++ tests that need no GPU (incl. cv-math vs. the Rust math crate)
+                                                                   # every test preset has a "-nogpu" twin, e.g. windows-clang-release-nogpu
 ```
 
 The GPU/editor tests (`ctest --preset linux-gcc-release`) need a Vulkan driver; CI runs them with software Vulkan under Xvfb. They include the graphics pass test and the editor smoke tests (one of them loses the device on purpose and requires recovery). Set `CV_REQUIRE_VALIDATION=1` to fail when the Vulkan validation layer is not running.

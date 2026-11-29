@@ -87,6 +87,45 @@ target_link_libraries(editor
         Qt6::Widgets
 )
 
+# Windows + shared Qt (vcpkg x64-windows): the platform plugin (qwindows.dll /
+# qwindowsd.dll) is a separate DLL that Qt loads at run time from
+# <exe dir>/platforms or from QT_PLUGIN_PATH / QT_QPA_PLATFORM_PLUGIN_PATH.
+# vcpkg's app-local deployment copies the Qt *libraries* next to the executable
+# but not the plugins, so editor.exe (and with it the editor ctest tests) failed
+# with "no Qt platform plugin could be initialized" unless those variables were
+# exported by hand (MSVC and clang-cl alike). Copying the plugins next to the
+# executable after every build makes `ctest` and a double-clicked editor.exe
+# work without any environment setup. The generator expressions pick
+# qwindowsd.dll for Debug and qwindows.dll for Release.
+# Static Qt (x64-windows-static) links the plugin into the executable instead;
+# its plugin targets are STATIC_LIBRARY, so nothing is copied there.
+function(cv_deploy_qt_plugin plugin_target plugin_dir)
+    if(NOT TARGET ${plugin_target})
+        return()
+    endif()
+    get_target_property(_cv_plugin_type ${plugin_target} TYPE)
+    if(NOT _cv_plugin_type STREQUAL "MODULE_LIBRARY")
+        return()
+    endif()
+    add_custom_command(TARGET editor POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:editor>/${plugin_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:${plugin_target}>" "$<TARGET_FILE_DIR:editor>/${plugin_dir}/"
+            COMMENT "Deploying Qt ${plugin_dir} plugin next to editor"
+            VERBATIM)
+endfunction()
+
+if(WIN32)
+    if(NOT TARGET Qt6::QWindowsIntegrationPlugin)
+        # Without the platform plugin the editor cannot start at all.
+        message(WARNING "Qt6::QWindowsIntegrationPlugin not found: the Qt platform plugin is not deployed next to "
+                        "editor.exe. Set QT_QPA_PLATFORM_PLUGIN_PATH to "
+                        "<vcpkg_installed>/<triplet>/Qt6/plugins/platforms (debug/Qt6/plugins/platforms for Debug).")
+    endif()
+    cv_deploy_qt_plugin(Qt6::QWindowsIntegrationPlugin platforms)
+    cv_deploy_qt_plugin(Qt6::QModernWindowsStylePlugin styles)
+endif()
+
 if(APPLE)
     # The .mm file includes headers that use std::expected, so it needs
     # the same language level as the C++ sources.

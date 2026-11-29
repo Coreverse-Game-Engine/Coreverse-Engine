@@ -5,9 +5,24 @@ cmake_minimum_required(VERSION 4.4)
 # ("cmakeMinimumRequired") and this line must match it. When raising the
 # minimum, change all three together. Declaring 4.4 as the minimum also
 # switches every policy introduced up to 4.4 to its NEW behavior.
+
+# Must come before project(): makes clang-cl use the MSVC manifest tool
+# (mt.exe) instead of llvm-mt, see the module.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/PreferMsvcMt.cmake")
+
 project(CoreverseEngine VERSION 0.1.0 LANGUAGES CXX C)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+
+# Safety net for the case PreferMsvcMt.cmake could not help (no mt.exe found, or
+# CMAKE_MT was passed explicitly): clang-cl with llvm-mt produces an editor.exe
+# that Windows refuses to start.
+if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+        AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+        AND CMAKE_MT MATCHES "llvm-mt")
+    message(WARNING "Coreverse: CMAKE_MT is ${CMAKE_MT}. Executables with an embedded manifest (editor.exe) may "
+                    "fail to start (SxS / \"bad command\"); point CMAKE_MT at the Windows SDK's mt.exe.")
+endif()
 
 # ------------------------------------------------------------------
 # Language standard

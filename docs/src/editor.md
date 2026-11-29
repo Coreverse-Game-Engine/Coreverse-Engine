@@ -19,7 +19,8 @@ editor --smoke-frames 120 --simulate-device-loss # also lose the device at frame
 ```
 
 Both are ctest tests (`editor_render_smoke`, `editor_device_loss_smoke`, labels `gpu;editor`); they also fail on any
-Vulkan validation error.
+Vulkan validation error. On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
+`editor.exe`, which is where Qt looks for it; no `QT_*PLUGIN_PATH` variables are needed.
 
 ## Not there yet
 

@@ -432,6 +432,42 @@
         },
 
         {
+            "name": "windows-msvc-static-debug-nogpu",
+            "displayName": "Windows x64 Debug (MSVC, Static CRT) - without GPU tests",
+            "inherits": ["windows-msvc-static-debug", "filter-no-gpu"]
+        },
+
+        {
+            "name": "windows-msvc-static-release-nogpu",
+            "displayName": "Windows x64 Release (MSVC, Static CRT) - without GPU tests",
+            "inherits": ["windows-msvc-static-release", "filter-no-gpu"]
+        },
+
+        {
+            "name": "windows-clang-debug-nogpu",
+            "displayName": "Windows x64 Debug (Clang) - without GPU tests",
+            "inherits": ["windows-clang-debug", "filter-no-gpu"]
+        },
+
+        {
+            "name": "windows-clang-release-nogpu",
+            "displayName": "Windows x64 Release (Clang) - without GPU tests",
+            "inherits": ["windows-clang-release", "filter-no-gpu"]
+        },
+
+        {
+            "name": "windows-clang-gnu-debug-nogpu",
+            "displayName": "Windows x64 Debug (Clang GNU) - without GPU tests",
+            "inherits": ["windows-clang-gnu-debug", "filter-no-gpu"]
+        },
+
+        {
+            "name": "windows-clang-gnu-release-nogpu",
+            "displayName": "Windows x64 Release (Clang GNU) - without GPU tests",
+            "inherits": ["windows-clang-gnu-release", "filter-no-gpu"]
+        },
+
+        {
             "name": "linux-gcc-debug-nogpu",
             "displayName": "Linux x64 Debug (GCC) - without GPU tests",
             "inherits": ["linux-gcc-debug", "filter-no-gpu"]
@@ -441,6 +477,18 @@
             "name": "linux-gcc-release-nogpu",
             "displayName": "Linux x64 Release (GCC) - without GPU tests",
             "inherits": ["linux-gcc-release", "filter-no-gpu"]
+        },
+
+        {
+            "name": "linux-clang-debug-nogpu",
+            "displayName": "Linux x64 Debug (Clang) - without GPU tests",
+            "inherits": ["linux-clang-debug", "filter-no-gpu"]
+        },
+
+        {
+            "name": "linux-clang-release-nogpu",
+            "displayName": "Linux x64 Release (Clang) - without GPU tests",
+            "inherits": ["linux-clang-release", "filter-no-gpu"]
         },
 
         {
