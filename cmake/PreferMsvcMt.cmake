@@ -13,11 +13,22 @@
 # from the Windows SDK, which is what the MSVC build uses, does not have that
 # problem.
 #
-# An explicit -DCMAKE_MT=... (or a CMAKE_MT already in the cache) always wins.
+# An explicit -DCMAKE_MT=<something other than llvm-mt> always wins. A CMAKE_MT
+# that already points at llvm-mt (typically left in an existing build
+# directory's cache by an earlier configure, before this module existed) is
+# replaced, so an old build directory does not have to be deleted. Set
+# -DCV_ALLOW_LLVM_MT=ON to keep llvm-mt on purpose.
 # Nothing happens on non-Windows hosts, for any compiler other than clang-cl,
 # and when no mt.exe can be found (a warning is printed in that case).
 
-if(NOT CMAKE_HOST_WIN32 OR CMAKE_MT)
+option(CV_ALLOW_LLVM_MT "Keep llvm-mt as the manifest tool for clang-cl (not recommended)" OFF)
+
+if(NOT CMAKE_HOST_WIN32 OR CV_ALLOW_LLVM_MT)
+    return()
+endif()
+
+# A usable CMAKE_MT that is not llvm-mt was chosen on purpose: leave it alone.
+if(CMAKE_MT AND NOT CMAKE_MT MATCHES "llvm-mt")
     return()
 endif()
 
@@ -73,7 +84,8 @@ if(NOT CV_MSVC_MT)
 endif()
 
 if(CV_MSVC_MT)
-    set(CMAKE_MT "${CV_MSVC_MT}" CACHE FILEPATH "Manifest tool (MSVC mt.exe, not llvm-mt)")
+    # FORCE: replaces a stale llvm-mt left in the cache by an earlier configure.
+    set(CMAKE_MT "${CV_MSVC_MT}" CACHE FILEPATH "Manifest tool (MSVC mt.exe, not llvm-mt)" FORCE)
     message(STATUS "Coreverse: clang-cl uses the MSVC manifest tool ${CMAKE_MT}")
 else()
     message(WARNING
