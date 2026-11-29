@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -38,6 +39,45 @@ class PhaseResult:
 
 def print_status(message: str) -> None:
     print(message, flush=True)
+
+
+def _clear_readonly_and_retry(function, path, _excinfo) -> None:  # type: ignore[no-untyped-def]
+    """rmtree error handler: git marks pack/idx files read-only (WinError 5)."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        function(path)
+    except OSError:
+        # Re-raised by the caller's retry loop.
+        raise
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a directory tree on Windows.
+
+    shutil.rmtree fails with "[WinError 5] Access denied" on read-only files such as
+    the .git/objects/pack/*.idx of FetchContent checkouts (_deps/corrosion-src), and
+    can fail briefly while a virus scanner or indexer still holds a file. The
+    read-only attribute is cleared, the delete is retried, and as a last resort
+    cmd's rmdir is used.
+    """
+    last_error: OSError | None = None
+    for attempt in range(5):
+        try:
+            shutil.rmtree(path, onerror=_clear_readonly_and_retry)
+            return
+        except OSError as exc:
+            last_error = exc
+            if not path.exists():
+                return
+            time.sleep(0.5 * (attempt + 1))
+    if os.name == "nt" and path.exists():
+        subprocess.run(["cmd", "/c", "attrib", "-r", "/s", "/d", str(path) + "\\*"], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(path)], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if path.exists():
+        raise OSError(f"could not delete {path}: {last_error}. Close programs that use it "
+                      "(editor, Explorer, running tests) and retry.")
 
 
 def path_arg(path: Path) -> str:
@@ -619,9 +659,9 @@ def main() -> int:
     ]:
         if path.exists():
             print_status(f"Cleaning: {path}")
-            shutil.rmtree(path)
+            remove_tree(path)
     if logs.exists():
-        shutil.rmtree(logs)
+        remove_tree(logs)
     logs.mkdir(parents=True, exist_ok=True)
 
     # Recreate version report after log cleanup.
