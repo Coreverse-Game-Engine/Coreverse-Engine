@@ -369,6 +369,20 @@ def check_prerequisites(root: Path, env: dict[str, str], logs: Path) -> tuple[bo
     return True, resolved
 
 
+def find_on_path(file_name: str, search_path: str) -> str | None:
+    """Look a file up in a PATH string.
+
+    shutil.which() cannot be used for DLLs on Windows: it only matches names that already
+    end in a PATHEXT extension (.EXE, .BAT, ...) and otherwise appends those extensions, so
+    "clang_rt.asan_dynamic-x86_64.dll" is never found even when its directory is on PATH.
+    """
+    for directory in search_path.split(os.pathsep):
+        directory = directory.strip().strip('"')
+        if directory and (Path(directory) / file_name).is_file():
+            return str(Path(directory) / file_name)
+    return None
+
+
 def build_environment(root: Path, env: dict[str, str], tools: dict[str, str]) -> dict[str, str]:
     result = env.copy()
     triplet_bin = root / "vcpkg_installed" / TRIPLET / "bin"
@@ -772,7 +786,7 @@ def main() -> int:
     phases = [(name, display) for name, display in PHASES if name in selected]
     total = len(phases)
 
-    if "asan" in selected and not shutil.which("clang_rt.asan_dynamic-x86_64.dll", path=env.get("PATH")):
+    if "asan" in selected and not find_on_path("clang_rt.asan_dynamic-x86_64.dll", env.get("PATH", "")):
         print_status(
             "WARNING: clang_rt.asan_dynamic-x86_64.dll is not on PATH; ASan executables will not start. "
             "It lives next to the compiler-rt libraries (clang-cl --print-runtime-dir)."

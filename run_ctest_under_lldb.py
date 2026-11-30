@@ -152,14 +152,26 @@ def run_with_timeout(
         return None, output or "", True
 
 
-# lldb prints "Process <pid> launched: ..." when the debuggee started. A run that
-# timed out after that line, without ever printing an exit status, is a debugger hang
-# (lldb-server stopped answering), not a verdict on the program.
+# lldb --batch prints "Process <pid> launched: ..." only AFTER it has processed the
+# launch event, which in the hanging runs never happens: the log of a hung swapchain test
+# ends right after "(lldb) run", and editor_render_smoke even printed "editor smoke test:
+# OK" before the timeout. So the missing "launched" line says nothing about whether the
+# program ran. A timeout without any exit status is therefore always treated as a
+# debugger hang (lldb-server stopped answering), never as a verdict on the program; the
+# program itself is judged by the plain re-run without the debugger.
 LAUNCHED_RE = re.compile(r"Process\s+\d+\s+launched", re.IGNORECASE)
 
 
 def debugger_hung_after_launch(output: str) -> bool:
-    return bool(LAUNCHED_RE.search(output) or "Launched '" in output) and process_exit_code(output) is None
+    return process_exit_code(output) is None
+
+
+def lldb_timeout_seconds(ctest_timeout: Any) -> int:
+    """Timeout of ONE LLDB session. The passing sessions finish in a few seconds, so the
+    CTest TIMEOUT (+60 s) used before made every hung session cost three minutes.
+    CV_LLDB_TIMEOUT overrides the default of 60 s."""
+    default = min(60, max(30, as_int(ctest_timeout, 120) + 60))
+    return max(10, as_int(os.environ.get("CV_LLDB_TIMEOUT"), default))
 
 
 def run_without_debugger(
@@ -259,7 +271,9 @@ def main() -> int:
                 log.write(f"\n[FAIL] [{index}/{total}] {name}: working directory missing: {working_dir}\n")
                 continue
 
-            timeout_seconds = max(30, as_int(props.get("TIMEOUT"), 120) + 60)
+            # Plain (debugger-free) runs keep the CTest limit; LLDB sessions get the short one.
+            direct_timeout_seconds = max(30, as_int(props.get("TIMEOUT"), 120) + 60)
+            timeout_seconds = lldb_timeout_seconds(props.get("TIMEOUT"))
             arguments = [str(item) for item in command[1:]]
             lldb_command = [
                 lldb,
@@ -304,14 +318,10 @@ def main() -> int:
                 success = (not timed_out) and lldb_code == 0 and process_ok
 
                 hung = timed_out and debugger_hung_after_launch(output)
-                if timed_out and not hung:
-                    failed += 1
-                    log.write(f"[FAIL] {name}: timed out after {timeout_seconds}s (the program never started under LLDB)\n")
-                    continue
 
                 if not success and (hung or debugger_infrastructure_crashed(output)):
                     reason = (
-                        f"LLDB hung for {timeout_seconds}s after launching the program (the whole process tree was killed)"
+                        f"LLDB produced no exit status within {timeout_seconds}s (the whole process tree was killed)"
                         if hung else "lldb-server crashed"
                     )
                     log.write(
@@ -319,7 +329,7 @@ def main() -> int:
                         "running the executable once without the debugger\n"
                     )
                     direct_code, direct_output = run_without_debugger(
-                        executable, arguments, working_dir, env, timeout_seconds
+                        executable, arguments, working_dir, env, direct_timeout_seconds
                     )
                     log.write(direct_output)
                     if direct_output and not direct_output.endswith("\n"):

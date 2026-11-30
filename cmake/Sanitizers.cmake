@@ -191,7 +191,18 @@ if(_cv_has_asan)
     # Objects built without ASan (the vcpkg Qt plugins) carry the value 0, ours would carry 1:
     #     lld-link: error: /failifmismatch: mismatch detected for 'annotate_string'
     # Turning the annotations off everywhere gives the same value in all objects.
-    add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
+    #
+    # MSVC STL 14.51 (Visual Studio 2026) added the same mechanism for std::optional
+    # ("annotate_optional"). The vcpkg Qt plugin objects carry 0, our objects 1:
+    #     lld-link: error: /failifmismatch: mismatch detected for 'annotate_optional'
+    # CV_ASAN_STL_DISABLE_DEFINES lists every annotation switch; add a new name there
+    # if a future STL introduces another "annotate_*" mismatch. Unknown macros are harmless.
+    set(CV_ASAN_STL_DISABLE_DEFINES
+        _DISABLE_STRING_ANNOTATION
+        _DISABLE_VECTOR_ANNOTATION
+        _DISABLE_OPTIONAL_ANNOTATION
+        CACHE STRING "MSVC STL ASan annotation switches defined for every target under CV_SANITIZE=address")
+    add_compile_definitions(${CV_ASAN_STL_DISABLE_DEFINES})
 endif()
 
 # Compile side. clang-cl has no -fno-omit-frame-pointer ("unknown argument
@@ -199,6 +210,20 @@ endif()
 add_compile_options(-fsanitize=${_cv_san_csv} /Oy-)
 if(_cv_has_ubsan AND NOT CV_SANITIZE_RECOVER)
     add_compile_options(-fno-sanitize-recover=undefined)
+endif()
+
+# clang-cl (MS ABI) + -fsanitize=undefined reports, for std::visit with an overload set of
+# lambdas (RuntimeApp.cpp, `Overloaded`):
+#     runtime error: member call on address ... with insufficient space for an object of
+#     type '(lambda ...)'
+# The callee is an EMPTY lambda base class: in the MS layout it occupies zero bytes at the
+# very end of the Overloaded temporary, so the object-size check sees 0 bytes left for a
+# 1-byte class. Nothing is read or written, so this is a false positive. Only that one
+# check is turned off; null, alignment, vptr, shift, signed-integer-overflow, bounds, ...
+# stay active. -DCV_SANITIZE_OBJECT_SIZE=ON brings it back.
+option(CV_SANITIZE_OBJECT_SIZE "Keep UBSan -fsanitize=object-size on clang-cl (false positives on empty bases)" OFF)
+if(_cv_has_ubsan AND NOT CV_SANITIZE_OBJECT_SIZE)
+    add_compile_options(-fno-sanitize=object-size)
 endif()
 
 # /RTC (Debug) is rejected together with ASan.
