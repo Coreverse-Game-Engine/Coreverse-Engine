@@ -104,10 +104,50 @@ def process_exit_code(output: str) -> int | None:
 LLDB_SERVER_CRASH_RE = re.compile(r"lldb-server\.exe\+0x", re.IGNORECASE)
 
 
+# lldb.exe itself dying while it starts (before the debuggee exists), e.g. because a DLL it
+# loads lazily is missing: "could not load 'python3.dll'" followed by an lldb.exe stack dump.
+LLDB_EXE_CRASH_RE = re.compile(r"lldb\.exe\+0x", re.IGNORECASE)
+
+
 def debugger_infrastructure_crashed(output: str) -> bool:
+    if LLDB_EXE_CRASH_RE.search(output) and "PLEASE submit a bug report" in output:
+        return True
     return bool(LLDB_SERVER_CRASH_RE.search(output)) and (
         "PLEASE submit a bug report" in output or "lost connection" in output
     )
+
+
+def python_runtime_directories() -> list[Path]:
+    """Directories that may hold python3.dll, the stable-ABI Python DLL that LLVM 22+
+    lldb.exe loads at start-up. lldb.exe dies with 0xC06D007E ("could not load 'python3.dll'")
+    when no directory on PATH has it. The Python install manager (pythoncore-3.xx-64) and
+    the "py" launcher do not put the interpreter directory on PATH, and uninstalling the
+    old Python that happened to be on PATH is enough to trigger it."""
+    candidates: list[Path] = []
+    for value in (sys.base_prefix, sys.exec_prefix, str(Path(sys.executable).parent),
+                  os.environ.get("PYTHONHOME", "")):
+        if value:
+            candidates.append(Path(value))
+    result: list[Path] = []
+    for directory in candidates:
+        if (directory / "python3.dll").is_file() and directory not in result:
+            result.append(directory)
+    return result
+
+
+def lldb_environment(base: dict[str, str]) -> tuple[dict[str, str], str]:
+    """Environment for lldb (and so for the debuggee). The Python directory is APPENDED, so
+    it can never shadow a DLL that was found earlier on PATH."""
+    env = dict(base)
+    directories = python_runtime_directories()
+    if not directories:
+        return env, "WARNING: python3.dll was not found next to " + sys.executable + "; lldb.exe may crash at start-up."
+    current = env.get("PATH", "")
+    known = {item.strip().strip('"').rstrip("\\/").lower() for item in current.split(os.pathsep)}
+    added = [str(d) for d in directories if str(d).rstrip("\\/").lower() not in known]
+    if added:
+        env["PATH"] = os.pathsep.join([current, *added]) if current else os.pathsep.join(added)
+    return env, "python3.dll directory for lldb: " + ", ".join(str(d) for d in directories)
 
 
 def kill_process_tree(process: subprocess.Popen) -> None:  # type: ignore[type-arg]
@@ -218,10 +258,11 @@ def main() -> int:
     # the plain run passes.
     strict = truthy(os.environ.get("CV_LLDB_STRICT", "0"))
     total = len(tests)
-    base_env = os.environ.copy()
+    base_env, python_note = lldb_environment(os.environ.copy())
 
     with log_path.open("w", encoding="utf-8", errors="replace") as log:
         log.write(f"LLDB executable: {lldb}\n")
+        log.write(python_note + "\n")
         log.write(f"Build directory: {build_dir}\n")
         log.write(f"CTest tests discovered: {total}\n")
         log.write("Configuration: RelWithDebInfo\n")

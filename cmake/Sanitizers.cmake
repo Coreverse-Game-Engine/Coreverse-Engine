@@ -133,6 +133,23 @@ function(_cv_runtime_lib out name)
 endfunction()
 
 if(_cv_has_asan)
+    # The ASan runtime DLL must be the one that matches the import library we link against.
+    # Windows looks into the executable's own directory FIRST and only then into PATH, where
+    # the Visual Studio developer prompt puts MSVC's own (different, older) copy of
+    # clang_rt.asan_dynamic-<arch>.dll in front of LLVM's. A mismatch ends every test with
+    #     0xC0000139 STATUS_ENTRYPOINT_NOT_FOUND
+    # before main() runs. Placing LLVM's DLL next to the binaries makes the result independent
+    # of PATH. (Configure-time copy; the file is only rewritten when it changed.)
+    set(_cv_asan_dll "${_cv_rt_dir}/clang_rt.asan_dynamic-${_cv_arch}.dll")
+    if(EXISTS "${_cv_asan_dll}")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        file(COPY "${_cv_asan_dll}" DESTINATION "${CMAKE_BINARY_DIR}/bin")
+        message(STATUS "CV_SANITIZE: copied ${_cv_asan_dll} to ${CMAKE_BINARY_DIR}/bin")
+    else()
+        message(WARNING "CV_SANITIZE: ${_cv_asan_dll} not found; the ASan executables need it on PATH.")
+    endif()
+    unset(_cv_asan_dll)
+
     # LLVM 19 and newer (llvm/llvm-project#81677, "Eliminate the static asan runtime on
     # windows") ship ONE ASan runtime, the DLL clang_rt.asan_dynamic-<arch>.dll, for BOTH
     # CRTs. The old static runtime (clang_rt.asan-<arch>.lib + clang_rt.asan_cxx-<arch>.lib,

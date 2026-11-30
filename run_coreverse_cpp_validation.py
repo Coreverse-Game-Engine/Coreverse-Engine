@@ -583,6 +583,37 @@ def parse_ctest_xml(xml_path: Path) -> tuple[int, int, int, int]:
         return 0, 1, 0, 0
 
 
+def diagnose_loader_failure(
+    phase: str, build_dir: Path, console_log: Path, logs: Path, env: dict[str, str]
+) -> None:
+    """0xC0000139 (entry point not found) / 0xC0000135 (DLL not found) are reported by CTest
+    without saying WHICH DLL. List every copy of the ASan runtime the loader could pick."""
+    try:
+        text = console_log.read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return
+    if "0xc0000139" not in text and "0xc0000135" not in text:
+        return
+    name = "clang_rt.asan_dynamic-x86_64.dll"
+    lines = [f"Loader failure in phase '{phase}' (0xC0000139 = entry point not found, 0xC0000135 = DLL not found)."]
+    lines.append("Search order of the loader: executable directory first, then System32, then PATH.")
+    directories = [build_dir / "bin", *[Path(p.strip().strip('"')) for p in env.get("PATH", "").split(os.pathsep) if p.strip()]]
+    seen: set[str] = set()
+    for directory in directories:
+        candidate = directory / name
+        key = str(candidate).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_file():
+            info = candidate.stat()
+            lines.append(f"  {candidate}  ({info.st_size} bytes, modified {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))})")
+    if len(lines) == 2:
+        lines.append(f"  {name} was not found in the build bin directory or on PATH.")
+    (logs / f"{phase}_loader_diagnosis.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print_status("\n".join(lines))
+
+
 def run_ctest_phase(
     phase: str,
     build_dir: Path,
@@ -609,6 +640,7 @@ def run_ctest_phase(
     count, failures, errors, skipped = parse_ctest_xml(xml_report)
     ok = return_code == 0 and count > 0 and failures == 0 and errors == 0
     if not ok:
+        diagnose_loader_failure(phase, build_dir, console_log, logs, env)
         print_status(f"  CTEST FAILED or incomplete. See {console_log} and {output_log}")
         print_status(tail_text(console_log))
     return ok, count, failures + errors, skipped
