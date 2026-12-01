@@ -1425,8 +1425,10 @@ version = "0.1.0"
 dependencies = [
  "ccore",
  "inventory",
+ "log-core",
  "math",
  "reflection-macros",
+ "serde_json",
  "utilities",
 ]
 

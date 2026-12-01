@@ -1,10 +1,10 @@
 //! `reflection` — runtime type information for the Coreverse Engine: what a type is and what it is made
 //! of, and a way to read and change values without knowing their type at compile time.
 //!
-//! The crate is built in milestones (see `docs/src/reflection.md`). This is **R6**: the core model (R1),
+//! The crate is built in milestones (see `docs/src/reflection.md`). This is **R7**: the core model (R1),
 //! `#[derive(Reflect)]` (R2), the type registry and type data (R3), paths, `apply`, structural clone and
 //! equality, dynamic values and `from_reflect` (R4), metadata, typed custom attributes and the visitor (R5), the engine types and the
-//! last standard-library types (R6).
+//! last standard-library types (R6), validation, diagnostics and the schema export (R7).
 //!
 //! # What is here today
 //!
@@ -47,6 +47,10 @@
 //!   (`field.metadata()`); set with `#[reflect(...)]` attributes.
 //! * [`visit`] and [`ReflectVisitor`]: a depth-first walk over a value that tells the visitor the path, the
 //!   field description and its metadata at every step; the base for serialization and editors.
+//! * R7: [`TypeRegistry::validate`] (types a registered type is made of that are not registered, names used twice,
+//!   see [`ValidationIssue`]), [`TypeRegistry::dump`] (a readable text) and [`TypeRegistry::to_json`] (a JSON
+//!   schema, written without a JSON library). With the `logging` feature, `ReflectError::to_diagnostic` and
+//!   `ValidationIssue::to_diagnostic` give `CV-REFLECT-*` diagnostics of the logging core.
 //! * [`impl_reflect_boilerplate!`], [`TypeInfoCell`] and [`GenericTypeInfoCell`]: what an implementation
 //!   written by hand needs; the derive uses all three.
 //!
@@ -219,6 +223,24 @@
 //! alias ([`ReflectError::NameConflict`]). Every non-generic derived type also submits itself to
 //! `inventory`, so `TypeRegistry::from_inventory()` finds all of them without a list.
 //!
+//! # Checking and exporting the registry (R7)
+//!
+//! ```
+//! use reflection::{Reflect, TypeRegistry};
+//!
+//! #[derive(Reflect)]
+//! #[reflect(name = "game::Stats")]
+//! struct Stats {
+//!     health: u32,
+//! }
+//!
+//! let mut registry = TypeRegistry::new();
+//! registry.register::<Stats>().unwrap();
+//! assert!(registry.validate().is_empty());
+//! assert!(registry.dump().contains("game::Stats (struct"));
+//! assert!(registry.to_json().contains(r#""path": "game::Stats""#));
+//! ```
+//!
 //! # Paths, snapshots and patches
 //!
 //! ```
@@ -311,7 +333,7 @@
 //! # Conventions
 //!
 //! * `std`, `utilities` (the name hash and poison-tolerant locks) and `ccore` (`ReflectError` converts into
-//!   `CoreError`); no `unsafe` code. Reflected values are `Send + Sync`.
+//!   `CoreError`), plus `log-core` with the optional `logging` feature; no `unsafe` code. Reflected values are `Send + Sync`.
 //! * Descriptions are leaked once per generic instantiation that is used; they live as long as the program.
 //! * Reflection does not serialize anything; formats belong to the `serialization` crate.
 
@@ -319,17 +341,22 @@
 extern crate self as reflection;
 
 mod cell;
+#[cfg(feature = "logging")]
+mod diagnostics;
 mod dynamic;
 mod error;
 mod impls;
 mod info;
+mod json;
 mod key;
 mod metadata;
 mod ops;
 mod path;
 mod reflect;
 mod registry;
+mod schema;
 mod type_data;
+mod validate;
 mod visitor;
 
 pub use cell::{GenericTypeInfoCell, TypeInfoCell};
@@ -355,6 +382,7 @@ pub use type_data::{
     DebugValue, FromType, ReflectClone, ReflectDebug, ReflectDefault, ReflectFromReflect,
     ReflectHash, ReflectPartialEq, TypeData,
 };
+pub use validate::ValidationIssue;
 pub use visitor::{ReflectVisitor, VisitControl, VisitNode, VisitSlot, visit};
 
 /// What the code written by `#[derive(Reflect)]` needs; not part of the API.

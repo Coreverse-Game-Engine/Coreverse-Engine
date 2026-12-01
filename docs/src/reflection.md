@@ -4,15 +4,16 @@
 a way to read and change values without knowing their type at compile time. It is being built in milestones; this
 page describes what exists (R1, the core model, R2, `#[derive(Reflect)]`, R3, the type registry and type data, and
 R4, paths, `apply`, structural clone and equality, dynamic values and `from_reflect`, and R5, metadata, typed custom
-attributes and the visitor, and R6, the engine types) and what is planned. The crate uses `std`, `utilities` (the name
+attributes and the visitor, and R6, the engine types, and R7, validation, diagnostics and schema export) and what is planned. The crate uses `std`, `utilities` (the name
 hash and poison-tolerant locks) and `ccore` (`ReflectError` converts into `CoreError`), and contains no `unsafe`
-code.
+code. `log-core` is an optional dependency (feature `logging`).
 
 > **Verification status.** R1, R2 and R3 were verified by the maintainer (`cargo fmt`, `cargo clippy --workspace
-> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R4, R5 and R6 were written in a sandbox
-> without a Rust toolchain; R5 and R6 have not been compiled, linted or tested yet: run the same four commands before
+> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R4 to R7 were written in a sandbox
+> without a Rust toolchain; R5, R6 and R7 have not been compiled, linted or tested yet: run the same four commands before
 > merging them (and `cargo test -p reflection` once without `--all-features`, which is the only way to run the tests of
-> the no-`docs` case and of the build without the `math` feature).
+> the no-`docs` case and of the build without the `math` feature); R7 also has tests behind the `logging` feature, and
+> its `Cargo.lock` change (`log-core` and the dev-dependency `serde_json` for `reflection`) was made by hand.
 
 ## What is there (R1)
 
@@ -281,6 +282,46 @@ R6-specific decisions:
   depend on `camino`), `Cow` of anything but `str`, and the noise, curve and random types of `math` (they are
   algorithms with private state, not data).
 
+## Validation, diagnostics and export (R7)
+
+| Item | Purpose |
+|:-----|:--------|
+| `TypeRegistry::validate()` | Returns a `Vec<ValidationIssue>` (empty = nothing found), ordered by the path of the type and then by position. It finds **types a registered type is made of that are not registered** (`UnregisteredType`: a field, a variant field, an item, a key or a value; says which place and which type) and **names used twice** (`DuplicateName`: two fields or two variants that claim the same name or alias, the same alias listed twice, an alias equal to the real name, a type that is its own alias; variant fields are checked per variant). Clashes *between* types (same path, alias or hash) are not repeated: the registry refuses them when the type is registered (`NameConflict`, `HashCollision`). |
+| `TypeInfo::validate_names()` | The name checks for one description, without a registry. A derived type cannot fail it (the derive refuses duplicate names at compile time); a hand-written `TypeInfo` can, so it is a handy test for such an implementation. |
+| `register_without_dependencies::<T>()`, `register_dependencies()` | `register` also registers everything `T` is made of, so with it alone `validate()` has nothing to report about missing types. These two exist for a registry filled step by step (and make that check reachable): the first registers `T` alone, the second adds every missing type (and what those are made of) until nothing is missing. All of it or nothing, like `register`. Note that `register::<T>()` on a type that is already there changes nothing, so it does not complete a shallow registration; `register_dependencies()` does. |
+| `ValidationIssue` | `#[non_exhaustive]`; `owner()` and a `Display` that names the type, the place and the name. |
+| `TypeRegistry::dump()` | A readable text of every type, ordered by path: kind, hash, aliases, metadata, fields (name and type), variants, item/key/value types and how many kinds of type data the type has. For logs and for looking; the format may change. |
+| `TypeRegistry::to_json()` | A JSON schema for tools that are not Rust (the C++ editor, scripts). Written by a small private writer (the crate does not depend on a JSON library; `serde_json` is a dev-dependency of the tests only, which parse the output). Layout (`"version": 1`): `{ "format": "coreverse-reflection-schema", "version": 1, "types": [...] }`; a type has `path`, `id` (hash as a hex **string**, because JSON readers that use `f64` lose 64-bit numbers), `kind` (`struct`, `tuple_struct`, `tuple`, `enum`, `list`, `array`, `map`, `set`, `opaque`), `aliases`, `metadata` (only if something is set: `docs`, `tooltip`, `category`, `range` {`min`, `max`}, `readonly`, `hidden`, `transient`, `default`) and by kind `fields` (`name` or `null`, `index`, `type` as a path, `aliases`, `metadata`), `variants` (`name`, `index`, `kind` `unit`/`tuple`/`struct`, `aliases`, `metadata`, `fields`), `item`, `item` + `len`, or `key` + `value`. Types refer to each other by path. Typed custom attributes are Rust values and are not exported; a range bound that is NaN or infinite is written as `null`. The output is the same for the same registry whatever order the types were registered in. |
+
+**Diagnostics (feature `logging`).** `ReflectError::to_diagnostic()`, `ValidationIssue::to_diagnostic()` and
+`TypeRegistry::validate_diagnostics()` build `log_core::Diagnostic`s (producer `CV-REFLECT`, module `reflection`, the
+values in the extra fields, a suggestion where there is an obvious one), like `SlowHandler::to_diagnostic()` of the
+`event` crate. Nothing is logged by itself: hand the diagnostic to a logger. The producer is not registered with
+`log_core::producer`, so `Diagnostic::source_name()` shows the raw code until the host registers it.
+
+| Code | Meaning | Severity |
+|:-----|:--------|:---------|
+| `CV-REFLECT-REGISTRY-0001` | `NameConflict` | Error |
+| `CV-REFLECT-REGISTRY-0002` | `HashCollision` | Error |
+| `CV-REFLECT-REGISTRY-0003` | `UnknownType` | Error |
+| `CV-REFLECT-REGISTRY-0004` | `MissingTypeData` | Error |
+| `CV-REFLECT-PATH-0001` | `InvalidPath` | Error |
+| `CV-REFLECT-PATH-0002` | `PathMismatch` | Error |
+| `CV-REFLECT-VALUE-0001` .. `0005` | `TypeMismatch`, `IndexOutOfBounds`, `KindMismatch`, `LengthMismatch`, `Unsupported` | Error |
+| `CV-REFLECT-VALIDATE-0001` | `UnregisteredType` | Warning |
+| `CV-REFLECT-VALIDATE-0002` | `DuplicateName` | Error |
+
+Decisions of R7:
+
+* **No FFI surface (`ffi_reflection_*`).** The plan left this to R7 and allowed skipping it. It is skipped: the editor
+  is P3 and nothing would call it today, and the JSON schema already gives the C++ side the read-only description of
+  every type. Reading and writing scalars by path across the C boundary needs a registry handle with a lifetime, a
+  value-ownership convention and cbindgen/C++ tests; that is better designed together with the editor's first real
+  need. Revisit it when the editor starts.
+* **`validate()` reports, it does not repair or fail.** It returns a list so that a host can decide (log, refuse to
+  start, ignore); `register_dependencies()` is the repair for the first kind of issue.
+* **Hashes are strings in JSON**, and the schema has a `version` so a reader can refuse a layout it does not know.
+
 ## Example
 
 ```rust
@@ -315,5 +356,5 @@ program, so each has its own `inventory`).
 | R4 | Paths (`a.b[2].c`), `apply`, `clone_value`, `reflect_eq`, dynamic values and `FromReflect`. Implemented. |
 | R5 | Field and type metadata (range, tooltip, category, readonly, hidden, transient, custom attributes, optional doc comments) and a visitor. Implemented. |
 | R6 | Engine types behind features (`math`, `ccore` ids, `Version`, `Handle`), `Arc` and `Cow`, edge cases. Implemented. |
-| R7 | `registry.validate()`, diagnostics (optional `logging` feature), text and JSON schema export, an optional FFI surface for the editor. |
+| R7 | `registry.validate()`, diagnostics (optional `logging` feature), text and JSON schema export. Implemented. The optional FFI surface for the editor was **not** built (see R7). |
 | R8 | Benchmarks, remaining documentation, Miri. |
