@@ -415,7 +415,7 @@ coreverse-engine/
 ├── .github/workflows/      # CI/CD
 ├── assets/                 # Branding (emblems)
 ├── cmake/                  # CMake modules (toolchains, Rust integration, clang tools, ...)
-├── devkit/scripts/         # Bootstrap, configure and format scripts (setup/config/*.json)
+├── devkit/scripts/         # Bootstrap, configure, format and C++ validation scripts (setup/config/*.json)
 ├── docs/                   # mdBook sources (docs/src)
 ├── engine/
 │   ├── cpp/                # C++23: editor (Qt 6), renderer (Vulkan), ffi-cpp (cv-ffi)
@@ -562,6 +562,15 @@ devkit/scripts/format.sh --check    # what CI runs
 ```
 
 On Windows use `devkit/scripts/format.ps1` (`-Check`). The CMake targets `format`, `format-check` and `tidy` cover the same file sets.
+
+### C++ validation (debugger, AddressSanitizer, UBSan)
+
+```bash
+python devkit/scripts/run_cpp_validation.py                 # Windows, Linux, macOS
+python devkit/scripts/run_cpp_validation.py --phase asan    # one phase
+```
+
+Builds the engine with and without sanitizers and runs every CTest test, also under lldb/gdb. On Windows start it from a Visual Studio x64 Developer Command Prompt. Options and platform notes: [`docs/src/cpp-validation.md`](docs/src/cpp-validation.md).
 
 ---
 

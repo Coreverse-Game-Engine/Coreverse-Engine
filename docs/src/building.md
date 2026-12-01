@@ -65,3 +65,5 @@ cargo bench -p memory
 ```bash
 devkit/scripts/format.sh --check    # Rust (cargo fmt) + C++/Objective-C++ (clang-format)
 ```
+
+The debugger, AddressSanitizer and UBSan runs are described in [C++ validation](cpp-validation.md).
