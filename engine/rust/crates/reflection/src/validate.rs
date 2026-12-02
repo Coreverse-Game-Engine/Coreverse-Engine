@@ -47,7 +47,7 @@ impl ValidationIssue {
     /// The path of the type the issue belongs to.
     pub fn owner(&self) -> &'static str {
         match self {
-            Self::UnregisteredType { owner, .. } | Self::DuplicateName { owner, .. } => *owner,
+            Self::UnregisteredType { owner, .. } | Self::DuplicateName { owner, .. } => owner,
         }
     }
 }
