@@ -65,6 +65,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                         help="request the Vulkan validation layers (default: on, except on macOS)")
     parser.add_argument("--no-validation", dest="validation", action="store_false",
                         help="do not install/request the Vulkan validation layers")
+    parser.add_argument("--exclude-label", action="append", default=[], metavar="LABEL",
+                        help="skip the CTest tests with this label (repeatable), e.g. gpu on machines "
+                             "without a Vulkan device")
     parser.add_argument("--no-editor", action="store_true", help="do not build the Qt editor (and its tests)")
     parser.add_argument("--clean-vcpkg", action="store_true",
                         help="delete the whole vcpkg_installed directory first (full dependency rebuild)")
@@ -102,6 +105,7 @@ def write_summary(ctx: Context, results: list[PhaseResult], started: float) -> b
         f"Generator: {ctx.generator}",
         f"Compiler: {profile.compiler_label}",
         f"Debugger: {profile.debugger or '(none)'}",
+        f"Excluded CTest labels: {', '.join(ctx.exclude_labels) or '(none)'}",
         f"vcpkg triplet / CRT: {profile.triplet} / {profile.crt_note}",
         f"Elapsed: {elapsed:.1f} seconds",
         "",
@@ -173,6 +177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ctx = Context(
         root=root, profile=profile, config=args.config, generator=GENERATOR, dry_run=args.dry_run,
         clean_vcpkg=args.clean_vcpkg, keep_build=args.keep_build, build_editor=not args.no_editor,
+        exclude_labels=tuple(args.exclude_label),
         strict_debugger=args.strict_debugger or truthy(
             os.environ.get("CV_DEBUGGER_STRICT") or os.environ.get("CV_LLDB_STRICT") or "0"),
         env=os.environ.copy(),

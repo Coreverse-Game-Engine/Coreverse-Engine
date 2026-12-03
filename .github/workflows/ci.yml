@@ -49,6 +49,17 @@ jobs:
             # Pull requests: Rust ffi crate without fat LTO. Pushes: full profile.
             fast-rust: ${{ github.event_name == 'pull_request' }}
 
+    # Debugger, AddressSanitizer and UBSan runs of the C++ tests, on Linux (see
+    # validation.yml). Windows and macOS are validated nightly by cache-warm.yml.
+    validation:
+        needs: [changes, image]
+        if: ${{ needs.changes.outputs.cpp == 'true' }}
+        uses: ./.github/workflows/validation.yml
+        with:
+            image: ${{ needs.image.outputs.ref }}
+            fast-rust: ${{ github.event_name == 'pull_request' }}
+            all-platforms: false
+
     lint:
         needs: changes
         if: ${{ needs.changes.outputs.rust == 'true' }}
@@ -67,7 +78,7 @@ jobs:
     ci-ok:
         name: ci-ok
         if: ${{ always() }}
-        needs: [changes, build, image, cpp, lint, format]
+        needs: [changes, build, image, cpp, validation, lint, format]
         runs-on: ubuntu-24.04
         steps:
             - name: All required jobs succeeded or were skipped

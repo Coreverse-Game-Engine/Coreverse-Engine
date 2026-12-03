@@ -18,6 +18,7 @@ class Context:
     clean_vcpkg: bool = False
     keep_build: bool = False
     build_editor: bool = True
+    exclude_labels: tuple[str, ...] = ()
     strict_debugger: bool = False
     env: dict[str, str] = field(default_factory=dict)
     tools: dict[str, str] = field(default_factory=dict)

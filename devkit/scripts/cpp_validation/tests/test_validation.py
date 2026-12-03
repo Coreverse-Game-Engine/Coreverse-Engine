@@ -107,6 +107,19 @@ class CMakeArgumentTests(unittest.TestCase):
         self.assertNotIn("ASAN_OPTIONS", env)
 
 
+class LabelExclusionTests(unittest.TestCase):
+    def test_label_exclusion_arguments(self):
+        from cpp_validation.ctest_tools import label_exclusion
+
+        profile = host.build_profile(which=no_tools, system_name="Linux", machine="x86_64")
+        ctx = Context(root=Path("/repo"), profile=profile, config="RelWithDebInfo", generator=host.GENERATOR)
+        self.assertEqual(label_exclusion(ctx), [])
+        ctx.exclude_labels = ("gpu",)
+        self.assertEqual(label_exclusion(ctx), ["-LE", "^gpu$"])
+        ctx.exclude_labels = ("gpu", "editor")
+        self.assertEqual(label_exclusion(ctx), ["-LE", "^gpu$|^editor$"])
+
+
 class OutputParsingTests(unittest.TestCase):
     def test_lldb_exit_status(self):
         backend = Backend("lldb", "lldb", True)

@@ -1,0 +1,358 @@
+name: C++ validation
+
+# Builds the engine three times (normal, AddressSanitizer, UBSan) and runs the CTest suite
+# on each, the normal build also under a debugger. It is the same tool developers run
+# locally: devkit/scripts/run_cpp_validation.py (docs/src/cpp-validation.md).
+#
+#   selftest  - the unit tests of the tool itself, on all three OSes (a few seconds).
+#   linux     - GCC in the toolchain image, gdb as the debugger. Runs on every call.
+#   windows   - clang-cl + lldb (Bootstrap installs them).    Only when `all-platforms`.
+#   macos     - Apple clang + lldb (Xcode).                    Only when `all-platforms`.
+#
+# ci.yml calls it with all-platforms=false (Linux on every C++ change, so pull requests
+# stay cheap); cache-warm.yml calls it with all-platforms=true every night, so Windows and
+# macOS are covered without a pull request waiting for them.
+#
+# Every job passes `--exclude-label gpu --no-validation`: the GitHub-hosted runners have
+# no Vulkan device (Linux only a software one, and ASan under a software rasterizer is
+# unreliable), and the Vulkan validation layers are only needed by the GPU tests. The
+# tests labelled `gpu` keep running in cpp.yml (Linux, with validation) and locally.
+
+on:
+    workflow_call:
+        inputs:
+            image:
+                description: Toolchain image of the Linux job (output of image.yml)
+                type: string
+                required: true
+            all-platforms:
+                description: Also run the Windows and macOS jobs (the default is Linux only)
+                type: boolean
+                default: false
+            fast-rust:
+                description: >-
+                    Build the Rust ffi crate without LTO and with 16 codegen units
+                    (same meaning as in cpp.yml).
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
+    packages: read
+
+env:
+    VALIDATION_ARGS: --exclude-label gpu --no-validation
+
+jobs:
+    selftest:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-24.04
+                      python: python3
+                    - os: windows-2025
+                      python: python
+                    - os: macos-15
+                      python: python3
+
+        name: selftest (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Unit tests of the validation tool
+              shell: bash
+              run: ${{ matrix.python }} devkit/scripts/run_cpp_validation.py --self-test
+
+    linux:
+        runs-on: ubuntu-24.04
+
+        container:
+            image: ${{ inputs.image }}
+            credentials:
+                username: ${{ github.actor }}
+                password: ${{ secrets.GITHUB_TOKEN }}
+            # gdb needs ptrace. If the container still does not allow it, the tool
+            # re-runs the test without the debugger and reports PASS-NO-DEBUGGER.
+            options: --cap-add=SYS_PTRACE
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Cheaper Rust release profile
+              if: ${{ inputs.fast-rust }}
+              shell: bash
+              run: |
+                  echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+                  echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+
+            # The same packages as cpp.yml (GCC, x64-linux), so this restores the entry
+            # that the default branch saved there.
+            - name: vcpkg binary cache
+              id: vcpkg-cache
+              uses: ./.github/actions/vcpkg-cache
+
+            - name: Set up vcpkg
+              shell: bash
+              run: |
+                  bash devkit/scripts/setup/shell/scripts/toolchain/check-vcpkg.sh
+                  test -f third_party/vcpkg/scripts/buildsystems/vcpkg.cmake
+
+            # The image has no debugger (nothing else in CI uses one).
+            - name: Install gdb
+              shell: bash
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends gdb
+                  gdb --version | sed -n 1p
+
+            - name: Compiler cache
+              id: compiler-cache
+              uses: ./.github/actions/compiler-cache
+              with:
+                  tool: ccache
+                  max-size: 600M
+                  revision: validation-1
+
+            - name: Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  key: validation-${{ inputs.fast-rust && 'fast-rust' || 'full-lto' }}
+                  workspaces: |
+                      . -> build/validation-debugger/cargo/build
+                      . -> build/validation-asan/cargo/build
+                      . -> build/validation-ubsan/cargo/build
+                  save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+
+            - name: Validation (debugger, AddressSanitizer, UBSan)
+              shell: bash
+              run: |
+                  xvfb-run -a --server-args="-screen 0 1280x800x24" \
+                      python3 devkit/scripts/run_cpp_validation.py --debugger gdb $VALIDATION_ARGS
+
+            - name: Save vcpkg binary cache
+              if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/vcpkg-binary-cache
+                  key: ${{ steps.vcpkg-cache.outputs.key }}
+
+            - name: Compiler cache statistics
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: ccache --show-stats
+
+            - name: Save compiler cache
+              if: ${{ !cancelled() && steps.compiler-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/compiler-cache
+                  key: ${{ steps.compiler-cache.outputs.key }}
+
+            - name: Validation logs
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: bash .github/scripts/validation-logs.sh linux
+
+    windows:
+        if: ${{ inputs.all-platforms }}
+        runs-on: windows-2025
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Cheaper Rust release profile
+              if: ${{ inputs.fast-rust }}
+              shell: bash
+              run: |
+                  echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+                  echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+
+            # clang-cl builds the vcpkg packages with other ABI hashes than MSVC, so this
+            # job keeps its own entries (cpp.yml's MSVC entry is not shared).
+            - name: vcpkg binary cache
+              id: vcpkg-cache
+              uses: ./.github/actions/vcpkg-cache
+              with:
+                  revision: validation-1
+
+            # Installs the toolchain this job needs: LLVM/clang-cl, LLDB, Ninja, cbindgen,
+            # Rust, vcpkg and Visual Studio's MSVC environment.
+            - name: Bootstrap
+              shell: pwsh
+              run: |
+                  devkit/scripts/setup/powershell/bootstrap.ps1
+
+            - name: Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  key: validation-${{ inputs.fast-rust && 'fast-rust' || 'full-lto' }}
+                  workspaces: |
+                      . -> build/validation-debugger/cargo/build
+                      . -> build/validation-asan/cargo/build
+                      . -> build/validation-ubsan/cargo/build
+                  save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+
+            # One step on purpose: environment changes do not survive into a later step. The
+            # tool wants the MSVC environment (clang-cl needs INCLUDE/LIB), so vcvarsall.bat
+            # x64 is imported here, like devkit/scripts/configure-windows.ps1 does.
+            - name: Validation (debugger, AddressSanitizer, UBSan)
+              shell: pwsh
+              run: |
+                  $ErrorActionPreference = 'Stop'
+
+                  # Tools that Bootstrap (winget) installed after the runner started.
+                  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                              [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+
+                  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+                  $install = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+                  if (-not $install) { throw 'Visual Studio with the C++ x64 tools was not found.' }
+                  $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+                  foreach ($line in (& cmd.exe /c "`"$vcvars`" x64 >nul 2>&1 && set")) {
+                      if ($line -match '^([^=]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
+                  }
+
+                  foreach ($tool in 'clang-cl', 'lldb', 'ninja', 'cbindgen', 'cargo', 'cmake') {
+                      $found = Get-Command $tool -ErrorAction SilentlyContinue
+                      if (-not $found) { throw "$tool is not on PATH after Bootstrap." }
+                      Write-Host "$tool -> $($found.Source)"
+                  }
+
+                  python devkit/scripts/run_cpp_validation.py $env:VALIDATION_ARGS.Split(' ')
+                  exit $LASTEXITCODE
+
+            - name: Save vcpkg binary cache
+              if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/vcpkg-binary-cache
+                  key: ${{ steps.vcpkg-cache.outputs.key }}
+
+            - name: Validation logs
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: bash .github/scripts/validation-logs.sh windows
+
+    macos:
+        if: ${{ inputs.all-platforms }}
+        runs-on: macos-15
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Cheaper Rust release profile
+              if: ${{ inputs.fast-rust }}
+              shell: bash
+              run: |
+                  echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+                  echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+
+            # Same reason as in cpp.yml: pair the SDK with a linker that understands it, and
+            # prove that a plain C++ program links before anything expensive starts. Xcode
+            # also provides lldb.
+            - name: Select a consistent Xcode toolchain
+              shell: bash
+              run: |
+                  xcode="$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -Eiv 'beta|rc|preview|alpha' | sort -V | sed -n '$p')"
+                  if [ -n "$xcode" ]; then
+                      echo "Using $xcode"
+                      sudo xcode-select -s "$xcode/Contents/Developer"
+                      echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+                      export DEVELOPER_DIR="$xcode/Contents/Developer"
+                  fi
+                  sdk="$(xcrun --sdk macosx --show-sdk-path)"
+                  echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
+                  xcrun clang++ --version | sed -n 1p
+                  xcrun lldb --version | sed -n 1p
+                  printf '#include <cstdio>\nint main(){std::puts("link ok");}\n' > /tmp/linkcheck.cpp
+                  xcrun clang++ -std=c++23 -isysroot "$sdk" /tmp/linkcheck.cpp -o /tmp/linkcheck
+                  /tmp/linkcheck
+
+            # Keep this list in sync with the macOS job of cpp.yml.
+            - name: Install build tools (Homebrew)
+              shell: bash
+              run: |
+                  brew install ninja cbindgen pkg-config ccache \
+                      autoconf autoconf-archive automake libtool
+                  cmake --version | sed -n 1p
+                  ninja --version
+                  cbindgen --version
+                  cargo --version
+
+            - name: Ensure CMake meets the project minimum
+              shell: bash
+              run: |
+                  required="$(python3 -c "import json; print(json.load(open('devkit/scripts/setup/config/tool-versions.json'))['cmake']['minVersion'])")"
+                  current="$(cmake --version | sed -n 's/^cmake version //p' | sed -n 1p)"
+                  echo "CMake required >= $required, found $current"
+                  lowest="$(printf '%s\n%s\n' "$required" "$current" | sort -V | sed -n 1p)"
+                  if [ "$lowest" != "$required" ]; then
+                      brew upgrade cmake || brew install cmake
+                      current="$(cmake --version | sed -n 's/^cmake version //p' | sed -n 1p)"
+                      lowest="$(printf '%s\n%s\n' "$required" "$current" | sort -V | sed -n 1p)"
+                      if [ "$lowest" != "$required" ]; then
+                          echo "::error::CMake $current is older than the required $required"
+                          exit 1
+                      fi
+                  fi
+
+            - name: Set up vcpkg
+              shell: bash
+              run: |
+                  git submodule update --init -- third_party/vcpkg
+                  ./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+                  test -f third_party/vcpkg/scripts/buildsystems/vcpkg.cmake
+
+            # The same packages as cpp.yml (Apple clang, arm64-osx).
+            - name: vcpkg binary cache
+              id: vcpkg-cache
+              uses: ./.github/actions/vcpkg-cache
+
+            - name: Compiler cache
+              id: compiler-cache
+              uses: ./.github/actions/compiler-cache
+              with:
+                  tool: ccache
+                  max-size: 600M
+                  revision: validation-1
+
+            - name: Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  key: validation-${{ inputs.fast-rust && 'fast-rust' || 'full-lto' }}
+                  workspaces: |
+                      . -> build/validation-debugger/cargo/build
+                      . -> build/validation-asan/cargo/build
+                      . -> build/validation-ubsan/cargo/build
+                  save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+
+            - name: Validation (debugger, AddressSanitizer, UBSan)
+              shell: bash
+              run: python3 devkit/scripts/run_cpp_validation.py $VALIDATION_ARGS
+
+            - name: Save vcpkg binary cache
+              if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/vcpkg-binary-cache
+                  key: ${{ steps.vcpkg-cache.outputs.key }}
+
+            - name: Compiler cache statistics
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: ccache --show-stats
+
+            - name: Save compiler cache
+              if: ${{ !cancelled() && steps.compiler-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/compiler-cache
+                  key: ${{ steps.compiler-cache.outputs.key }}
+
+            - name: Validation logs
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: bash .github/scripts/validation-logs.sh macos
