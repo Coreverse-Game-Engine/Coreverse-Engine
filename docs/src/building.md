@@ -31,15 +31,34 @@ ctest --preset linux-gcc-release-nogpu                         # C++ tests witho
 ctest --preset linux-gcc-release                               # + GPU and editor tests
 ```
 
+Every test preset has a `-nogpu` twin that skips the `gpu` label (`windows-msvc-release-nogpu`,
+`windows-clang-debug-nogpu`, `linux-clang-release-nogpu`, ...); `ctest --list-presets` shows them all.
+
 ctest labels: `unit` (pure C++), `ffi` (needs the Rust library), `gpu` (needs a Vulkan device; runs on software
 Vulkan under Xvfb in CI) and `editor` (opens a Qt window). Set `CV_REQUIRE_VALIDATION=1` to make the GPU tests fail if
 the Vulkan validation layer is not running.
+
+### Windows notes
+
+* **Editor tests.** The editor links the shared Qt of vcpkg's `x64-windows` triplet. A post-build step copies Qt's
+  `platforms` (and `styles`) plugin next to `editor.exe`, so `ctest` and the editor itself work without setting
+  `QT_PLUGIN_PATH` / `QT_QPA_PLATFORM_PLUGIN_PATH`.
+* **clang-cl and the manifest.** The manifest lld-link generates for `editor.exe` has a `requestedExecutionLevel`
+  without a `level` attribute, so Windows refuses to start the program (error 14001, SideBySide event 62; ctest reports
+  "Process not started"). For clang-cl the editor therefore links with `/MANIFEST:NO` and embeds
+  `engine/cpp/editor/editor.manifest` instead. To see why an executable does not start, run
+  `wevtutil qe Application /q:"*[System[Provider[@Name='SideBySide']]]" /c:3 /rd:true /f:text`.
+* **clang-cl and the manifest tool.** CMake would pick LLVM's `llvm-mt` for clang-cl. `cmake/PreferMsvcMt.cmake` sets
+  `CMAKE_MT` to the Windows SDK's `mt.exe` (from `PATH`, otherwise the newest installed SDK) so both compilers embed
+  manifests with the same tool. Pass `-DCMAKE_MT=<path>` to override it; if no `mt.exe` is found configure prints a
+  warning.
 
 ## Benchmarks
 
 ```bash
 cargo bench -p math
 cargo bench -p memory
+cargo bench -p reflection
 ```
 
 ## Format
@@ -47,3 +66,5 @@ cargo bench -p memory
 ```bash
 devkit/scripts/format.sh --check    # Rust (cargo fmt) + C++/Objective-C++ (clang-format)
 ```
+
+The debugger, AddressSanitizer and UBSan runs are described in [C++ validation](cpp-validation.md).

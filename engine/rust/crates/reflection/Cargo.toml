@@ -1,6 +1,6 @@
 [package]
 name = "reflection"
-description = "Coreverse's runtime type information (milestones R1-R3): stable type keys, static type descriptions, the Reflect traits, reflection of the standard types, #[derive(Reflect)], the type registry and type data; no unsafe code"
+description = "Coreverse's runtime type information (milestones R1-R8): stable type keys, static type descriptions, the Reflect traits, reflection of the standard types, #[derive(Reflect)], the type registry and type data, paths, dynamic values, metadata and the visitor, the engine types, validation and schema export; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,26 @@ license.workspace = true
 [dependencies]
 ccore = { path = "../ccore" }
 inventory.workspace = true
+log-core = { path = "../log-core", optional = true }
+math = { path = "../math", optional = true }
 reflection-macros = { path = "../../macros/reflection-macros" }
 utilities = { path = "../utilities" }
+
+[features]
+# Reflection of the types of the `math` crate: vectors, matrices, quaternions, angles and geometry.
+math = ["dep:math"]
+# Capture doc comments as `Metadata::docs()` (they are not kept otherwise, to keep the binary small).
+docs = ["reflection-macros/docs"]
+# `ReflectError::to_diagnostic`, `ValidationIssue::to_diagnostic`, `TypeRegistry::validate_diagnostics`: CV-REFLECT-* diagnostics of the logging core.
+logging = ["dep:log-core"]
+
+[dev-dependencies]
+criterion = { workspace = true }
+serde_json.workspace = true
+
+[[bench]]
+name = "reflection_bench"
+harness = false
 
 [lints]
 workspace = true

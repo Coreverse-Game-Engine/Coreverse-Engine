@@ -9,7 +9,7 @@ use syn::{
     Path, Result, Type, parse_quote,
 };
 
-use crate::attrs::{self, ContainerAttrs};
+use crate::attrs::{self, ContainerAttrs, MetaAttrs};
 
 /// Expands the derive for one type: the `Typed`, `Reflect` and kind-trait implementations.
 pub(crate) fn derive(input: &DeriveInput) -> Result<TokenStream> {
@@ -26,6 +26,16 @@ pub(crate) fn derive(input: &DeriveInput) -> Result<TokenStream> {
         return Err(Error::new_spanned(
             path,
             "type data attributes are not supported on generic types; register the data with `TypeRegistry::add_type_data`",
+        ));
+    }
+    if let Some(remote) = container
+        .remote
+        .as_ref()
+        .filter(|_| container.name.is_none())
+    {
+        return Err(Error::new_spanned(
+            remote,
+            "`remote` needs an explicit `name = \"...\"`: the default name would be the one of the mirror type",
         ));
     }
     let key = key_expr(&input.ident, &container, &input.generics);
@@ -128,6 +138,47 @@ struct Field<'a> {
     /// The reflected name; `None` for the fields of tuples.
     name: Option<String>,
     aliases: Vec<String>,
+    /// `#[reflect(default)]`: `from_reflect` may use `Default::default()` when the source lacks the field.
+    default: bool,
+    /// The `.with_metadata(..)` call for the `FieldInfo`, or nothing when the field has no metadata.
+    metadata: TokenStream,
+}
+
+/// The `.with_metadata(..)` call that gives a description its metadata; empty tokens when there is none, so
+/// that types without metadata attributes expand exactly as before.
+fn metadata_call(meta: &MetaAttrs, has_default: bool) -> TokenStream {
+    let mut calls: Vec<TokenStream> = Vec::new();
+    if let Some(docs) = &meta.docs {
+        calls.push(quote!(.with_docs(#docs)));
+    }
+    if let Some(tooltip) = &meta.tooltip {
+        calls.push(quote!(.with_tooltip(#tooltip)));
+    }
+    if let Some(category) = &meta.category {
+        calls.push(quote!(.with_category(#category)));
+    }
+    if let Some((min, max)) = &meta.range {
+        calls.push(quote!(.with_range(#min, #max)));
+    }
+    if meta.readonly {
+        calls.push(quote!(.with_readonly()));
+    }
+    if meta.hidden {
+        calls.push(quote!(.with_hidden()));
+    }
+    if meta.transient {
+        calls.push(quote!(.with_transient()));
+    }
+    if has_default {
+        calls.push(quote!(.with_default()));
+    }
+    for value in &meta.custom {
+        calls.push(quote!(.with_custom(#value)));
+    }
+    if calls.is_empty() {
+        return TokenStream::new();
+    }
+    quote!(.with_metadata(::reflection::Metadata::new() #(#calls)*))
 }
 
 impl Field<'_> {
@@ -155,19 +206,20 @@ impl Field<'_> {
     fn info(&self, index: usize) -> TokenStream {
         let ty = self.ty;
         let aliases = &self.aliases;
+        let metadata = &self.metadata;
         match &self.name {
             Some(name) => quote! {
                 ::reflection::FieldInfo::named(
                     #name,
                     #index,
                     ::reflection::TypeRef::of::<#ty>(),
-                ).with_aliases(&[#(#aliases),*])
+                ).with_aliases(&[#(#aliases),*]) #metadata
             },
             None => quote! {
                 ::reflection::FieldInfo::unnamed(
                     #index,
                     ::reflection::TypeRef::of::<#ty>(),
-                )
+                ) #metadata
             },
         }
     }
@@ -180,8 +232,10 @@ fn collect_fields(fields: &Fields) -> Result<Vec<Field<'_>>> {
     for (position, field) in fields.iter().enumerate() {
         let attrs::FieldAttrs {
             skip,
+            default,
             rename,
             aliases,
+            meta,
         } = attrs::field(&field.attrs)?;
         if skip {
             continue;
@@ -218,6 +272,8 @@ fn collect_fields(fields: &Fields) -> Result<Vec<Field<'_>>> {
             ty: &field.ty,
             name,
             aliases,
+            default,
+            metadata: metadata_call(&meta, default),
         });
     }
     Ok(out)
@@ -260,9 +316,17 @@ fn assemble(
     reflect_kind: &Ident,
     kind_trait: &TokenStream,
     kind_body: &TokenStream,
+    from_reflect: &TokenStream,
     container: &ContainerAttrs,
 ) -> TokenStream {
-    let ident = &input.ident;
+    // With `remote`, the implementations are for the remote type; `input` is only the mirror of its shape.
+    let target = match &container.remote {
+        Some(path) => quote!(#path),
+        None => {
+            let ident = &input.ident;
+            quote!(#ident)
+        }
+    };
     let generics = bounded(&input.generics);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let cell = if input.generics.params.is_empty() {
@@ -295,7 +359,7 @@ fn assemble(
         quote! {
             ::reflection::__private::inventory::submit! {
                 ::reflection::__private::TypeEntry::new(
-                    ::reflection::TypeRegistration::of::<#ident>
+                    ::reflection::TypeRegistration::of::<#target>
                 )
             }
         }
@@ -304,16 +368,18 @@ fn assemble(
     };
     quote! {
         #[automatically_derived]
-        impl #impl_generics ::reflection::Typed for #ident #ty_generics #where_clause {
+        impl #impl_generics ::reflection::Typed for #target #ty_generics #where_clause {
             fn static_type_info() -> &'static ::reflection::TypeInfo {
                 #cell
             }
 
             #register_hook
+
+            #from_reflect
         }
 
         #[automatically_derived]
-        impl #impl_generics ::reflection::Reflect for #ident #ty_generics #where_clause {
+        impl #impl_generics ::reflection::Reflect for #target #ty_generics #where_clause {
             ::reflection::impl_reflect_boilerplate!();
 
             fn reflect_ref(&self) -> ::reflection::ReflectRef<'_> {
@@ -326,11 +392,103 @@ fn assemble(
         }
 
         #[automatically_derived]
-        impl #impl_generics #kind_trait for #ident #ty_generics #where_clause {
+        impl #impl_generics #kind_trait for #target #ty_generics #where_clause {
             #kind_body
         }
 
         #submit
+    }
+}
+
+/// `view.field("a").or_else(|| view.field("old"))`: the field called `name` or one of its aliases.
+fn lookup_by_name(field: &Field<'_>) -> TokenStream {
+    let all = field.names();
+    let Some((first, rest)) = all.split_first() else {
+        return quote!(::core::option::Option::None);
+    };
+    let mut expr = quote!(view.field(#first));
+    for alias in rest {
+        expr = quote!(#expr.or_else(|| view.field(#alias)));
+    }
+    expr
+}
+
+/// The expression that builds a field from the reflected field `lookup` finds: `from_reflect` of its type,
+/// or `Default::default()` when the field is `default` and the source lacks it.
+fn field_value(field: &Field<'_>, lookup: &TokenStream) -> TokenStream {
+    let ty = field.ty;
+    if field.default {
+        quote! {
+            match #lookup {
+                ::core::option::Option::Some(found) => {
+                    <#ty as ::reflection::Typed>::from_reflect(found)?
+                }
+                ::core::option::Option::None => ::core::default::Default::default(),
+            }
+        }
+    } else {
+        quote!(<#ty as ::reflection::Typed>::from_reflect(#lookup?)?)
+    }
+}
+
+/// The expression that builds `path` (a struct or a variant) with the given declared `fields`: reflected ones
+/// from `lookup(reflected index, field)`, skipped ones with `Default::default()`.
+fn construct(
+    path: &TokenStream,
+    fields: &Fields,
+    reflected: &[Field<'_>],
+    lookup: impl Fn(usize, &Field<'_>) -> TokenStream,
+) -> TokenStream {
+    let values: Vec<TokenStream> = (0..fields.len())
+        .map(|position| {
+            match reflected
+                .iter()
+                .enumerate()
+                .find(|(_, field)| field.position == position)
+            {
+                Some((index, field)) => field_value(field, &lookup(index, field)),
+                None => quote!(::core::default::Default::default()),
+            }
+        })
+        .collect();
+    match fields {
+        Fields::Named(_) => {
+            let idents: Vec<&Ident> = fields
+                .iter()
+                .filter_map(|field| field.ident.as_ref())
+                .collect();
+            quote!(#path { #(#idents: #values),* })
+        }
+        Fields::Unnamed(_) => quote!(#path(#(#values),*)),
+        Fields::Unit => quote!(#path),
+    }
+}
+
+/// `Typed::from_reflect` for a struct or a tuple struct.
+fn struct_from_reflect(fields: &Fields, reflected: &[Field<'_>]) -> TokenStream {
+    let tuple = matches!(fields, Fields::Unnamed(_));
+    let value = construct(&quote!(Self), fields, reflected, |index, field| {
+        if tuple {
+            quote!(view.field(#index))
+        } else {
+            lookup_by_name(field)
+        }
+    });
+    let kind = if tuple {
+        quote!(TupleStruct)
+    } else {
+        quote!(Struct)
+    };
+    quote! {
+        fn from_reflect(value: &dyn ::reflection::Reflect) -> ::core::option::Option<Self> {
+            let ::reflection::ReflectRef::#kind(view) =
+                ::reflection::Reflect::reflect_ref(value)
+            else {
+                return ::core::option::Option::None;
+            };
+            let _ = view;
+            ::core::option::Option::Some(#value)
+        }
     }
 }
 
@@ -342,6 +500,7 @@ fn expand_struct(
 ) -> Result<TokenStream> {
     let fields = collect_fields(&data.fields)?;
     let type_aliases: Vec<String> = container.aliases.iter().map(LitStr::value).collect();
+    let type_meta = metadata_call(&container.meta, false);
     let field_infos: Vec<TokenStream> = fields
         .iter()
         .enumerate()
@@ -360,7 +519,7 @@ fn expand_struct(
                         key,
                         ::std::vec![#(#field_infos),*],
                     )
-                    .with_aliases(&[#(#type_aliases),*]),
+                    .with_aliases(&[#(#type_aliases),*]) #type_meta,
                 )
             }
         };
@@ -401,6 +560,11 @@ fn expand_struct(
                 #exclusive
             }
         };
+        let from_reflect = if container.no_from_reflect {
+            quote!()
+        } else {
+            struct_from_reflect(&data.fields, &fields)
+        };
         let kind = format_ident!("TupleStruct");
         return Ok(assemble(
             input,
@@ -408,6 +572,7 @@ fn expand_struct(
             &kind,
             &quote!(::reflection::TupleStruct),
             &body,
+            &from_reflect,
             container,
         ));
     }
@@ -420,7 +585,7 @@ fn expand_struct(
                     key,
                     ::std::vec![#(#field_infos),*],
                 )
-                .with_aliases(&[#(#type_aliases),*]),
+                .with_aliases(&[#(#type_aliases),*]) #type_meta,
             )
         }
     };
@@ -497,6 +662,11 @@ fn expand_struct(
             #field_at_mut
         }
     };
+    let from_reflect = if container.no_from_reflect {
+        quote!()
+    } else {
+        struct_from_reflect(&data.fields, &fields)
+    };
     let kind = format_ident!("Struct");
     Ok(assemble(
         input,
@@ -504,6 +674,7 @@ fn expand_struct(
         &kind,
         &quote!(::reflection::Struct),
         &body,
+        &from_reflect,
         container,
     ))
 }
@@ -524,7 +695,11 @@ struct Variant<'a> {
     kind: Kind,
     /// The number of fields, skipped ones included.
     total: usize,
+    /// The declared fields, skipped ones included.
+    syn_fields: &'a Fields,
     fields: Vec<Field<'a>>,
+    /// The `.with_metadata(..)` call for the `VariantInfo`, or nothing.
+    metadata: TokenStream,
 }
 
 /// The name of the binding of the reflected field at the given position.
@@ -577,6 +752,7 @@ impl Variant<'_> {
         let name = &self.name;
         let index = self.index;
         let aliases = &self.aliases;
+        let metadata = &self.metadata;
         let fields: Vec<TokenStream> = self
             .fields
             .iter()
@@ -586,11 +762,11 @@ impl Variant<'_> {
         match self.kind {
             Kind::Unit => quote! {
                 ::reflection::VariantInfo::unit(#name, #index)
-                    .with_aliases(&[#(#aliases),*])
+                    .with_aliases(&[#(#aliases),*]) #metadata
             },
             Kind::Tuple => quote! {
                 ::reflection::VariantInfo::tuple(#name, #index, ::std::vec![#(#fields),*])
-                    .with_aliases(&[#(#aliases),*])
+                    .with_aliases(&[#(#aliases),*]) #metadata
             },
             Kind::Named => quote! {
                 ::reflection::VariantInfo::with_named_fields(
@@ -598,7 +774,7 @@ impl Variant<'_> {
                     #index,
                     ::std::vec![#(#fields),*],
                 )
-                .with_aliases(&[#(#aliases),*])
+                .with_aliases(&[#(#aliases),*]) #metadata
             },
         }
     }
@@ -616,7 +792,11 @@ fn collect_variants(data: &DataEnum) -> Result<Vec<Variant<'_>>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for (index, variant) in data.variants.iter().enumerate() {
-        let attrs::VariantAttrs { rename, aliases } = attrs::variant(&variant.attrs)?;
+        let attrs::VariantAttrs {
+            rename,
+            aliases,
+            meta,
+        } = attrs::variant(&variant.attrs)?;
         let name = rename
             .as_ref()
             .map_or_else(|| plain_name(&variant.ident), LitStr::value);
@@ -641,7 +821,9 @@ fn collect_variants(data: &DataEnum) -> Result<Vec<Variant<'_>>> {
             aliases,
             kind,
             total: variant.fields.len(),
+            syn_fields: &variant.fields,
             fields: collect_fields(&variant.fields)?,
+            metadata: metadata_call(&meta, false),
         });
     }
     Ok(out)
@@ -668,6 +850,45 @@ fn arms_for(
         .collect()
 }
 
+/// `Typed::from_reflect` for an enum: pick the variant by name or alias, then build its fields.
+fn enum_from_reflect(variants: &[Variant<'_>]) -> TokenStream {
+    let arms: Vec<TokenStream> = variants
+        .iter()
+        .map(|variant| {
+            let ident = variant.ident;
+            let tuple = variant.kind == Kind::Tuple;
+            let value = construct(
+                &quote!(Self::#ident),
+                variant.syn_fields,
+                &variant.fields,
+                |index, field| {
+                    if tuple {
+                        quote!(view.field_at(#index))
+                    } else {
+                        lookup_by_name(field)
+                    }
+                },
+            );
+            let names: Vec<&String> = std::iter::once(&variant.name)
+                .chain(variant.aliases.iter())
+                .collect();
+            quote!(#(#names)|* => ::core::option::Option::Some(#value))
+        })
+        .collect();
+    quote! {
+        fn from_reflect(value: &dyn ::reflection::Reflect) -> ::core::option::Option<Self> {
+            let ::reflection::ReflectRef::Enum(view) = ::reflection::Reflect::reflect_ref(value)
+            else {
+                return ::core::option::Option::None;
+            };
+            match view.variant_name() {
+                #(#arms,)*
+                _ => ::core::option::Option::None,
+            }
+        }
+    }
+}
+
 fn expand_enum(
     input: &DeriveInput,
     data: &DataEnum,
@@ -682,6 +903,7 @@ fn expand_enum(
     }
     let variants = collect_variants(data)?;
     let type_aliases: Vec<String> = container.aliases.iter().map(LitStr::value).collect();
+    let type_meta = metadata_call(&container.meta, false);
     let variant_infos: Vec<TokenStream> = variants.iter().map(Variant::info).collect();
     let info = quote! {
         {
@@ -691,7 +913,7 @@ fn expand_enum(
                     key,
                     ::std::vec![#(#variant_infos),*],
                 )
-                .with_aliases(&[#(#type_aliases),*]),
+                .with_aliases(&[#(#type_aliases),*]) #type_meta,
             )
         }
     };
@@ -861,6 +1083,11 @@ fn expand_enum(
             }
         }
     };
+    let from_reflect = if container.no_from_reflect {
+        quote!()
+    } else {
+        enum_from_reflect(&variants)
+    };
     let kind = format_ident!("Enum");
     Ok(assemble(
         input,
@@ -868,6 +1095,7 @@ fn expand_enum(
         &kind,
         &quote!(::reflection::Enum),
         &body,
+        &from_reflect,
         container,
     ))
 }
@@ -948,6 +1176,31 @@ mod tests {
     }
 
     #[test]
+    fn from_reflect_is_written_unless_opted_out() {
+        let (_, text) = expand_source("struct S { a: u8 }").unwrap();
+        assert!(text.contains("from_reflect"));
+        let (_, text) = expand_source("struct S(u8, u16);").unwrap();
+        assert!(text.contains("from_reflect"));
+        let (_, text) = expand_source("enum E { A, B(u8), C { x: u8 } }").unwrap();
+        assert!(text.contains("from_reflect"));
+        assert!(text.contains("variant_name"));
+        let (_, text) = expand_source("#[reflect(no_from_reflect)] struct S { a: u8 }").unwrap();
+        assert!(!text.contains("from_reflect"));
+    }
+
+    #[test]
+    fn default_and_skipped_fields_use_default() {
+        let (_, text) =
+            expand_source("struct S { #[reflect(default)] a: u8, #[reflect(skip)] b: u8, c: u8 }")
+                .unwrap();
+        assert!(text.contains("Default"));
+        let (_, text) = expand_source("struct S(u8, #[reflect(skip)] u8);").unwrap();
+        assert!(text.contains("Default"));
+        let (_, text) = expand_source("struct S { a: u8 }").unwrap();
+        assert!(!text.contains("Default"));
+    }
+
+    #[test]
     fn generics_get_typed_bounds() {
         let (_, text) = expand_source("struct Pair<A, B> { a: A, b: B }").unwrap();
         assert!(text.contains("GenericTypeInfoCell"));
@@ -992,6 +1245,10 @@ mod tests {
         assert!(error_of("enum E { #[reflect(skip)] A }").contains("unsupported"));
         assert!(error_of("#[reflect(alias = \"x\")] struct S<T> { a: T }").contains("generic"));
         assert!(error_of("#[reflect(Default)] struct S<T> { a: T }").contains("generic"));
+        assert!(error_of("struct S { #[reflect(default = 1)] a: u8 }").contains("expected"));
+        assert!(
+            error_of("#[reflect(no_from_reflect = 1)] struct S { a: u8 }").contains("expected")
+        );
         assert!(error_of("#[reflect(Default = 1)] struct S { a: u8 }").contains("expected"));
         assert!(error_of("struct S(#[reflect(rename = \"x\")] u8);").contains("name"));
         assert!(error_of("#[reflect(name = \"\")] struct S { a: u8 }").contains("empty"));
@@ -1002,5 +1259,95 @@ mod tests {
         assert!(error_of("struct S { a: u8, #[reflect(rename = \"a\")] b: u8 }").contains("twice"));
         assert!(error_of("struct S { a: u8, #[reflect(alias = \"a\")] b: u8 }").contains("twice"));
         assert!(error_of("enum E { A, #[reflect(rename = \"A\")] B }").contains("twice"));
+    }
+
+    #[test]
+    fn metadata_attributes_are_expanded() {
+        let (_, text) = expand_source(
+            "#[reflect(category = \"Gameplay\", transient, attr = Marker { id: 1 })] \
+             struct Hero { \
+             #[reflect(tooltip = \"Hit points\", range(min = 0.0, max = 100.0), readonly, hidden)] hp: f32, \
+             #[reflect(default)] mana: u32 }",
+        )
+        .unwrap();
+        assert!(text.contains("with_metadata"));
+        assert!(text.contains("with_category"));
+        assert!(text.contains("with_transient"));
+        assert!(text.contains("with_custom"));
+        assert!(text.contains("with_tooltip"));
+        assert!(text.contains("with_range"));
+        assert!(text.contains("with_readonly"));
+        assert!(text.contains("with_hidden"));
+        assert!(text.contains("with_default"));
+    }
+
+    #[test]
+    fn variants_take_their_own_metadata() {
+        let (_, text) = expand_source(
+            "enum E { #[reflect(tooltip = \"Idle\", category = \"State\", hidden, attr = 5u8)] A, B(u8) }",
+        )
+        .unwrap();
+        assert!(text.contains("with_tooltip"));
+        assert!(text.contains("with_category"));
+        assert!(text.contains("with_custom"));
+    }
+
+    #[test]
+    fn no_metadata_means_no_metadata_call() {
+        let (_, text) = expand_source("struct S { a: u8 }").unwrap();
+        assert!(!text.contains("with_metadata"));
+        let (_, text) = expand_source("enum E { A, B }").unwrap();
+        assert!(!text.contains("with_metadata"));
+    }
+
+    #[test]
+    fn metadata_attributes_are_checked() {
+        // `range` only on fields
+        assert!(
+            error_of("#[reflect(range(min = 0, max = 1))] struct S { a: u8 }")
+                .contains("unsupported")
+        );
+        assert!(
+            error_of("enum E { #[reflect(range(min = 0, max = 1))] A }").contains("unsupported")
+        );
+        // `readonly` and `transient` not on variants
+        assert!(error_of("enum E { #[reflect(readonly)] A }").contains("unsupported"));
+        assert!(error_of("enum E { #[reflect(transient)] A }").contains("unsupported"));
+        // given twice
+        assert!(
+            error_of("struct S { #[reflect(tooltip = \"a\", tooltip = \"b\")] a: u8 }")
+                .contains("twice")
+        );
+        assert!(
+            error_of("struct S { #[reflect(category = \"a\", category = \"b\")] a: u8 }")
+                .contains("twice")
+        );
+        // incomplete or unknown range
+        assert!(error_of("struct S { #[reflect(range(min = 0))] a: u8 }").contains("max"));
+        assert!(
+            error_of("struct S { #[reflect(range(low = 0, high = 1))] a: u8 }").contains("min")
+        );
+        // empty text
+        assert!(error_of("struct S { #[reflect(tooltip = \"\")] a: u8 }").contains("empty"));
+        // `hidden = true` is not a flag with a value
+        assert!(expand_source("struct S { #[reflect(hidden = true)] a: u8 }").is_err());
+    }
+
+    #[cfg(feature = "docs")]
+    #[test]
+    fn doc_comments_are_captured_with_the_docs_feature() {
+        let (_, text) =
+            expand_source("/// The hero.\n/// Second line.\nstruct Hero { /** Life. */ hp: u32 }")
+                .unwrap();
+        assert!(text.contains("with_docs"));
+        assert!(text.contains("The hero.\\nSecond line."));
+    }
+
+    #[cfg(not(feature = "docs"))]
+    #[test]
+    fn doc_comments_are_ignored_without_the_docs_feature() {
+        let (_, text) =
+            expand_source("/// The hero.\nstruct Hero { /// Life.\n hp: u32 }").unwrap();
+        assert!(!text.contains("with_docs"));
     }
 }

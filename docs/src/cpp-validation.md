@@ -1,0 +1,89 @@
+# C++ validation (debugger, AddressSanitizer, UBSan)
+
+`devkit/scripts/run_cpp_validation.py` builds the engine three times and runs the complete CTest suite
+on each build:
+
+| Phase | Build | What it checks |
+| --- | --- | --- |
+| `debugger` | normal `RelWithDebInfo` | every test executable, one at a time, under lldb (or gdb on Linux) |
+| `asan` | `-DCV_SANITIZE=address` | memory errors (AddressSanitizer) |
+| `ubsan` | `-DCV_SANITIZE=undefined` | undefined behavior (UBSan) |
+
+It is plain Python (standard library only) and runs on Windows, Linux and macOS. It replaces the former
+Windows-only `run-coreverse-cpp-validation.cmd`, `run_coreverse_cpp_validation.py` and
+`run_ctest_under_lldb.py`.
+
+```bash
+python devkit/scripts/run_cpp_validation.py                      # all phases
+python devkit/scripts/run_cpp_validation.py --phase asan         # one phase (repeatable)
+python devkit/scripts/run_cpp_validation.py --dry-run            # show the commands, run nothing
+python devkit/scripts/run_cpp_validation.py --self-test          # unit tests of the tool itself
+```
+
+## Per-platform defaults
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Compiler | clang-cl | clang if installed, otherwise gcc (`--compiler`) | Apple clang |
+| vcpkg triplet | `x64-windows-static` (`/MT`) | `x64-linux` | `arm64-osx` |
+| Debugger | lldb | gdb for gcc, lldb for clang (`--debugger`) | lldb |
+| Vulkan validation layers | on | on | off (`--validation` turns them on) |
+
+`arm64` hosts use the matching `arm64-*` triplets. `--triplet` overrides the triplet.
+
+**Windows.** Start it from a *Visual Studio x64 Developer Command Prompt* (clang-cl needs the MSVC
+environment). Use `py devkit\scripts\run_cpp_validation.py` or `python ...`; the script checks the
+environment itself, so no `.cmd` launcher is needed. `lldb.exe` of LLVM 22+ loads `python3.dll` at start-up;
+the script appends the directory of the Python that runs it to the debugger's `PATH`.
+
+**Linux.** The editor smoke tests need a display, for example:
+
+```bash
+xvfb-run -a python3 devkit/scripts/run_cpp_validation.py
+```
+
+vcpkg needs `git`, `curl`, `zip`, `unzip` and `pkg-config`; the script warns when one is missing.
+
+**macOS.** Sanitizers and lldb work with the Command Line Tools. Debugging a process may ask for
+permission the first time (Developer Tools access).
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `--phase NAME` | `debugger`, `asan` or `ubsan`; repeatable. `lldb` / `gdb` select the debugger phase with that debugger |
+| `--debugger auto\|lldb\|gdb\|none` | debugger of the debugger phase |
+| `--compiler auto\|clang\|gcc` | Linux compiler |
+| `--config NAME` | CMake configuration (default `RelWithDebInfo`) |
+| `--validation` / `--no-validation` | request / skip the Vulkan validation layers |
+| `--no-editor` | do not build the Qt editor |
+| `--keep-build` | keep `build/validation-*` of earlier runs |
+| `--clean-vcpkg` | delete `vcpkg_installed` first (full dependency rebuild) |
+| `--strict-debugger` | count a crashed or hung debugger session as a failure |
+| `--dry-run` | print the plan, execute and delete nothing |
+
+Environment variables: `CV_DEBUGGER_TIMEOUT` (seconds of one debugger session, default 60) and
+`CV_DEBUGGER_STRICT=1`. The old names `CV_LLDB_TIMEOUT` and `CV_LLDB_STRICT` still work.
+
+## Debugger problems are not test results
+
+If a debugger session crashes or produces no exit status within the timeout (lldb-server and some GPU
+drivers can hang), the whole process tree is killed and the executable is run once more *without* the
+debugger. Its exit code decides, and the test is reported as `PASS-NO-DEBUGGER` with a warning. With
+`--strict-debugger` such a test fails instead.
+
+## Logs
+
+Everything goes to `logs/` (deleted at the start of every run): `summary.txt`, `tool_versions.log`,
+`<phase>_configure.log`, `<phase>_build.log`, `<phase>_ctest*.log`, `<phase>_vulkan_layer.log`,
+`debugger_under_debugger.log` and, on Windows after a DLL load failure, `asan_loader_diagnosis.log`.
+The exit code is 0 only when every selected phase passed (2 when a prerequisite is missing).
+
+## Sanitizer notes
+
+* `cmake/Sanitizers.cmake` handles clang-cl: it links the runtime for lld-link, switches off the MSVC STL
+  container annotations (they trigger `/failifmismatch` against the vcpkg Qt objects) and copies
+  LLVM's `clang_rt.asan_dynamic-*.dll` next to the executables, so a different copy earlier on `PATH`
+  cannot cause `0xC0000139`.
+* On clang-cl, UBSan's `object-size` check is off by default: it reports empty lambda base classes
+  (`std::visit` over an overload set) as "insufficient space". `-DCV_SANITIZE_OBJECT_SIZE=ON` re-enables it.

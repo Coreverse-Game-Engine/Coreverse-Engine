@@ -1424,8 +1424,12 @@ name = "reflection"
 version = "0.1.0"
 dependencies = [
  "ccore",
+ "criterion",
  "inventory",
+ "log-core",
+ "math",
  "reflection-macros",
+ "serde_json",
  "utilities",
 ]
 

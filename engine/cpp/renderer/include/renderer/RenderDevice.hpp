@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <span>
 #include <string_view>
 
 #include "renderer/Buffer.hpp"
@@ -10,7 +11,10 @@
 #include "renderer/FrameSync.hpp"
 #include "renderer/GraphicsAPI.hpp"
 #include "renderer/GraphicsPipeline.hpp"
+#include "renderer/Image.hpp"
 #include "renderer/RenderError.hpp"
+#include "renderer/Sampler.hpp"
+#include "renderer/ShaderModule.hpp"
 #include "renderer/Surface.hpp"
 #include "renderer/Swapchain.hpp"
 
@@ -134,6 +138,80 @@ public:
     /// other device-owned resource.
     [[nodiscard]] virtual std::expected<Buffer, RenderError> CreateBuffer(const BufferDesc& desc) noexcept = 0;
 
+    /// Copies `size` bytes from CPU memory into `dst` at byte `dstOffset`, on the GPU, through an
+    /// internal staging buffer: the way to fill a GpuOnly buffer (`dst` needs BufferUsage::TransferDst).
+    /// Large uploads are split into staging-sized chunks transparently.
+    ///
+    /// Synchronous: it returns once the copy has finished on the GPU and the data is visible to
+    /// everything submitted afterwards, so `data` may be freed or reused immediately and the buffer
+    /// can be drawn from in the very next frame. That makes it the right call for loading time
+    /// (meshes, constant tables) and the wrong one inside a frame - it stalls the calling thread
+    /// for the duration of a GPU round trip. The caller must make sure the GPU is not still
+    /// reading the destination range (same rule as Buffer::Write()). Like every call on this
+    /// device it must come from the thread that drives the device. An empty upload (size 0) is a
+    /// no-op; a range outside the buffer, a missing TransferDst, a null `data`, or a buffer of
+    /// another device is an error.
+    [[nodiscard]] virtual std::expected<void, RenderError>
+    UploadBuffer(const Buffer& dst, const void* data, std::size_t size, std::size_t dstOffset = 0) noexcept = 0;
+
+    /// Copies `size` bytes from `src` (needs BufferUsage::TransferSrc) to `dst` (needs TransferDst)
+    /// on the GPU. Same synchronous contract as UploadBuffer(). Ranges inside the same buffer must
+    /// not overlap. Typical use: read back a GpuOnly buffer by copying it into a GpuToCpu buffer and
+    /// calling Buffer::Read() on that.
+    [[nodiscard]] virtual std::expected<void, RenderError> CopyBuffer(
+        const Buffer& src, const Buffer& dst, std::size_t size, std::size_t srcOffset = 0, std::size_t dstOffset = 0
+    ) noexcept = 0;
+
+    /// Creates a single-layer 2D image in device-local memory (ImageDesc has the rules; the Image
+    /// class comment has the layout contract). Fails with Unsupported when the device cannot
+    /// create that format/usage combination, with an error when the size or mip count is out of
+    /// range (width, height >= 1, mipLevels <= FullMipChainLength, within the device's limits) or
+    /// the usage is empty. Contents are undefined until UploadImage().
+    [[nodiscard]] virtual std::expected<Image, RenderError> CreateImage(const ImageDesc& desc) noexcept = 0;
+
+    /// Creates a sampler state object (see SamplerDesc). Rejects a maxLod below minLod, a negative
+    /// minLod and a NaN anisotropy.
+    [[nodiscard]] virtual std::expected<Sampler, RenderError> CreateSampler(const SamplerDesc& desc) noexcept = 0;
+
+    /// Copies one mip level from CPU memory into `dst` (needs ImageUsage::TransferDst) through the
+    /// staging buffer: `data` holds exactly image.GetMipSizeBytes(mipLevel) bytes, rows tightly
+    /// packed, top row first, in the image's format. Replaces the whole level; levels not named are
+    /// untouched. A level larger than the staging buffer is copied in bands of rows.
+    ///
+    /// Same synchronous contract as UploadBuffer(): returns once the copy is done and visible to
+    /// everything submitted afterwards, so `data` can be freed at once; the image is back in its
+    /// resting layout; the GPU must not still be reading the image; one thread. Wrong size, a level
+    /// out of range, a missing TransferDst, null data, an empty Image or one of another device is
+    /// an error.
+    [[nodiscard]] virtual std::expected<void, RenderError>
+    UploadImage(const Image& dst, const void* data, std::size_t size, std::uint32_t mipLevel = 0) noexcept = 0;
+
+    /// Fills mip levels 1..N-1 of `image` from level 0 with successive 2:1 linear-filter blits
+    /// (the level-0 contents must have been uploaded). The image needs both ImageUsage::TransferSrc
+    /// and TransferDst and a format the device can blit with linear filtering (Unsupported
+    /// otherwise). An image with a single level is a successful no-op. Same synchronous contract
+    /// as UploadImage(). sRGB images are averaged in linear space.
+    [[nodiscard]] virtual std::expected<void, RenderError> GenerateMips(const Image& image) noexcept = 0;
+
+    /// Copies mip level `mipLevel` of `src` (needs ImageUsage::TransferSrc) into `dst` (needs
+    /// BufferUsage::TransferDst) at byte `dstOffset`, tightly packed like UploadImage() expects
+    /// it - the way to read an image back: copy into a GpuToCpu buffer, then Buffer::Read().
+    /// `dstOffset` must be a multiple of 4 and of the format's bytes per pixel; the level must fit
+    /// into the buffer. Same synchronous contract as CopyBuffer().
+    [[nodiscard]] virtual std::expected<void, RenderError> CopyImageToBuffer(
+        const Image& src, const Buffer& dst, std::uint32_t mipLevel = 0, std::size_t dstOffset = 0
+    ) noexcept = 0;
+
+    /// Creates a shader module from SPIR-V words (the Vulkan backend; other backends will take
+    /// their own bytecode format here). The renderer checks the header (magic number, minimum size)
+    /// and walks the instruction stream to learn the module's entry points - a malformed stream is
+    /// rejected - but not the shader's contents: anything deeper is up to the driver and the
+    /// validation layer. CreateGraphicsPipeline() later refuses an entry point name the module does
+    /// not have, or one of the wrong stage. The words are copied, so the span need not outlive the
+    /// call. The returned module must be destroyed before this device's Shutdown().
+    [[nodiscard]] virtual std::expected<ShaderModule, RenderError>
+    CreateShaderModule(std::span<const std::uint32_t> spirv) noexcept = 0;
+
     /// Compiles a graphics pipeline for rendering.md into `swapchain` (its color format and, if it
     /// has one, depth format). See GraphicsPipelineDesc. Returns RenderErrorCode::Unsupported
     /// if the device has no dynamic rendering.md (Vulkan 1.3). The pipeline must be destroyed
@@ -203,6 +281,9 @@ protected:
     friend class CommandBuffer;
     friend class FrameSync;
     friend class GraphicsPipeline;
+    friend class ShaderModule;
+    friend class Image;
+    friend class Sampler;
 
     /// Lets a derived backend construct a Buffer. Buffer's constructor
     /// is private with only RenderDevice as a friend, and friendship
@@ -246,6 +327,44 @@ protected:
         return GraphicsPipeline(device, nativeHandle, pushConstantSize);
     }
 
+    /// Same purpose as MakeBuffer(), for ShaderModule - see there.
+    static ShaderModule MakeShaderModule(RenderDevice* device, void* nativeHandle) noexcept
+    {
+        return ShaderModule(device, nativeHandle);
+    }
+
+    /// Same purpose as MakeBuffer(), for Image (`resolvedDesc.mipLevels` already resolved) and Sampler.
+    static Image MakeImage(RenderDevice* device, void* nativeHandle, const ImageDesc& resolvedDesc) noexcept
+    {
+        return Image(device, nativeHandle, resolvedDesc);
+    }
+    static Sampler MakeSampler(RenderDevice* device, void* nativeHandle) noexcept
+    {
+        return Sampler(device, nativeHandle);
+    }
+
+    static const RenderDevice* DeviceOf(const Image& image) noexcept
+    {
+        return image.m_device;
+    }
+    static const RenderDevice* DeviceOf(const Sampler& sampler) noexcept
+    {
+        return sampler.m_device;
+    }
+
+    /// The device that created `buffer` (nullptr for an empty buffer); see DeviceOf(ShaderModule).
+    static const RenderDevice* DeviceOf(const Buffer& buffer) noexcept
+    {
+        return buffer.m_device;
+    }
+
+    /// The device that created `module` (nullptr for an empty module), so a backend can reject a
+    /// module that belongs to another device before touching its native handle.
+    static const RenderDevice* DeviceOf(const ShaderModule& module) noexcept
+    {
+        return module.m_device;
+    }
+
     /// Releases the backend resource behind a Buffer's native handle.
     /// Called only by Buffer's destructor/move-assignment — never call
     /// this directly; release a buffer by letting its Buffer object be
@@ -256,9 +375,20 @@ protected:
     /// GraphicsPipeline's destructor/move-assignment.
     virtual void ReleaseGraphicsPipeline(void* nativeHandle) noexcept = 0;
 
+    /// Same contract, for ShaderModule - called only by its destructor/move-assignment.
+    virtual void ReleaseShaderModule(void* nativeHandle) noexcept = 0;
+
+    /// Same contract, for Image and Sampler.
+    virtual void ReleaseImage(void* nativeHandle) noexcept = 0;
+    virtual void ReleaseSampler(void* nativeHandle) noexcept = 0;
+
     /// Backs Buffer::Write() (bounds are already checked there).
     virtual std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept = 0;
+
+    /// Backs Buffer::Read() (bounds are already checked there).
+    virtual std::expected<void, RenderError>
+    ReadBufferData(void* bufferHandle, void* data, std::size_t size, std::size_t offset) noexcept = 0;
 
     /// Same contract as ReleaseBuffer(), for Surface — called only by
     /// Surface's destructor/move-assignment.

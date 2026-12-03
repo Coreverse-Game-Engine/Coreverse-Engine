@@ -28,13 +28,39 @@ mod expand;
 /// * `name = "game::Player"`: the path of the type (for a generic type, the part before the arguments).
 /// * `alias = "game::OldPlayer"`: another path the type was known by; repeat it for several. Not allowed on
 ///   generic types.
+/// * `no_from_reflect`: do not write `Typed::from_reflect` (see below).
 /// * `Default`, `Clone`, `PartialEq`, `Debug`, `Hash`: store `ReflectDefault`, `ReflectClone`,
 ///   `ReflectPartialEq`, `ReflectDebug` or `ReflectHash` in the type's registration (the type has to
 ///   implement the trait). Any other name that starts with an uppercase letter is a type data of your own: the
 ///   macro calls `<Name as FromType<Type>>::from_type()`. Not allowed on generic types.
 ///
+/// The derive also writes `Typed::from_reflect`, which builds the type from a reflected value of the same
+/// shape: fields are built with `from_reflect` of their types, skipped fields with `Default::default()` (so a
+/// skipped field has to be `Default`, or the type has to opt out with `no_from_reflect`), `default` fields
+/// only when the source lacks them, and an enum picks its variant by name or alias.
+///
 /// Every non-generic type also submits a `TypeEntry` to `inventory`, which `TypeRegistry::from_inventory`
 /// collects.
+///
+/// `remote = <path>` (milestone R6) writes the implementations for a type you cannot put the derive on (a type of
+/// another crate): the annotated item is only a *mirror* with the same fields or variants, its name is never
+/// used, and `name = \"...\"` is required for the stable name. The remote type must have public fields (or only unit
+/// variants, ...) because the generated code reads and writes them: a mirror that has a field or variant too few or
+/// too many, or a different type for it, does not compile. The mirror itself is not used afterwards, so mark it
+/// `#[allow(dead_code)]`.
+///
+/// Metadata attributes (read back through `Metadata`, see the `reflection` crate), on a type, a field or a
+/// variant unless noted:
+///
+/// * `tooltip = "..."` and `category = "..."`: texts for editors (not empty, once each).
+/// * `hidden`: editors do not show it.
+/// * `readonly` and `transient` (types and fields only): editors do not let it be changed; serializers do not
+///   write it (it stays reflected, unlike `skip`).
+/// * `attr = <expression>`: a typed custom attribute, for example `attr = Slider { step: 0.5 }`; any
+///   `Send + Sync + 'static` value; repeat it for several (one value per type, the last one wins).
+/// * `range(min = 0.0, max = 100.0)` (fields only): numbers that convert into `f64`.
+/// * Doc comments are captured when the `docs` feature is on (this crate's, which `reflection`'s `docs`
+///   feature turns on).
 ///
 /// On a field:
 ///
@@ -43,6 +69,8 @@ mod expand;
 /// * `rename = "hp"`: the reflected name of a named field.
 /// * `alias = "health"`: another name of a named field; repeat it for several. `field` and `field_mut` accept
 ///   aliases, `name_at` and the description give the name.
+/// * `default`: `from_reflect` uses `Default::default()` when the value it is given has no such field (also
+///   recorded in the field's metadata as `has_default()`).
 ///
 /// On an enum variant:
 ///

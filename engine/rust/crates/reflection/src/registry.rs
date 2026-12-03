@@ -8,7 +8,7 @@ use crate::error::ReflectError;
 use crate::info::TypeInfo;
 use crate::key::TypeKey;
 use crate::reflect::{Reflect, Typed};
-use crate::type_data::{ReflectClone, ReflectDefault, TypeData};
+use crate::type_data::{FromType, ReflectClone, ReflectDefault, ReflectFromReflect, TypeData};
 
 /// One registered type: its description and its type data.
 pub struct TypeRegistration {
@@ -25,10 +25,11 @@ impl TypeRegistration {
         }
     }
 
-    /// A registration of `T`: its description and the type data `T` asks for
+    /// A registration of `T`: its description, a [`ReflectFromReflect`] and the type data `T` asks for
     /// ([`Typed::register_type_data`]).
     pub fn of<T: Typed>() -> Self {
         let mut registration = Self::new(T::static_type_info());
+        registration.insert_data(<ReflectFromReflect as FromType<T>>::from_type());
         T::register_type_data(&mut registration);
         registration
     }
@@ -192,7 +193,7 @@ impl TypeRegistry {
         }
         roots.sort_by(|a, b| a.path().cmp(b.path()));
         let mut registry = Self::new();
-        registry.add_all(roots)?;
+        registry.add_all(roots, true)?;
         Ok(registry)
     }
 
@@ -204,7 +205,44 @@ impl TypeRegistry {
     /// [`ReflectError::NameConflict`] or [`ReflectError::HashCollision`] if one of the types clashes with a
     /// registered one. Nothing is registered then.
     pub fn register<T: Typed>(&mut self) -> Result<(), ReflectError> {
-        self.add_all(vec![TypeRegistration::of::<T>()])
+        self.add_all(vec![TypeRegistration::of::<T>()], true)
+    }
+
+    /// Registers `T` alone, without the types it is made of (a lean registry, or one that is filled step by step).
+    /// [`TypeRegistry::validate`] reports the missing types; [`TypeRegistry::register_dependencies`] adds them.
+    ///
+    /// # Errors
+    ///
+    /// [`ReflectError::NameConflict`] or [`ReflectError::HashCollision`] if `T` clashes with a registered type.
+    pub fn register_without_dependencies<T: Typed>(&mut self) -> Result<(), ReflectError> {
+        self.add_all(vec![TypeRegistration::of::<T>()], false)
+    }
+
+    /// Registers every type that a registered type is made of and that is not registered yet, and what those are
+    /// made of, until nothing is missing. Afterwards [`TypeRegistry::validate`] reports no unregistered type.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`register`](TypeRegistry::register). Nothing is registered then.
+    pub fn register_dependencies(&mut self) -> Result<(), ReflectError> {
+        let mut missing: Vec<TypeRegistration> = Vec::new();
+        let mut seen: HashSet<TypeId> = HashSet::new();
+        for registration in self.sorted() {
+            for dependency in registration.info().dependencies() {
+                let id = dependency.std_type_id();
+                if !self.registrations.contains_key(&id) && seen.insert(id) {
+                    missing.push(dependency.registration());
+                }
+            }
+        }
+        self.add_all(missing, true)
+    }
+
+    /// The registrations ordered by path, so that reports and exports are the same every time.
+    pub(crate) fn sorted(&self) -> Vec<&TypeRegistration> {
+        let mut all: Vec<&TypeRegistration> = self.registrations.values().collect();
+        all.sort_by(|a, b| a.path().cmp(b.path()));
+        all
     }
 
     /// Adds (or replaces) type data of `T`, registering `T` first if needed.
@@ -220,8 +258,13 @@ impl TypeRegistry {
         Ok(())
     }
 
-    /// Registers the roots and, before them, everything they are made of; all of it or nothing.
-    fn add_all(&mut self, roots: Vec<TypeRegistration>) -> Result<(), ReflectError> {
+    /// Registers the roots and, unless `with_dependencies` is false, before them everything they are made of; all
+    /// of it or nothing.
+    fn add_all(
+        &mut self,
+        roots: Vec<TypeRegistration>,
+        with_dependencies: bool,
+    ) -> Result<(), ReflectError> {
         let mut pending: Vec<TypeRegistration> = Vec::new();
         let mut seen: HashSet<TypeId> = HashSet::new();
         let mut stack = roots;
@@ -231,12 +274,14 @@ impl TypeRegistry {
             if self.registrations.contains_key(&id) || !seen.insert(id) {
                 continue;
             }
-            for dependency in registration.info().dependencies() {
-                let dependency_id = dependency.std_type_id();
-                if !self.registrations.contains_key(&dependency_id)
-                    && !seen.contains(&dependency_id)
-                {
-                    stack.push(dependency.registration());
+            if with_dependencies {
+                for dependency in registration.info().dependencies() {
+                    let dependency_id = dependency.std_type_id();
+                    if !self.registrations.contains_key(&dependency_id)
+                        && !seen.contains(&dependency_id)
+                    {
+                        stack.push(dependency.registration());
+                    }
                 }
             }
             pending.push(registration);
@@ -327,6 +372,36 @@ impl TypeRegistry {
                     data: "ReflectDefault",
                 })?;
         Ok(default.create())
+    }
+
+    /// A value of the type with the given path or alias, built from `value` (a value of that type or a
+    /// dynamic value of the same shape) with the type's [`ReflectFromReflect`].
+    ///
+    /// # Errors
+    ///
+    /// [`ReflectError::UnknownType`] if no such type is registered, [`ReflectError::Unsupported`] if a value of
+    /// the type cannot be built from `value`.
+    pub fn from_reflect(
+        &self,
+        name: &str,
+        value: &dyn Reflect,
+    ) -> Result<Box<dyn Reflect>, ReflectError> {
+        let registration = self
+            .get_by_path(name)
+            .ok_or_else(|| ReflectError::UnknownType {
+                name: name.to_string(),
+            })?;
+        let builder =
+            registration
+                .data::<ReflectFromReflect>()
+                .ok_or(ReflectError::MissingTypeData {
+                    path: registration.path(),
+                    data: "ReflectFromReflect",
+                })?;
+        builder.from_reflect(value).ok_or(ReflectError::unsupported(
+            "build from a reflected value",
+            registration.path(),
+        ))
     }
 
     /// A clone of `value`, made with the [`ReflectClone`] of its type.

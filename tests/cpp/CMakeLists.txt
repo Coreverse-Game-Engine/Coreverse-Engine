@@ -118,6 +118,43 @@ if(BUILD_RENDERER)
     add_test(NAME buffer_roundtrip_test COMMAND buffer_roundtrip_test)
     set_tests_properties(buffer_roundtrip_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
+    # Renderer M2 proof: RenderDevice::CreateShaderModule() and ShaderLoader --
+    # SPIR-V header/stream checks, the file-then-built-in fallback with its
+    # reason, name validation -- through an in-memory reader (no window, no VFS).
+    add_executable(shader_loader_test shader_loader_test.cpp)
+    target_link_libraries(shader_loader_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME shader_loader_test COMMAND shader_loader_test)
+    set_tests_properties(shader_loader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
+    # Renderer M3 proof: RenderDevice::UploadBuffer()/CopyBuffer() and Buffer::Read() -- a
+    # GpuOnly buffer filled through the staging buffer and read back byte for byte
+    # (offsets, many small uploads, staging growth, an upload larger than the staging
+    # maximum), every misuse refused with an error, DeviceLost after a simulated loss.
+    add_executable(buffer_upload_test buffer_upload_test.cpp)
+    target_link_libraries(buffer_upload_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME buffer_upload_test COMMAND buffer_upload_test)
+    set_tests_properties(buffer_upload_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
+    # Renderer M4 proof: Image, Sampler and the image side of the staging path --
+    # every format round-trips through UploadImage/CopyImageToBuffer, mip levels are
+    # independent, GenerateMips matches a CPU box filter, a level larger than the
+    # staging buffer is uploaded in bands, samplers of every kind, every misuse
+    # refused, DeviceLost after a simulated loss.
+    add_executable(image_test image_test.cpp)
+    target_link_libraries(image_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME image_test COMMAND image_test)
+    set_tests_properties(image_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
+    # Renderer M2 proof: the same loader behind renderer_vfs::MakeVfsShaderReader()
+    # against the real Rust VFS (Development mode, temporary project) -- the
+    # shader file under Assets/shaders wins over the built-in copy, bad files
+    # fall back. Needs the Rust library AND a Vulkan ICD, so it carries `gpu`
+    # (the label the "*-nogpu" presets exclude) like the other renderer tests.
+    add_executable(renderer_vfs_shader_test renderer_vfs_shader_test.cpp)
+    target_link_libraries(renderer_vfs_shader_test PRIVATE compiler_warnings renderer::vfs)
+    add_test(NAME renderer_vfs_shader_test COMMAND renderer_vfs_shader_test)
+    set_tests_properties(renderer_vfs_shader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
     # Phase 5.3 proof: RenderDevice::CreateSurface() from a real native window
     # handle. Uses a dummy window this test creates itself (Win32/Xlib),
     # not Phase 6's Qt window.
@@ -190,6 +227,19 @@ if(BUILD_RENDERER)
     add_test(NAME graphics_pass_test COMMAND graphics_pass_test)
     set_tests_properties(graphics_pass_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
+    # Renderer M3 proof: the legacy barrier path. The renderer records its barriers with
+    # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
+    # feature takes the legacy vkCmdPipelineBarrier path, which a 1.3 driver would never
+    # exercise on its own. CV_RENDERER_LEGACY_BARRIERS=1 forces it, so the same three
+    # executables that cover every barrier site (buffer and image uploads, mip generation,
+    # ClearColor, the graphics pass) run once more through the fallback.
+    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test)
+        add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
+        set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
+                ${CV_GPU_TEST_PROPERTIES}
+                ENVIRONMENT "CV_RENDERER_LEGACY_BARRIERS=1")
+    endforeach()
+
     # Phase 5 (Wayland milestone) proof: the same single-shot render loop as
     # render_loop_test.cpp above, but through a real wl_surface instead of
     # Xlib. Only built when Wayland is actually compiled into `renderer`
@@ -252,3 +302,21 @@ if(BUILD_RENDERER)
     endif()
 
 endif()
+
+# ------------------------------------------------------------------
+# Environment of the GPU tests: find the vcpkg validation layer, keep OBS's
+# implicit Vulkan layer out (see cmake/VulkanValidationLayer.cmake). Runs last so
+# it covers every test defined above.
+# ------------------------------------------------------------------
+include(VulkanValidationLayer)
+cv_vulkan_test_environment(CV_VULKAN_TEST_ENVIRONMENT)
+get_property(_cv_all_tests DIRECTORY PROPERTY TESTS)
+foreach(_cv_test IN LISTS _cv_all_tests)
+    get_test_property(${_cv_test} LABELS _cv_labels)
+    if(_cv_labels MATCHES "(^|;)gpu(;|$)")
+        set_property(TEST ${_cv_test} APPEND PROPERTY ENVIRONMENT ${CV_VULKAN_TEST_ENVIRONMENT})
+    endif()
+endforeach()
+unset(_cv_all_tests)
+unset(_cv_test)
+unset(_cv_labels)
