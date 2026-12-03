@@ -8,6 +8,8 @@ name: Miri
 # Pick the crate and, to keep a run short, one test target at a time, for example `--lib`, `--test scoped` or
 # `--doc`. `seeds` explores more thread interleavings (`-Zmiri-many-seeds=0..N`), at N times the cost.
 # There is deliberately no `loom` job: see "Verification" in docs/src/threading.md.
+# For `reflection` (package: reflection) the useful targets are `--lib`, `--doc` and `--test concurrency`; the list is in
+# docs/src/reflection.md, "Benchmarks and verification (R8)".
 on:
     workflow_dispatch:
         inputs:

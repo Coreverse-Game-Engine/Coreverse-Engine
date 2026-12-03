@@ -4,16 +4,15 @@
 a way to read and change values without knowing their type at compile time. It is being built in milestones; this
 page describes what exists (R1, the core model, R2, `#[derive(Reflect)]`, R3, the type registry and type data, and
 R4, paths, `apply`, structural clone and equality, dynamic values and `from_reflect`, and R5, metadata, typed custom
-attributes and the visitor, and R6, the engine types, and R7, validation, diagnostics and schema export) and what is planned. The crate uses `std`, `utilities` (the name
+attributes and the visitor, and R6, the engine types, and R7, validation, diagnostics and schema export, and R8, benchmarks and verification) and what is planned. The crate uses `std`, `utilities` (the name
 hash and poison-tolerant locks) and `ccore` (`ReflectError` converts into `CoreError`), and contains no `unsafe`
 code. `log-core` is an optional dependency (feature `logging`).
 
-> **Verification status.** R1, R2 and R3 were verified by the maintainer (`cargo fmt`, `cargo clippy --workspace
-> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R4 to R7 were written in a sandbox
-> without a Rust toolchain; R5, R6 and R7 have not been compiled, linted or tested yet: run the same four commands before
-> merging them (and `cargo test -p reflection` once without `--all-features`, which is the only way to run the tests of
-> the no-`docs` case and of the build without the `math` feature); R7 also has tests behind the `logging` feature, and
-> its `Cargo.lock` change (`log-core` and the dev-dependency `serde_json` for `reflection`) was made by hand.
+> **Verification status.** R1 to R7 were verified by the maintainer (`cargo fmt`, `cargo clippy --workspace
+> --all-features --all-targets -- -D warnings`, `cargo test`, Miri). R8 (the benchmark, `tests/concurrency.rs`, this
+> page) was written in a sandbox without a Rust toolchain and has not been compiled, linted or run yet: run the same
+> commands before merging it, plus `cargo bench -p reflection --no-run` (compiles the benchmark; a full run takes a few
+> minutes). Its `Cargo.lock` change (`criterion` for `reflection`) was made by hand.
 
 ## What is there (R1)
 
@@ -322,6 +321,59 @@ Decisions of R7:
   start, ignore); `register_dependencies()` is the repair for the first kind of issue.
 * **Hashes are strings in JSON**, and the schema has a `version` so a reader can refuse a layout it does not know.
 
+## Benchmarks and verification (R8)
+
+**Benchmarks.** `cargo bench -p reflection` runs `benches/reflection_bench.rs` (criterion; add `-- <filter>`, for example
+`-- access`, to run one group). Every input goes through `black_box`. The numbers depend on the machine and are not
+gated on in CI (`benchmarks.yml` is manual): compare the variants inside one group.
+
+| Group | What it measures |
+|:------|:-----------------|
+| `path/*` | `ReflectPath::parse` (short and long path); reading `items[12].count` as text each time (`reflect_path`: parse + walk), with a path parsed once (`reflect`), and typed (`get_path::<u32>`); `get_path_mut` write. |
+| `apply/*` | `Reflect::apply` of the same type onto a struct with 3 fields, a list of 64 structs, a map of 16 entries and a nested player. |
+| `clone_value/*` | `clone_value` next to the plain `Clone` (a 3-field struct and a player with 64 items), `reflect_eq` next to `PartialEq`. |
+| `registry/*` | `get_by_type`, `get_by_path`, by alias, `get_by_id`, a miss, `create_default` by name, building a registry of 65 roots, `validate()` and `to_json()` of it. The registry holds about 70 types. |
+| `access/*` | What the derive costs next to a plain field access, for read and write: `plain` (the field), `field_by_name` (`Struct::field`), `field_at`, `path_parsed`, `path_text`. |
+
+How to read them: `access/read_plain` is what the compiler makes of `stats.health`, so it is close to zero; the other
+variants show the price of going through `dyn Reflect` (a virtual call, a name comparison or an index, a `TypeId`
+comparison in `downcast_ref`), and `path_text` adds parsing a string and allocating its segments. The practical rule that
+follows: parse a path once and keep the `ReflectPath` when it is used every frame (an editor field, a binding), look
+fields up by index when the layout is known, and use the text forms (`get_path`) for tools and scripts. No target numbers
+are promised; if a group gets clearly slower between two commits on the same machine, look at the change.
+
+**Concurrency.** The crate shares two things between threads: the interning pool of `TypeKey::from_owned` (a `Mutex`
+around a set of leaked strings) and the per-type cache of `GenericTypeInfoCell` (an `RwLock` around a map of leaked
+descriptions); everything else is immutable after construction (`TypeInfo` is `'static`, a registry is read through
+`&self`). `tests/concurrency.rs` hammers both from several threads (descriptions of generic types must be one allocation
+whatever thread asks first, interned keys must share one string, a registry behind an `Arc` can be validated and
+exported from several threads); the work is scaled down under Miri with `cfg!(miri)`.
+
+**Miri.** The code is safe Rust (`unsafe_code = deny`), so Miri has little to find in it itself; what it checks here is
+the standard-library paths the crate leans on (the `Box::leak` caches, the locks, `Any` downcasts, `TypeId`
+comparisons) and the tests. It needs a nightly toolchain (`rustup +nightly component add miri`) and runs hundreds of
+times slower than native code, so run one target at a time:
+
+```bash
+cargo +nightly miri test -p reflection --lib
+cargo +nightly miri test -p reflection --doc
+cargo +nightly miri test -p reflection --test concurrency
+cargo +nightly miri test -p reflection --test registry
+cargo +nightly miri test -p reflection --test path
+cargo +nightly miri test -p reflection --test apply
+cargo +nightly miri test -p reflection --test clone_eq
+cargo +nightly miri test -p reflection --test validate
+cargo +nightly miri test -p reflection --test schema
+# more thread interleavings for the one test that spawns threads (N times the cost):
+MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test -p reflection --test concurrency
+```
+
+The other test files (`derive`, `hand_written`, `metadata`, `visitor`, `edge_cases`, `ccore_types`, `math_types`,
+`diagnostics`, `registry_conflicts`) are run the same way with `--test <name>`; use `--all-features` to include the `math`,
+`docs` and `logging` cases. The manual `miri.yml` workflow takes the same arguments (`package: reflection`, `args:
+--test concurrency`). Two things to know: Miri's isolation forbids reading the clock, so tests must not call `Timestamp::now()` (use
+`Timestamp::from_millis`), and Miri does not run the benchmarks.
+
 ## Example
 
 ```rust
@@ -357,4 +409,4 @@ program, so each has its own `inventory`).
 | R5 | Field and type metadata (range, tooltip, category, readonly, hidden, transient, custom attributes, optional doc comments) and a visitor. Implemented. |
 | R6 | Engine types behind features (`math`, `ccore` ids, `Version`, `Handle`), `Arc` and `Cow`, edge cases. Implemented. |
 | R7 | `registry.validate()`, diagnostics (optional `logging` feature), text and JSON schema export. Implemented. The optional FFI surface for the editor was **not** built (see R7). |
-| R8 | Benchmarks, remaining documentation, Miri. |
+| R8 | Benchmarks, a multi-threaded test of the shared caches, the Miri commands, remaining documentation. Implemented. |
