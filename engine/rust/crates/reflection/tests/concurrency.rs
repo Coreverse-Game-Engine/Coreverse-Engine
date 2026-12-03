@@ -71,8 +71,7 @@ fn interned_keys_share_one_string_across_threads() {
             })
         })
         .collect();
-    let results: Vec<Vec<&'static str>> =
-        handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let results: Vec<Vec<&'static str>> = handles.into_iter().map(|h| h.join().unwrap()).collect();
     for round in 0..ROUNDS {
         let first = results[0][round];
         assert_eq!(first, format!("t::Interned{}", round % 5));

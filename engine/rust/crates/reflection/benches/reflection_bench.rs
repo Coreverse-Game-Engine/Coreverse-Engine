@@ -225,9 +225,7 @@ fn registry_benches(c: &mut Criterion) {
         b.iter(|| registry.get_by_path(black_box("bench::Nope")).is_some());
     });
     group.bench_function("create_default", |b| {
-        b.iter(|| {
-            registry.create_default(black_box(filler_path)).unwrap()
-        });
+        b.iter(|| registry.create_default(black_box(filler_path)).unwrap());
     });
     group.bench_function("register_65_roots", |b| {
         b.iter(|| {
