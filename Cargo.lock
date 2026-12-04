@@ -1617,6 +1617,11 @@ dependencies = [
 [[package]]
 name = "serialization"
 version = "0.1.0"
+dependencies = [
+ "ccore",
+ "log-core",
+ "reflection",
+]
 
 [[package]]
 name = "shlex"

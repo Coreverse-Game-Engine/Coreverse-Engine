@@ -1,12 +1,21 @@
 [package]
 name = "serialization"
-description = "Placeholder for the engine's serialization formats and persistence; not yet implemented"
+description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors and the limits of S1; reflection-driven writing and reading, the JSON and binary formats, migrations and VFS persistence follow; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+ccore = { path = "../ccore" }
+log-core = { path = "../log-core", optional = true }
+reflection = { path = "../reflection" }
+
+[features]
+# Serialization of the types of the `math` crate: turns on `reflection/math`, so they can be registered.
+math = ["reflection/math"]
+# Reserved for S7 (`CV-SERIAL-*` diagnostics of the logging core); in S1 it only turns the dependencies on.
+logging = ["dep:log-core", "reflection/logging"]
 
 [lints]
 workspace = true
