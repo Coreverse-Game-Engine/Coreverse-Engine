@@ -76,7 +76,11 @@ pub enum LoadWarning {
     },
 }
 
-fn write_located(f: &mut fmt::Formatter<'_>, path: &str, message: fmt::Arguments<'_>) -> fmt::Result {
+fn write_located(
+    f: &mut fmt::Formatter<'_>,
+    path: &str,
+    message: fmt::Arguments<'_>,
+) -> fmt::Result {
     if path.is_empty() {
         write!(f, "{message}")
     } else {
@@ -498,10 +502,12 @@ impl Reader<'_> {
                 }
                 Some(_) => {
                     let path = self.path_string();
-                    self.report.warnings.push(LoadWarning::IgnoredTransientField {
-                        path,
-                        field: name.to_owned(),
-                    });
+                    self.report
+                        .warnings
+                        .push(LoadWarning::IgnoredTransientField {
+                            path,
+                            field: name.to_owned(),
+                        });
                 }
                 None => {}
             }
@@ -595,9 +601,9 @@ impl Reader<'_> {
 
     fn check_len(&self, expected: Option<usize>, found: usize) -> DeserializeResult<()> {
         match expected {
-            Some(expected) if expected != found => Err(self.fail(
-                DeserializeError::LengthMismatch { expected, found },
-            )),
+            Some(expected) if expected != found => {
+                Err(self.fail(DeserializeError::LengthMismatch { expected, found }))
+            }
             _ => Ok(()),
         }
     }
@@ -791,13 +797,13 @@ fn tagged_some(value: &Value) -> Option<&Value> {
 }
 
 fn find_variant(info: &'static EnumInfo, name: &str) -> Option<&'static VariantInfo> {
-    info.variants().iter().find(|variant| {
-        variant.name() == name || variant.aliases().iter().any(|alias| *alias == name)
-    })
+    info.variants()
+        .iter()
+        .find(|variant| variant.name() == name || variant.aliases().contains(&name))
 }
 
 fn field_matches(field: &FieldInfo, name: &str) -> bool {
-    field.name() == Some(name) || field.aliases().iter().any(|alias| *alias == name)
+    field.name() == Some(name) || field.aliases().contains(&name)
 }
 
 /// Whether a field is left out of the data: the field or its type is `transient`.
@@ -933,14 +939,17 @@ fn read_builtin(
         }));
     }
     if id == TypeId::of::<ccore::types::ByteSize>() {
-        return Some(read_unsigned::<u64>(value, "u64").map(|bytes| {
-            Box::new(ccore::types::ByteSize::from_bytes(bytes)) as Box<dyn Reflect>
-        }));
+        return Some(
+            read_unsigned::<u64>(value, "u64").map(|bytes| {
+                Box::new(ccore::types::ByteSize::from_bytes(bytes)) as Box<dyn Reflect>
+            }),
+        );
     }
     if id == TypeId::of::<ccore::types::FrameNumber>() {
-        return Some(read_unsigned::<u64>(value, "u64").map(|frame| {
-            Box::new(ccore::types::FrameNumber::new(frame)) as Box<dyn Reflect>
-        }));
+        return Some(
+            read_unsigned::<u64>(value, "u64")
+                .map(|frame| Box::new(ccore::types::FrameNumber::new(frame)) as Box<dyn Reflect>),
+        );
     }
     if id == TypeId::of::<ccore::types::Timestamp>() {
         return Some(read_unsigned::<u64>(value, "u64").map(|millis| {

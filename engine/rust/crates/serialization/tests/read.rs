@@ -143,20 +143,8 @@ struct Collections {
 fn collections_round_trip() {
     let data = Collections {
         hash: HashMap::from([
-            (
-                "x".to_string(),
-                Stats {
-                    health: 1,
-                    mana: 2,
-                },
-            ),
-            (
-                "y".to_string(),
-                Stats {
-                    health: 3,
-                    mana: 4,
-                },
-            ),
+            ("x".to_string(), Stats { health: 1, mana: 2 }),
+            ("y".to_string(), Stats { health: 3, mana: 4 }),
         ]),
         set: HashSet::from([3, 1, 2]),
         ordered: BTreeMap::from([(2, true), (1, false)]),
@@ -351,8 +339,8 @@ fn a_transient_field_in_the_data_is_ignored_with_a_warning() {
         ("kept".to_string(), Value::UInt(1)),
         ("cache".to_string(), Value::UInt(77)),
     ]);
-    let loaded = from_value_with::<WithTransient>(&registry, &value, &ReadOptions::default())
-        .unwrap();
+    let loaded =
+        from_value_with::<WithTransient>(&registry, &value, &ReadOptions::default()).unwrap();
     assert_eq!(loaded.value, WithTransient { kept: 1, cache: 0 });
     assert_eq!(
         loaded.report.warnings,
@@ -458,10 +446,7 @@ fn tuples_and_arrays_need_their_length() {
             found: 3
         }
     );
-    assert_eq!(
-        from_value::<[u8; 3]>(&registry, &three).unwrap(),
-        [1, 2, 3]
-    );
+    assert_eq!(from_value::<[u8; 3]>(&registry, &three).unwrap(), [1, 2, 3]);
     assert_eq!(
         from_value::<[u8; 2]>(&registry, &three).unwrap_err(),
         DeserializeError::LengthMismatch {
@@ -510,16 +495,19 @@ fn enums_are_read_from_every_accepted_form() {
         read(&Value::Struct(vec![("Dot".to_string(), Value::Null)])),
         Shape::Dot
     );
+    assert_eq!(read(&Value::from(EnumValue::unit("Dot"))), Shape::Dot);
     assert_eq!(
-        read(&Value::from(EnumValue::unit("Dot"))),
-        Shape::Dot
-    );
-    assert_eq!(
-        read(&Value::Struct(vec![("Circle".to_string(), Value::F32(0.5))])),
+        read(&Value::Struct(vec![(
+            "Circle".to_string(),
+            Value::F32(0.5)
+        )])),
         Shape::Circle(0.5)
     );
     assert_eq!(
-        read(&Value::from(EnumValue::tuple("Circle", vec![Value::F32(0.5)]))),
+        read(&Value::from(EnumValue::tuple(
+            "Circle",
+            vec![Value::F32(0.5)]
+        ))),
         Shape::Circle(0.5)
     );
     let fields = vec![
@@ -575,8 +563,8 @@ fn maps_are_read_from_pairs_or_from_an_object() {
         BTreeMap::from([("a".to_string(), 1), ("b".to_string(), 2)])
     );
 
-    let err = from_value::<BTreeMap<u8, bool>>(&registry, &Value::from(vec![Value::Null]))
-        .unwrap_err();
+    let err =
+        from_value::<BTreeMap<u8, bool>>(&registry, &Value::from(vec![Value::Null])).unwrap_err();
     assert_eq!(
         err.without_path(),
         &DeserializeError::wrong_kind("key-value pair", ValueKind::Null)
@@ -586,7 +574,10 @@ fn maps_are_read_from_pairs_or_from_an_object() {
 #[test]
 fn options_are_read_from_null_or_the_value() {
     let registry = TypeRegistry::new();
-    assert_eq!(from_value::<Option<u8>>(&registry, &Value::Null).unwrap(), None);
+    assert_eq!(
+        from_value::<Option<u8>>(&registry, &Value::Null).unwrap(),
+        None
+    );
     assert_eq!(
         from_value::<Option<u8>>(&registry, &Value::UInt(5)).unwrap(),
         Some(5)
