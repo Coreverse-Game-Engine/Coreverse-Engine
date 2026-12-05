@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -12,6 +13,8 @@
 #include "renderer/GraphicsAPI.hpp"
 #include "renderer/GraphicsPipeline.hpp"
 #include "renderer/Image.hpp"
+#include "renderer/ParameterBlock.hpp"
+#include "renderer/ParameterLayout.hpp"
 #include "renderer/RenderError.hpp"
 #include "renderer/Sampler.hpp"
 #include "renderer/ShaderModule.hpp"
@@ -219,6 +222,26 @@ public:
     [[nodiscard]] virtual std::expected<GraphicsPipeline, RenderError>
     CreateGraphicsPipeline(const Swapchain& swapchain, const GraphicsPipelineDesc& desc) noexcept = 0;
 
+    /// Creates the backend's descriptor set layout for one ParameterLayoutDesc - normally one
+    /// entry of ShaderReflection::blocks (see ParseShaderReflection()). Fails for an empty or
+    /// duplicate-binding description or one the device cannot express. The layout must be
+    /// destroyed before this device's Shutdown().
+    [[nodiscard]] virtual std::expected<ParameterLayout, RenderError>
+    CreateParameterLayout(const ParameterLayoutDesc& desc) noexcept = 0;
+
+    /// Allocates a long-lived ParameterBlock (a material) against `layout`; fill it with
+    /// ParameterBlock::Set*(). Its bindings start unwritten. For per-frame data use
+    /// FrameSync::AllocateParameterBlock() instead - that memory is recycled automatically.
+    [[nodiscard]] virtual std::expected<ParameterBlock, RenderError>
+    CreateParameterBlock(const ParameterLayout& layout) noexcept = 0;
+
+    /// `minUniformBufferOffsetAlignment` of the device: the granularity of the byte offsets a
+    /// uniform buffer binding may start at. UniformRing aligns its allocations to it.
+    [[nodiscard]] virtual std::size_t GetUniformBufferAlignment() const noexcept = 0;
+
+    /// `maxUniformBufferRange` of the device: the largest range one uniform buffer binding may cover.
+    [[nodiscard]] virtual std::size_t GetMaxUniformBufferRange() const noexcept = 0;
+
     /// Makes every later frame-level call (acquire, submit, present, Begin/EndFrame) fail with
     /// RenderErrorCode::DeviceLost, exactly like a real VK_ERROR_DEVICE_LOST would, so the
     /// recovery path (destroy everything, create a new device, rebuild resources) can be
@@ -284,6 +307,8 @@ protected:
     friend class ShaderModule;
     friend class Image;
     friend class Sampler;
+    friend class ParameterLayout;
+    friend class ParameterBlock;
 
     /// Lets a derived backend construct a Buffer. Buffer's constructor
     /// is private with only RenderDevice as a friend, and friendship
@@ -343,6 +368,18 @@ protected:
         return Sampler(device, nativeHandle);
     }
 
+    /// Same purpose as MakeBuffer(), for ParameterLayout and ParameterBlock (`desc` is copied into the object).
+    static ParameterLayout
+    MakeParameterLayout(RenderDevice* device, void* nativeHandle, ParameterLayoutDesc desc) noexcept
+    {
+        return ParameterLayout(device, nativeHandle, std::move(desc));
+    }
+    static ParameterBlock
+    MakeParameterBlock(RenderDevice* device, void* nativeHandle, ParameterLayoutDesc desc) noexcept
+    {
+        return ParameterBlock(device, nativeHandle, std::move(desc));
+    }
+
     static const RenderDevice* DeviceOf(const Image& image) noexcept
     {
         return image.m_device;
@@ -350,6 +387,14 @@ protected:
     static const RenderDevice* DeviceOf(const Sampler& sampler) noexcept
     {
         return sampler.m_device;
+    }
+    static const RenderDevice* DeviceOf(const ParameterLayout& layout) noexcept
+    {
+        return layout.m_device;
+    }
+    static const RenderDevice* DeviceOf(const ParameterBlock& block) noexcept
+    {
+        return block.m_device;
     }
 
     /// The device that created `buffer` (nullptr for an empty buffer); see DeviceOf(ShaderModule).
@@ -381,6 +426,20 @@ protected:
     /// Same contract, for Image and Sampler.
     virtual void ReleaseImage(void* nativeHandle) noexcept = 0;
     virtual void ReleaseSampler(void* nativeHandle) noexcept = 0;
+    virtual void ReleaseParameterLayout(void* nativeHandle) noexcept = 0;
+    virtual void ReleaseParameterBlock(void* nativeHandle) noexcept = 0;
+
+    /// Back FrameSync::AllocateParameterBlock() and ParameterBlock::Set*() - called only by those.
+    virtual std::expected<ParameterBlock, RenderError> AllocateFrameParameterBlock(
+        void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
+    ) noexcept = 0;
+    virtual std::expected<void, RenderError> UpdateParameterBlockBuffer(
+        void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+    ) noexcept = 0;
+    virtual std::expected<void, RenderError>
+    UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept = 0;
+    virtual std::expected<void, RenderError>
+    UpdateParameterBlockSampler(void* blockHandle, std::uint32_t binding, const Sampler& sampler) noexcept = 0;
 
     /// Backs Buffer::Write() (bounds are already checked there).
     virtual std::expected<void, RenderError>
@@ -457,6 +516,13 @@ protected:
     virtual std::expected<void, RenderError> RecordPushConstants(
         void* commandBufferHandle, void* pipelineHandle, const void* data, std::uint32_t size
     ) noexcept = 0;
+    virtual std::expected<void, RenderError> RecordBindParameterBlock(
+        void* commandBufferHandle, void* pipelineHandle, std::uint32_t set, void* blockHandle
+    ) noexcept = 0;
+    virtual std::expected<void, RenderError> RecordCopySwapchainImageToBuffer(
+        void* commandBufferHandle, void* swapchainHandle, std::uint32_t imageIndex, const Buffer& dst
+    ) noexcept = 0;
+    virtual SwapchainFormat GetSwapchainFormat(void* swapchainHandle) const noexcept = 0;
     virtual std::expected<void, RenderError> RecordDraw(
         void* commandBufferHandle,
         std::uint32_t vertexCount,

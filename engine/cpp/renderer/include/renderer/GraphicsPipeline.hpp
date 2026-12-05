@@ -6,6 +6,7 @@
 
 namespace renderer {
 
+class ParameterLayout;
 class RenderDevice;
 class ShaderModule;
 
@@ -49,9 +50,18 @@ struct GraphicsPipelineDesc {
 
     /// Size in bytes of the push constant block shared by both stages (0 = none; max 128, the
     /// minimum every Vulkan device supports; must be a multiple of 4). Push constants are how
-    /// per-draw data such as an MVP matrix reaches the shaders; descriptor-set based uniform
-    /// buffers are not part of the renderer yet.
+    /// per-draw data such as a model matrix reaches the shaders; everything that changes less
+    /// often goes through ParameterBlocks (below).
     std::uint32_t pushConstantSize = 0;
+
+    /// One layout per descriptor set the shaders use: element N is the layout of set N, i.e. of
+    /// the Slang `ParameterBlock<T>` the reflection reports with `set == N`
+    /// (ShaderReflection::blocks; ParameterLayout is made from its `layout`). Empty = the shaders
+    /// use no descriptor sets (the colored mesh shader). The pointers must be non-null and valid
+    /// during the call only: the pipeline keeps what it needs, so the layouts may be destroyed
+    /// afterwards. CommandBuffer::BindParameterBlock() later checks a block against the layout
+    /// it was built for.
+    std::span<const ParameterLayout* const> parameterLayouts;
 
     CullMode cullMode = CullMode::Back;
     bool depthTest = false;  ///< Needs a swapchain created with SwapchainDesc::depthBuffer.

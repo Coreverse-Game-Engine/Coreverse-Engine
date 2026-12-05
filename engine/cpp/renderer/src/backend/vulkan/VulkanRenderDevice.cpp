@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <optional>
@@ -392,6 +393,7 @@ struct VulkanSwapchainHandle {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE; ///< VK_NULL_HANDLE while empty (after a failed rebuild).
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{};
+    bool readback = false; ///< The images have TRANSFER_SRC usage (CopySwapchainImageToBuffer()).
     std::vector<VkImage> images;
     std::vector<VkImageView> imageViews;
 
@@ -419,7 +421,167 @@ struct VulkanPipelineHandle {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     uint32_t pushConstantSize = 0;
+    /// The descriptor set layouts the pipeline layout was built from, by set index - copied, so
+    /// BindParameterBlock() can check a block against them even after the ParameterLayouts are gone.
+    std::vector<ParameterLayoutDesc> sets;
 };
+
+/// Owns a VkDescriptorSetLayout and destroys it with the last reference. Descriptor sets are only
+/// valid while the layout they were allocated from exists (the validation layer enforces this), so
+/// every ParameterBlock keeps a reference: the ParameterLayout object may be destroyed first.
+struct DescriptorSetLayoutOwner {
+    VkDevice device = VK_NULL_HANDLE;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+
+    DescriptorSetLayoutOwner(VkDevice owningDevice, VkDescriptorSetLayout ownedLayout) noexcept
+        : device(owningDevice), layout(ownedLayout)
+    {}
+    DescriptorSetLayoutOwner(const DescriptorSetLayoutOwner&) = delete;
+    DescriptorSetLayoutOwner& operator=(const DescriptorSetLayoutOwner&) = delete;
+    ~DescriptorSetLayoutOwner()
+    {
+        vkDestroyDescriptorSetLayout(device, layout, nullptr);
+    }
+};
+
+/// What ParameterLayout's void* points at for the Vulkan backend.
+struct VulkanParameterLayoutHandle {
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE; ///< Same as owner->layout, for convenience.
+    std::shared_ptr<DescriptorSetLayoutOwner> owner;
+};
+
+/// What ParameterBlock's void* points at for the Vulkan backend.
+struct VulkanParameterBlockHandle {
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    /// The pool of a long-lived block (given back with vkFreeDescriptorSets); VK_NULL_HANDLE for a
+    /// per-frame block, whose pool is reset as a whole.
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    ParameterLayoutDesc desc;
+    std::vector<bool> written;                        ///< Parallel to desc.bindings: has Set*() filled it in yet?
+    std::shared_ptr<DescriptorSetLayoutOwner> layout; ///< Keeps the set's layout alive.
+};
+
+// ---- Descriptor pools ----
+
+/// A pool holds this many sets, and up to four descriptors of each supported type per set on average;
+/// a layout needing more than that of one type in a single set is refused by the allocation.
+constexpr std::uint32_t kSetsPerDescriptorPool = 64;
+constexpr std::uint32_t kDescriptorsPerTypePerPool = 4 * kSetsPerDescriptorPool;
+
+std::expected<VkDescriptorPool, RenderError> CreateDescriptorPool(VkDevice device, bool freeable) noexcept
+{
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kDescriptorsPerTypePerPool},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kDescriptorsPerTypePerPool},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, kDescriptorsPerTypePerPool},
+    };
+    VkDescriptorPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    if (freeable) {
+        info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    }
+    info.maxSets = kSetsPerDescriptorPool;
+    info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+    info.pPoolSizes = sizes;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateDescriptorPool(device, &info, nullptr, &pool); result != VK_SUCCESS) {
+        return std::unexpected(MakeVkError(
+            result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY
+                ? RenderErrorCode::OutOfMemory
+                : RenderErrorCode::InitializationFailed,
+            "vkCreateDescriptorPool",
+            result
+        ));
+    }
+    return pool;
+}
+
+/// Allocates one set of `layout` from `pools`, trying the existing pools first and adding a new one
+/// when they are all full. `usedPool` receives the pool the set came from.
+std::expected<VkDescriptorSet, RenderError> AllocateDescriptorSet(
+    VkDevice device, DescriptorPoolSet& pools, VkDescriptorSetLayout layout, VkDescriptorPool& usedPool
+) noexcept
+{
+    VkDescriptorSetAllocateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &layout;
+
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    const std::size_t existing = pools.pools.size();
+    for (std::size_t attempt = 0; attempt < existing; ++attempt) {
+        const std::size_t index = (pools.next + attempt) % existing;
+        info.descriptorPool = pools.pools[index];
+        const VkResult result = vkAllocateDescriptorSets(device, &info, &set);
+        if (result == VK_SUCCESS) {
+            pools.next = index;
+            usedPool = pools.pools[index];
+            return set;
+        }
+        if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
+            return std::unexpected(
+                MakeVkError(RenderErrorCode::InitializationFailed, "vkAllocateDescriptorSets", result)
+            );
+        }
+    }
+
+    auto pool = CreateDescriptorPool(device, pools.freeable);
+    if (!pool) {
+        return std::unexpected(std::move(pool.error()));
+    }
+    pools.pools.push_back(*pool);
+    pools.next = pools.pools.size() - 1;
+    info.descriptorPool = *pool;
+    if (const VkResult result = vkAllocateDescriptorSets(device, &info, &set); result != VK_SUCCESS) {
+        // A brand-new pool refused it: the layout needs more descriptors of one type than a pool holds.
+        return std::unexpected(MakeVkError(RenderErrorCode::InitializationFailed, "vkAllocateDescriptorSets", result));
+    }
+    usedPool = *pool;
+    return set;
+}
+
+/// Recycles every set of every pool at once (the per-frame pools, once the GPU is done with the frame).
+void ResetDescriptorPools(VkDevice device, DescriptorPoolSet& pools) noexcept
+{
+    for (VkDescriptorPool pool : pools.pools) {
+        vkResetDescriptorPool(device, pool, 0);
+    }
+    pools.next = 0;
+}
+
+void DestroyDescriptorPools(VkDevice device, DescriptorPoolSet& pools) noexcept
+{
+    for (VkDescriptorPool pool : pools.pools) {
+        vkDestroyDescriptorPool(device, pool, nullptr);
+    }
+    pools.pools.clear();
+    pools.next = 0;
+}
+
+VkDescriptorType ToVkDescriptorType(DescriptorType type) noexcept
+{
+    switch (type) {
+        case DescriptorType::UniformBuffer:
+            return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        case DescriptorType::SampledImage:
+            return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        case DescriptorType::Sampler:
+            return VK_DESCRIPTOR_TYPE_SAMPLER;
+    }
+    return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+}
+
+VkShaderStageFlags ToVkShaderStages(ShaderStages stages) noexcept
+{
+    VkShaderStageFlags flags = 0;
+    if (HasFlag(stages, ShaderStages::Vertex)) {
+        flags |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (HasFlag(stages, ShaderStages::Fragment)) {
+        flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    return flags;
+}
 
 bool HasStencil(VkFormat format) noexcept
 {
@@ -462,6 +624,8 @@ struct SwapchainConfig {
     VkExtent2D extent{};
     uint32_t imageCount = 0;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED; ///< Chosen when SwapchainDesc::depthBuffer is set.
+    /// Always COLOR_ATTACHMENT | TRANSFER_DST, plus TRANSFER_SRC when the surface allows it (readback).
+    VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 };
 
 std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
@@ -558,6 +722,9 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
     config.preTransform = capabilities.currentTransform;
     config.extent = extent;
     config.imageCount = imageCount;
+    // TRANSFER_SRC lets CommandBuffer::CopySwapchainImageToBuffer() read frames back (screenshots,
+    // pixel tests); it is optional, so a surface without it just reports Unsupported there.
+    config.imageUsage |= capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (desc.depthBuffer) {
         config.depthFormat = ChooseDepthFormat(physicalDevice);
         if (config.depthFormat == VK_FORMAT_UNDEFINED) {
@@ -675,7 +842,7 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
     // so Phase 5.5's "clear to a solid color" proof can use either a
     // render pass clear or a plain vkCmdClearColorImage — left open on
     // purpose rather than betting on which one 5.5 picks.
-    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    createInfo.imageUsage = config.imageUsage;
     createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     createInfo.preTransform = config.preTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -736,6 +903,7 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
     handle.swapchain = swapchain;
     handle.format = config.format.format;
     handle.extent = config.extent;
+    handle.readback = (config.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     handle.images = std::move(images);
     handle.imageViews = std::move(imageViews);
 
@@ -760,6 +928,9 @@ struct FrameSlot {
     /// Reused every time this slot comes around (the pool allows resetting
     /// individual command buffers); freed with the FrameSync.
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    /// Descriptor sets of this slot's per-frame ParameterBlocks; reset when the slot's fence has
+    /// passed (BeginFrameSync), i.e. when the frame that used them is known to be finished.
+    DescriptorPoolSet descriptorPools{{}, 0, false};
 };
 
 /// What FrameSync's void* actually points at for the Vulkan backend; only
@@ -798,6 +969,7 @@ void DestroyFrameSyncResources(VkDevice device, VkCommandPool commandPool, Vulka
 {
     std::vector<VkCommandBuffer> commandBuffers;
     for (FrameSlot& slot : handle.slots) {
+        DestroyDescriptorPools(device, slot.descriptorPools);
         vkDestroySemaphore(device, slot.imageAvailable, nullptr);
         vkDestroyFence(device, slot.inFlight, nullptr);
         if (slot.commandBuffer != VK_NULL_HANDLE) {
@@ -1180,6 +1352,10 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
     vkGetPhysicalDeviceFeatures(m_physicalDevice, &supportedCore);
     m_samplerAnisotropy = supportedCore.samplerAnisotropy == VK_TRUE;
     m_maxSamplerAnisotropy = deviceProps.limits.maxSamplerAnisotropy;
+    m_uniformBufferAlignment =
+        std::max<std::size_t>(1, static_cast<std::size_t>(deviceProps.limits.minUniformBufferOffsetAlignment));
+    m_maxUniformBufferRange = deviceProps.limits.maxUniformBufferRange;
+    m_maxBoundDescriptorSets = deviceProps.limits.maxBoundDescriptorSets;
     VkPhysicalDeviceFeatures enabledCore{};
     enabledCore.samplerAnisotropy = m_samplerAnisotropy ? VK_TRUE : VK_FALSE;
     deviceCreateInfo.pEnabledFeatures = &enabledCore;
@@ -1920,6 +2096,9 @@ VulkanRenderDevice::BeginFrameSync(void* frameSyncHandle, Swapchain& swapchain) 
     if (const VkResult result = vkResetFences(m_device, 1, &slot.inFlight); result != VK_SUCCESS) {
         return failFrame(MakeVkError(RenderErrorCode::Unknown, "vkResetFences", result));
     }
+    // The slot's fence has passed (waited above), so the GPU no longer reads this slot's per-frame
+    // descriptor sets: hand all of them back at once.
+    ResetDescriptorPools(m_device, slot.descriptorPools);
     if (const VkResult result = vkResetCommandBuffer(slot.commandBuffer, 0); result != VK_SUCCESS) {
         // The fence is already reset with no submit coming, which is why
         // this is fatal rather than skippable.
@@ -2028,6 +2207,7 @@ void VulkanRenderDevice::Shutdown() noexcept
     WaitIdle();
 
     DestroyUploadResources();
+    DestroyDescriptorPools(m_device, m_descriptorPools);
 
     if (m_commandPool != VK_NULL_HANDLE) {
         vkDestroyCommandPool(m_device, m_commandPool, nullptr);
@@ -3116,12 +3296,44 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
     dynamic.dynamicStateCount = 2;
     dynamic.pDynamicStates = dynamicStates;
 
+    // Descriptor sets: element N of parameterLayouts is set N. The pipeline copies the descriptions
+    // so BindParameterBlock() can check blocks against them later.
+    if (desc.parameterLayouts.size() > m_maxBoundDescriptorSets) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported,
+                "CreateGraphicsPipeline: " + std::to_string(desc.parameterLayouts.size()) +
+                    " descriptor sets requested, the device binds at most " + std::to_string(m_maxBoundDescriptorSets)
+            }
+        );
+    }
+    std::vector<VkDescriptorSetLayout> setLayouts;
+    std::vector<ParameterLayoutDesc> setDescs;
+    setLayouts.reserve(desc.parameterLayouts.size());
+    setDescs.reserve(desc.parameterLayouts.size());
+    for (const ParameterLayout* parameterLayout : desc.parameterLayouts) {
+        if (parameterLayout == nullptr || !parameterLayout->IsValid() || DeviceOf(*parameterLayout) != this) {
+            return std::unexpected(
+                RenderError{
+                    RenderErrorCode::InitializationFailed,
+                    "CreateGraphicsPipeline: parameterLayouts must be valid ParameterLayouts of this device"
+                }
+            );
+        }
+        setLayouts.push_back(
+            static_cast<const VulkanParameterLayoutHandle*>(parameterLayout->GetNativeHandle())->layout
+        );
+        setDescs.push_back(parameterLayout->GetDesc());
+    }
+
     VkPushConstantRange pushRange{};
     pushRange.stageFlags = kPushConstantStages;
     pushRange.offset = 0;
     pushRange.size = desc.pushConstantSize;
     VkPipelineLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    layoutInfo.setLayoutCount = static_cast<std::uint32_t>(setLayouts.size());
+    layoutInfo.pSetLayouts = setLayouts.data();
     layoutInfo.pushConstantRangeCount = desc.pushConstantSize != 0 ? 1U : 0U;
     layoutInfo.pPushConstantRanges = &pushRange;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -3165,7 +3377,8 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
         );
     }
 
-    auto* handle = new (std::nothrow) VulkanPipelineHandle{pipeline, layout, desc.pushConstantSize};
+    auto* handle =
+        new (std::nothrow) VulkanPipelineHandle{pipeline, layout, desc.pushConstantSize, std::move(setDescs)};
     if (handle == nullptr) {
         vkDestroyPipeline(m_device, pipeline, nullptr);
         vkDestroyPipelineLayout(m_device, layout, nullptr);
@@ -3385,6 +3598,360 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordDrawIndexed(
         firstIndex,
         vertexOffset,
         firstInstance
+    );
+    return {};
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parameter layouts, parameter blocks (descriptor sets) and swapchain readback
+// ---------------------------------------------------------------------------------------------
+
+std::expected<ParameterLayout, RenderError>
+VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    if (desc.bindings.empty()) {
+        return invalid("CreateParameterLayout: a layout needs at least one binding");
+    }
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    bindings.reserve(desc.bindings.size());
+    for (const DescriptorBindingDesc& entry : desc.bindings) {
+        if (ToVkShaderStages(entry.stages) == 0) {
+            return invalid(
+                "CreateParameterLayout: binding " + std::to_string(entry.binding) + " is visible to no stage"
+            );
+        }
+        for (const VkDescriptorSetLayoutBinding& other : bindings) {
+            if (other.binding == entry.binding) {
+                return invalid("CreateParameterLayout: binding " + std::to_string(entry.binding) + " appears twice");
+            }
+        }
+        VkDescriptorSetLayoutBinding binding{};
+        binding.binding = entry.binding;
+        binding.descriptorType = ToVkDescriptorType(entry.type);
+        binding.descriptorCount = 1;
+        binding.stageFlags = ToVkShaderStages(entry.stages);
+        bindings.push_back(binding);
+    }
+
+    VkDescriptorSetLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    info.bindingCount = static_cast<std::uint32_t>(bindings.size());
+    info.pBindings = bindings.data();
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateDescriptorSetLayout(m_device, &info, nullptr, &layout); result != VK_SUCCESS) {
+        return std::unexpected(
+            MakeVkError(RenderErrorCode::InitializationFailed, "vkCreateDescriptorSetLayout", result)
+        );
+    }
+    auto owner =
+        std::make_shared<DescriptorSetLayoutOwner>(m_device, layout); // destroys `layout` if anything below fails
+    auto* handle = new (std::nothrow) VulkanParameterLayoutHandle{layout, std::move(owner)};
+    if (handle == nullptr) {
+        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter layout handle"});
+    }
+    return MakeParameterLayout(this, handle, desc);
+}
+
+void VulkanRenderDevice::ReleaseParameterLayout(void* nativeHandle) noexcept
+{
+    if (nativeHandle == nullptr) {
+        return;
+    }
+    // The VkDescriptorSetLayout itself goes with the last ParameterBlock that still uses it.
+    delete static_cast<VulkanParameterLayoutHandle*>(nativeHandle);
+}
+
+std::expected<ParameterBlock, RenderError>
+VulkanRenderDevice::CreateParameterBlock(const ParameterLayout& layout) noexcept
+{
+    if (!layout.IsValid() || DeviceOf(layout) != this) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed,
+                "CreateParameterBlock needs a valid ParameterLayout of this device"
+            }
+        );
+    }
+    const auto* layoutHandle = static_cast<const VulkanParameterLayoutHandle*>(layout.GetNativeHandle());
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    auto set = AllocateDescriptorSet(m_device, m_descriptorPools, layoutHandle->layout, pool);
+    if (!set) {
+        return std::unexpected(std::move(set.error()));
+    }
+    auto* handle = new (std::nothrow) VulkanParameterBlockHandle{*set, pool, layout.GetDesc(), {}, layoutHandle->owner};
+    if (handle == nullptr) {
+        vkFreeDescriptorSets(m_device, pool, 1, &*set);
+        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
+    }
+    handle->written.assign(handle->desc.bindings.size(), false);
+    return MakeParameterBlock(this, handle, layout.GetDesc());
+}
+
+std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFrameParameterBlock(
+    void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
+) noexcept
+{
+    auto* frameSync = static_cast<VulkanFrameSyncHandle*>(frameSyncHandle);
+    if (frameSync == nullptr || frameIndex >= frameSync->slots.size()) {
+        return std::unexpected(
+            RenderError{RenderErrorCode::InitializationFailed, "AllocateParameterBlock: invalid frame slot"}
+        );
+    }
+    const auto* layoutHandle = static_cast<const VulkanParameterLayoutHandle*>(layout.GetNativeHandle());
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    auto set =
+        AllocateDescriptorSet(m_device, frameSync->slots[frameIndex].descriptorPools, layoutHandle->layout, pool);
+    if (!set) {
+        return std::unexpected(std::move(set.error()));
+    }
+    // pool stays VK_NULL_HANDLE in the handle: the slot's pool is reset as a whole, never per set.
+    auto* handle =
+        new (std::nothrow) VulkanParameterBlockHandle{*set, VK_NULL_HANDLE, layout.GetDesc(), {}, layoutHandle->owner};
+    if (handle == nullptr) {
+        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
+    }
+    handle->written.assign(handle->desc.bindings.size(), false);
+    return MakeParameterBlock(this, handle, layout.GetDesc());
+}
+
+void VulkanRenderDevice::ReleaseParameterBlock(void* nativeHandle) noexcept
+{
+    if (nativeHandle == nullptr) {
+        return;
+    }
+    auto* handle = static_cast<VulkanParameterBlockHandle*>(nativeHandle);
+    if (handle->pool != VK_NULL_HANDLE) {
+        vkFreeDescriptorSets(m_device, handle->pool, 1, &handle->set);
+    }
+    delete handle;
+}
+
+namespace {
+
+/// Writes one descriptor of `block` and marks the binding written. `binding` exists (the frontend
+/// checked it against the layout description it holds, which is the same one the handle copied).
+void WriteDescriptor(
+    VkDevice device,
+    VulkanParameterBlockHandle& block,
+    std::uint32_t binding,
+    VkDescriptorType type,
+    const VkDescriptorBufferInfo* bufferInfo,
+    const VkDescriptorImageInfo* imageInfo
+) noexcept
+{
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = block.set;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = type;
+    write.pBufferInfo = bufferInfo;
+    write.pImageInfo = imageInfo;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    for (std::size_t i = 0; i < block.desc.bindings.size(); ++i) {
+        if (block.desc.bindings[i].binding == binding) {
+            block.written[i] = true;
+        }
+    }
+}
+
+} // namespace
+
+std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockBuffer(
+    void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
+    const auto* bufferHandle = static_cast<const VulkanBufferHandle*>(buffer.GetNativeHandle());
+    if (!HasFlag(bufferHandle->usage, BufferUsage::UniformBuffer)) {
+        return invalid("SetBuffer: the buffer was not created with BufferUsage::UniformBuffer");
+    }
+    if (offset % m_uniformBufferAlignment != 0) {
+        return invalid(
+            "SetBuffer: offset " + std::to_string(offset) +
+            " is not a multiple of the device's uniform buffer alignment (" + std::to_string(m_uniformBufferAlignment) +
+            ")"
+        );
+    }
+    if (size > m_maxUniformBufferRange) {
+        return invalid(
+            "SetBuffer: range of " + std::to_string(size) +
+            " bytes exceeds the device's maximum uniform buffer range (" + std::to_string(m_maxUniformBufferRange) + ")"
+        );
+    }
+    const VkDescriptorBufferInfo info{bufferHandle->buffer, offset, size};
+    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &info, nullptr);
+    return {};
+}
+
+std::expected<void, RenderError>
+VulkanRenderDevice::UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept
+{
+    auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
+    const auto* imageHandle = static_cast<const VulkanImageHandle*>(image.GetNativeHandle());
+    if (imageHandle->view == VK_NULL_HANDLE || imageHandle->restingLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed, "SetTexture: the image was not created with ImageUsage::Sampled"
+            }
+        );
+    }
+    const VkDescriptorImageInfo info{VK_NULL_HANDLE, imageHandle->view, imageHandle->restingLayout};
+    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
+    return {};
+}
+
+std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockSampler(
+    void* blockHandle, std::uint32_t binding, const Sampler& sampler
+) noexcept
+{
+    auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
+    const auto* samplerHandle = static_cast<const VulkanSamplerHandle*>(sampler.GetNativeHandle());
+    const VkDescriptorImageInfo info{samplerHandle->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &info);
+    return {};
+}
+
+std::expected<void, RenderError> VulkanRenderDevice::RecordBindParameterBlock(
+    void* commandBufferHandle, void* pipelineHandle, std::uint32_t set, void* blockHandle
+) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    const auto* pipeline = static_cast<const VulkanPipelineHandle*>(pipelineHandle);
+    const auto* block = static_cast<const VulkanParameterBlockHandle*>(blockHandle);
+    if (set >= pipeline->sets.size()) {
+        return invalid(
+            "BindParameterBlock: the pipeline has " + std::to_string(pipeline->sets.size()) + " descriptor sets, set " +
+            std::to_string(set) + " does not exist"
+        );
+    }
+    if (!pipeline->sets[set].IsCompatibleWith(block->desc)) {
+        return invalid(
+            "BindParameterBlock: the block was built for a layout that is not compatible with set " +
+            std::to_string(set)
+        );
+    }
+    for (std::size_t i = 0; i < block->written.size(); ++i) {
+        if (!block->written[i]) {
+            return invalid(
+                "BindParameterBlock: binding " + std::to_string(block->desc.bindings[i].binding) + " ('" +
+                block->desc.bindings[i].name + "') was never written"
+            );
+        }
+    }
+    vkCmdBindDescriptorSets(
+        static_cast<VkCommandBuffer>(commandBufferHandle),
+        VK_PIPELINE_BIND_POINT_GRAPHICS,
+        pipeline->layout,
+        set,
+        1,
+        &block->set,
+        0,
+        nullptr
+    );
+    return {};
+}
+
+SwapchainFormat VulkanRenderDevice::GetSwapchainFormat(void* swapchainHandle) const noexcept
+{
+    const auto* target = static_cast<const VulkanSwapchainHandle*>(swapchainHandle);
+    switch (target->format) {
+        case VK_FORMAT_B8G8R8A8_UNORM:
+            return SwapchainFormat::Bgra8Unorm;
+        case VK_FORMAT_B8G8R8A8_SRGB:
+            return SwapchainFormat::Bgra8Srgb;
+        case VK_FORMAT_R8G8B8A8_UNORM:
+            return SwapchainFormat::Rgba8Unorm;
+        case VK_FORMAT_R8G8B8A8_SRGB:
+            return SwapchainFormat::Rgba8Srgb;
+        default:
+            return SwapchainFormat::Other;
+    }
+}
+
+std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToBuffer(
+    void* commandBufferHandle, void* swapchainHandle, std::uint32_t imageIndex, const Buffer& dst
+) noexcept
+{
+    const auto invalid = [](std::string message) {
+        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+    };
+    const auto* target = static_cast<const VulkanSwapchainHandle*>(swapchainHandle);
+    if (target == nullptr || imageIndex >= target->images.size()) {
+        return invalid("CopySwapchainImageToBuffer: invalid swapchain or image index");
+    }
+    if (!target->readback) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported,
+                "CopySwapchainImageToBuffer: the surface does not allow reading its images back"
+            }
+        );
+    }
+    if (GetSwapchainFormat(swapchainHandle) == SwapchainFormat::Other) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported, "CopySwapchainImageToBuffer: only 4-byte-per-pixel swapchain formats"
+            }
+        );
+    }
+    if (DeviceOf(dst) != this) {
+        return invalid("CopySwapchainImageToBuffer: the buffer belongs to another device");
+    }
+    const auto* dstHandle = static_cast<const VulkanBufferHandle*>(dst.GetNativeHandle());
+    if (!HasFlag(dstHandle->usage, BufferUsage::TransferDst)) {
+        return invalid("CopySwapchainImageToBuffer: the buffer was not created with BufferUsage::TransferDst");
+    }
+    const std::size_t bytes = static_cast<std::size_t>(target->extent.width) * target->extent.height * 4U;
+    if (dst.GetSize() < bytes) {
+        return invalid(
+            "CopySwapchainImageToBuffer: the buffer holds " + std::to_string(dst.GetSize()) +
+            " bytes, the image needs " + std::to_string(bytes)
+        );
+    }
+
+    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    const VkImage image = target->images[imageIndex];
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    // EndRendering() left the image in PRESENT_SRC with its color writes made available to the
+    // bottom of the pipe; this transition waits for the same writes again (source = color output)
+    // so it does not depend on that barrier's scope.
+    CmdImageBarrier(
+        commandBuffer,
+        m_synchronization2,
+        {image,
+         range,
+         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+         VK_ACCESS_2_TRANSFER_READ_BIT}
+    );
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {target->extent.width, target->extent.height, 1};
+    vkCmdCopyImageToBuffer(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstHandle->buffer, 1, &region);
+    CmdMakeTransferWritesVisible(commandBuffer, m_synchronization2, dstHandle->buffer, 0, bytes);
+    CmdImageBarrier(
+        commandBuffer,
+        m_synchronization2,
+        {image,
+         range,
+         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+         VK_ACCESS_2_TRANSFER_READ_BIT,
+         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+         0}
     );
     return {};
 }

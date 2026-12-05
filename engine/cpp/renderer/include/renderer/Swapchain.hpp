@@ -33,6 +33,18 @@ enum class SwapchainStatus {
     NotReady,   ///< Acquire() only: no image became available within the timeout. Nothing was acquired; try again.
 };
 
+/// Pixel format of a swapchain's images, as far as callers need to know it (to interpret a
+/// readback, see CommandBuffer::CopySwapchainImageToBuffer()). 8 bits per channel, 4 bytes per
+/// pixel, byte order as the name says (Bgra8 = blue first in memory); the Srgb variants store
+/// sRGB-encoded values (the hardware encodes on write).
+enum class SwapchainFormat {
+    Bgra8Unorm,
+    Bgra8Srgb,
+    Rgba8Unorm,
+    Rgba8Srgb,
+    Other, ///< Anything else a surface may offer; the backend never picks it today.
+};
+
 struct AcquireResult {
     std::uint32_t imageIndex = 0;
     SwapchainStatus status = SwapchainStatus::Ok;
@@ -95,6 +107,10 @@ public:
     {
         return m_extent;
     }
+
+    /// The format of the images (see SwapchainFormat). Unchanged by Recreate() on the same surface
+    /// unless the surface's format list changed.
+    [[nodiscard]] SwapchainFormat GetFormat() const noexcept;
 
     /// Rebuilds this swapchain in place on `surface` (the Surface it was
     /// created from) — the answer to SwapchainStatus::OutOfDate /

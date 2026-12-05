@@ -4,11 +4,13 @@
 #include <expected>
 
 #include "renderer/CommandBuffer.hpp"
+#include "renderer/ParameterBlock.hpp"
 #include "renderer/RenderError.hpp"
 #include "renderer/Swapchain.hpp"
 
 namespace renderer {
 
+class ParameterLayout;
 class RenderDevice;
 
 /// Upper bound for FrameSyncDesc::framesInFlight; larger requests are clamped.
@@ -130,6 +132,14 @@ public:
     /// BeginFrame(). Suboptimal is also returned when BeginFrame() saw it.
     [[nodiscard]] std::expected<SwapchainStatus, RenderError>
     EndFrame(Swapchain& swapchain, const Frame& frame) noexcept;
+
+    /// Allocates a per-frame ParameterBlock against `layout` from the pool of the in-flight slot
+    /// `frame` occupies (call it between BeginFrame() and EndFrame()). Nothing has to be freed: the
+    /// slot's pool is reset when the slot comes round again, i.e. once the GPU has finished the
+    /// frame that used it - so the block is valid for this frame only (see ParameterBlock). Its
+    /// bindings start unwritten.
+    [[nodiscard]] std::expected<ParameterBlock, RenderError>
+    AllocateParameterBlock(const Frame& frame, const ParameterLayout& layout) noexcept;
 
     /// Backend-owned opaque resource pointer — same escape-hatch
     /// contract as Buffer::GetNativeHandle() (see Buffer.hpp).

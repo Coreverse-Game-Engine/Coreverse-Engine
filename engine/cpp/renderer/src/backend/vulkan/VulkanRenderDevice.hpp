@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "renderer/Buffer.hpp"
 #include "renderer/CommandBuffer.hpp"
@@ -25,6 +26,16 @@
 #include <volk.h>
 
 namespace renderer::backend::vulkan {
+
+/// Descriptor pools of one shape that grow on demand: when the current pool is full another one is
+/// created, and a reset (per-frame sets) or a free (long-lived sets) makes room again. One instance
+/// serves the device's long-lived ParameterBlocks, one per in-flight slot the per-frame ones.
+/// Operated by the helpers in VulkanRenderDevice.cpp.
+struct DescriptorPoolSet {
+    std::vector<VkDescriptorPool> pools;
+    std::size_t next = 0;  ///< Pool to try first.
+    bool freeable = false; ///< Created with VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT.
+};
 
 /// Vulkan implementation of RenderDevice. Owns the VkInstance, the
 /// (optional) debug messenger, the selected VkPhysicalDevice, the
@@ -111,6 +122,22 @@ public:
     [[nodiscard]] std::expected<GraphicsPipeline, RenderError>
     CreateGraphicsPipeline(const Swapchain& swapchain, const GraphicsPipelineDesc& desc) noexcept override;
 
+    [[nodiscard]] std::expected<ParameterLayout, RenderError>
+    CreateParameterLayout(const ParameterLayoutDesc& desc) noexcept override;
+
+    [[nodiscard]] std::expected<ParameterBlock, RenderError>
+    CreateParameterBlock(const ParameterLayout& layout) noexcept override;
+
+    [[nodiscard]] std::size_t GetUniformBufferAlignment() const noexcept override
+    {
+        return m_uniformBufferAlignment;
+    }
+
+    [[nodiscard]] std::size_t GetMaxUniformBufferRange() const noexcept override
+    {
+        return m_maxUniformBufferRange;
+    }
+
     void SimulateDeviceLossForTesting() noexcept override;
 
     [[nodiscard]] std::expected<Surface, RenderError> CreateSurface(const NativeWindowHandle& handle) noexcept override;
@@ -166,6 +193,18 @@ protected:
     void ReleaseShaderModule(void* nativeHandle) noexcept override;
     void ReleaseImage(void* nativeHandle) noexcept override;
     void ReleaseSampler(void* nativeHandle) noexcept override;
+    void ReleaseParameterLayout(void* nativeHandle) noexcept override;
+    void ReleaseParameterBlock(void* nativeHandle) noexcept override;
+    std::expected<ParameterBlock, RenderError> AllocateFrameParameterBlock(
+        void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
+    ) noexcept override;
+    std::expected<void, RenderError> UpdateParameterBlockBuffer(
+        void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+    ) noexcept override;
+    std::expected<void, RenderError>
+    UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept override;
+    std::expected<void, RenderError>
+    UpdateParameterBlockSampler(void* blockHandle, std::uint32_t binding, const Sampler& sampler) noexcept override;
     std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept override;
     std::expected<void, RenderError>
@@ -206,6 +245,13 @@ protected:
     std::expected<void, RenderError> RecordPushConstants(
         void* commandBufferHandle, void* pipelineHandle, const void* data, std::uint32_t size
     ) noexcept override;
+    std::expected<void, RenderError> RecordBindParameterBlock(
+        void* commandBufferHandle, void* pipelineHandle, std::uint32_t set, void* blockHandle
+    ) noexcept override;
+    std::expected<void, RenderError> RecordCopySwapchainImageToBuffer(
+        void* commandBufferHandle, void* swapchainHandle, std::uint32_t imageIndex, const Buffer& dst
+    ) noexcept override;
+    SwapchainFormat GetSwapchainFormat(void* swapchainHandle) const noexcept override;
     std::expected<void, RenderError> RecordDraw(
         void* commandBufferHandle,
         std::uint32_t vertexCount,
@@ -266,6 +312,15 @@ private:
     /// maximum anisotropy; CreateSampler() clamps SamplerDesc::maxAnisotropy to them.
     bool m_samplerAnisotropy = false;
     float m_maxSamplerAnisotropy = 1.0f;
+
+    /// Uniform buffer limits (minUniformBufferOffsetAlignment, maxUniformBufferRange) and
+    /// maxBoundDescriptorSets: what UniformRing aligns to and what pipeline/binding checks enforce.
+    std::size_t m_uniformBufferAlignment = 256;
+    std::size_t m_maxUniformBufferRange = 16384;
+    std::uint32_t m_maxBoundDescriptorSets = 4;
+
+    /// Pools of the long-lived ParameterBlocks (CreateParameterBlock()); destroyed in Shutdown().
+    DescriptorPoolSet m_descriptorPools{{}, 0, true};
 
     // Upload path (see BeginUploadCommands()); all null/0 until the first UploadBuffer()/CopyBuffer().
     VkCommandBuffer m_uploadCommandBuffer = VK_NULL_HANDLE; ///< From m_commandPool; freed with the pool.

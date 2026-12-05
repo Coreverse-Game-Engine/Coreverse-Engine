@@ -64,6 +64,14 @@ std::expected<void, RenderError> Swapchain::Recreate(const Surface& surface, con
     return result;
 }
 
+SwapchainFormat Swapchain::GetFormat() const noexcept
+{
+    if (m_device == nullptr || m_nativeHandle == nullptr) {
+        return SwapchainFormat::Other;
+    }
+    return m_device->GetSwapchainFormat(m_nativeHandle);
+}
+
 std::expected<AcquireResult, RenderError> Swapchain::Acquire(void* signalSemaphore, std::uint64_t timeoutNs) noexcept
 {
     return m_device->AcquireSwapchainImage(m_nativeHandle, signalSemaphore, timeoutNs);

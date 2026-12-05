@@ -19,6 +19,11 @@ add_library(renderer STATIC
         src/Buffer.cpp
         src/Image.cpp
         src/Sampler.cpp
+        src/Json.cpp
+        src/ParameterLayout.cpp
+        src/ParameterBlock.cpp
+        src/ShaderReflection.cpp
+        src/UniformRing.cpp
         src/GraphicsPipeline.cpp
         src/BuiltinShaders.cpp
         src/ShaderModule.cpp

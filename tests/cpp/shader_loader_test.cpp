@@ -7,7 +7,9 @@
 //   * the loader prefers `shaders/<name>.spv` from its reader (here: an in-memory one), falls back
 //     to the built-in module of the same name and says why (missing, too small, not a multiple
 //     of 4, wrong magic number, malformed stream), reports an error for a name that is neither,
-//     and refuses names that could leave the shaders directory.
+//     and refuses names that could leave the shaders directory;
+//   * LoadReflection() follows the same rules for `shaders/<name>.reflection.json` (parsed into a
+//     ShaderReflection; a missing or unparsable file falls back to the built-in copy, with the reason).
 //
 // The VFS-backed reader is tested against the real Rust VFS in renderer_vfs_shader_test; the
 // pipeline side (entry points, stage mix-ups) in graphics_pass_test. Run with the validation layer
@@ -256,6 +258,82 @@ bool TestLoader(renderer::RenderDevice& device)
     return true;
 }
 
+/// LoadReflection(): same lookup order and fallback rules as Load(), for the reflection JSON.
+bool TestReflectionLoader(renderer::RenderDevice& device)
+{
+    FakeFiles fake;
+    const renderer::ShaderLoader loader(device, fake.Reader());
+    const renderer::ShaderLoader builtinOnly(device);
+
+    // No reader: the built-in copy, no fallback reason.
+    {
+        auto loaded = builtinOnly.LoadReflection(renderer::kTexturedMeshShaderName);
+        if (!loaded) {
+            return Fail("LoadReflection without a reader failed: " + loaded.error().detail);
+        }
+        if (loaded->origin != renderer::ShaderOrigin::Builtin || !loaded->fallbackReason.empty() ||
+            loaded->reflection.blocks.size() != 2) {
+            return Fail("LoadReflection without a reader: wrong origin / reason / content");
+        }
+    }
+
+    // The reader is asked for exactly shaders/<name>.reflection.json; its file wins over the built-in one.
+    // (A reduced reflection with a single parameter block proves which source was used.)
+    const std::string reduced =
+        R"json({"parameters":[{"name":"only","binding":{"kind":"subElementRegisterSpace","index":0},"type":{"kind":"parameterBlock","containerVarLayout":{"bindings":[{"kind":"descriptorTableSlot","index":0}]},"elementType":{"kind":"struct","name":"Only","sizes":[{"kind":"uniform","value":16}],"fields":[{"name":"v","binding":{"kind":"uniform","offset":0,"size":16},"type":{"kind":"vector"}}]}}}]})json";
+    fake.files["shaders/textured_mesh.reflection.json"] = std::vector<std::byte>(
+        reinterpret_cast<const std::byte*>(reduced.data()),
+        reinterpret_cast<const std::byte*>(reduced.data()) + reduced.size()
+    );
+    {
+        auto loaded = loader.LoadReflection(renderer::kTexturedMeshShaderName);
+        if (!loaded) {
+            return Fail("LoadReflection from the reader failed: " + loaded.error().detail);
+        }
+        if (loaded->origin != renderer::ShaderOrigin::Loaded || !loaded->fallbackReason.empty() ||
+            loaded->reflection.blocks.size() != 1 || loaded->reflection.FindBlock("only") == nullptr) {
+            return Fail("LoadReflection did not use the reader's file");
+        }
+        if (fake.requested.empty() || fake.requested.back() != "shaders/textured_mesh.reflection.json") {
+            return Fail("the reader was not asked for exactly shaders/textured_mesh.reflection.json");
+        }
+    }
+
+    // A file that does not parse -> built-in copy, with the reason.
+    fake.files["shaders/textured_mesh.reflection.json"] = std::vector<std::byte>(3, std::byte{'{'});
+    {
+        auto loaded = loader.LoadReflection(renderer::kTexturedMeshShaderName);
+        if (!loaded || loaded->origin != renderer::ShaderOrigin::Builtin || loaded->reflection.blocks.size() != 2 ||
+            !Contains(loaded->fallbackReason, "textured_mesh.reflection.json")) {
+            return Fail("a broken reflection file must fall back to the built-in copy and say why");
+        }
+    }
+
+    // Missing file -> built-in copy; unknown name -> error; invalid names are refused without asking the reader.
+    fake.files.clear();
+    {
+        auto loaded = loader.LoadReflection(renderer::kColoredMeshShaderName);
+        if (!loaded || loaded->origin != renderer::ShaderOrigin::Builtin ||
+            !Contains(loaded->fallbackReason, "not found")) {
+            return Fail("a missing reflection file must fall back to the built-in copy and say why");
+        }
+        if (loader.LoadReflection("no_such_shader")) {
+            return Fail("LoadReflection invented a shader");
+        }
+        const std::size_t requestedBefore = fake.requested.size();
+        if (loader.LoadReflection("../x") || loader.LoadReflection("")) {
+            return Fail("LoadReflection accepted an invalid shader name");
+        }
+        if (fake.requested.size() != requestedBefore) {
+            return Fail("the reader was called for an invalid shader name (reflection)");
+        }
+    }
+    if (renderer::ShaderLoader::ReflectionPathFor("lit/pbr") != "shaders/lit/pbr.reflection.json") {
+        return Fail("ReflectionPathFor is wrong");
+    }
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -268,7 +346,7 @@ int main()
     std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
 
     // Each section keeps its modules in its own scope: they are all gone before Shutdown().
-    const bool ok = TestModules(*device) && TestLoader(*device);
+    const bool ok = TestModules(*device) && TestLoader(*device) && TestReflectionLoader(*device);
     device->Shutdown();
     if (!ok) {
         return 1;

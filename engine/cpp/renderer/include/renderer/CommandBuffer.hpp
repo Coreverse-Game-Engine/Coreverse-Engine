@@ -10,6 +10,7 @@ namespace renderer {
 
 class Buffer;
 class GraphicsPipeline;
+class ParameterBlock;
 class RenderDevice;
 class Swapchain;
 
@@ -103,6 +104,25 @@ public:
     /// pipeline.GetPushConstantSize().
     [[nodiscard]] std::expected<void, RenderError>
     PushConstants(const GraphicsPipeline& pipeline, const void* data, std::uint32_t size) noexcept;
+
+    /// Binds `block` as descriptor set `set` for draws with `pipeline` (the one bound, or about to
+    /// be bound - descriptor sets survive a pipeline change as long as the pipelines' layouts
+    /// agree on that set). `set` must be one of the pipeline's parameterLayouts and `block` must
+    /// have been made for a compatible layout (same bindings, types and stages), and every one of
+    /// its bindings must have been written. A per-frame block (FrameSync::AllocateParameterBlock())
+    /// may only be bound in the frame it was allocated in.
+    [[nodiscard]] std::expected<void, RenderError>
+    BindParameterBlock(const GraphicsPipeline& pipeline, std::uint32_t set, const ParameterBlock& block) noexcept;
+
+    /// Records a copy of swapchain image `imageIndex` into `dst` - a screenshot / pixel readback.
+    /// Call it after EndRendering() of the frame that drew the image and before End(); the image
+    /// is back in its presentable state afterwards. `dst` must be a BufferUsage::TransferDst
+    /// buffer (BufferMemoryUsage::GpuToCpu to read it with Buffer::Read()) of at least
+    /// width * height * 4 bytes: tightly packed rows, top row first, in Swapchain::GetFormat()'s
+    /// byte order. Returns RenderErrorCode::Unsupported if the surface does not allow reading its
+    /// images back. Read the buffer only after the frame has finished on the GPU (e.g. WaitIdle()).
+    [[nodiscard]] std::expected<void, RenderError>
+    CopySwapchainImageToBuffer(const Swapchain& swapchain, std::uint32_t imageIndex, const Buffer& dst) noexcept;
 
     [[nodiscard]] std::expected<void, RenderError> Draw(
         std::uint32_t vertexCount,
