@@ -1,8 +1,8 @@
 //! `serialization` — writing reflected values to data and reading them back, for the Coreverse Engine.
 //!
-//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S2**: the format-neutral
-//! data model, the error types and the limits (S1), and writing a reflected value as a [`Value`] (S2).
-//! Reading ([`Value`] to reflected value, S3) comes next, then the JSON (S4) and binary (S5) formats.
+//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S3**: the format-neutral
+//! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2) and
+//! reading a reflected value from a [`Value`] (S3). The JSON (S4) and binary (S5) formats come next.
 //!
 //! # What is here today
 //!
@@ -22,6 +22,11 @@
 //!   the value. Errors say where the problem is (`player.items[2]`).
 //! * [`ReflectEncode`]: type data that teaches the writer how to write an opaque type of your own. The
 //!   standard opaque types (numbers, strings, paths, ids, byte sizes, ...) are built in.
+//! * [`from_value`] and [`from_value_with`] ([`ReadOptions`], [`LoadReport`]): read a value of a known type
+//!   from a [`Value`]; [`from_value_dyn`] and [`from_tagged_value`] find the type by name. Fields are found by
+//!   name or alias, missing fields are filled from their defaults, unknown fields are reported (or an error
+//!   in strict mode), numbers are range-checked, and the limits are checked before anything is built.
+//! * [`ReflectDecode`]: the reading counterpart of [`ReflectEncode`].
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
 //!
@@ -59,6 +64,27 @@
 //! assert_eq!(value.get("level"), Some(&Value::UInt(7)));
 //! ```
 //!
+//! Reading it back:
+//!
+//! ```
+//! use reflection::{Reflect, TypeRegistry};
+//! use serialization::{Value, from_value};
+//!
+//! #[derive(Reflect, PartialEq, Debug)]
+//! struct Player {
+//!     name: String,
+//!     level: u32,
+//! }
+//!
+//! let registry = TypeRegistry::new();
+//! let value = Value::Struct(vec![
+//!     ("name".to_string(), Value::from("Ada")),
+//!     ("level".to_string(), Value::from(7_u32)),
+//! ]);
+//! let player: Player = from_value(&registry, &value).unwrap();
+//! assert_eq!(player, Player { name: "Ada".to_string(), level: 7 });
+//! ```
+//!
 //! # Features
 //!
 //! * `math`: turns on `reflection/math` and the `math` crate, so the `math` types can be registered and
@@ -69,17 +95,24 @@
 //! The crate contains no `unsafe` code. Dropping a [`Value`] is recursive, so a very deeply nested one is
 //! only safe to build when its depth was limited with [`Limits`] first; readers do that.
 
+mod decode;
 mod encode;
 pub mod envelope;
 mod error;
 mod limits;
+mod read;
 mod value;
 mod write;
 
+pub use decode::ReflectDecode;
 pub use encode::ReflectEncode;
 pub use error::{
     DeserializeError, DeserializeResult, LimitError, LimitKind, SerializeError, SerializeResult,
 };
 pub use limits::Limits;
+pub use read::{
+    LoadReport, LoadWarning, Loaded, ReadOptions, from_tagged_value, from_tagged_value_with,
+    from_value, from_value_dyn, from_value_dyn_with, from_value_with,
+};
 pub use value::{EnumData, EnumValue, Value, ValueKind};
 pub use write::{WriteOptions, to_tagged_value, to_tagged_value_with, to_value, to_value_with};

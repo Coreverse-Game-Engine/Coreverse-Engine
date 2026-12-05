@@ -2,16 +2,16 @@
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
 milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+**S2**, writing reflected values, and **S3**, reading them) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
 and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
 reserved for S7).
 
-> **Verification status.** S1 passed `cargo fmt`, `clippy`, `test` and Miri. S2 was written in a sandbox without a
-> Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy --workspace
-> --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
-> --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p
-> serialization` before merging. The `Cargo.lock` change of S2 (`math` for `serialization`) was made by hand.
+> **Verification status.** S1 and S2 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S3 was written in a
+> sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
+> --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
+> --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
+> before merging. S3 changes no dependency and no `Cargo.lock`.
 
 ## The pipeline
 
@@ -77,6 +77,46 @@ The writer walks the values through `reflect_ref()` and recurses; the depth limi
 plan named the `visit` visitor; direct recursion is simpler for building a tree and gives the same paths. The
 visitor stays the tool for read-only inspection.)
 
+## Reading (S3)
+
+`from_value::<T>(&registry, &value)` reads a value of a known type; `from_value_with` takes `ReadOptions` (the `Limits`
+and `strict`) and returns `Loaded<T>`: the value and a `LoadReport` of what the reader worked around.
+`from_value_dyn(&registry, "path or alias", &value)` and `from_tagged_value(&registry, &envelope)` find the type by name
+and give a `Box<dyn Reflect>`.
+
+The reader walks the description of the type and the data together and builds the *dynamic* form of the value
+(`DynamicStruct`, `DynamicEnum`, ... with the represented type set; opaque leaves are built as the real values). The
+last step is the `from_reflect` of the type, once, for the whole tree. Names of fields and variants come from the
+description, never from the data (D10).
+
+| Kind | Read from |
+|:-----|:----------|
+| opaque | the `ReflectDecode` in the registry, else the built-in decoding of the standard types (the counterpart of the built-in encoding). Integers are range-checked (`OutOfRange`); a float may be read from an integer; `char` from a one-character string; `UuidId` from its text; `ByteSize`, `FrameNumber`, `Timestamp` from numbers; with `math`, `F16` from a float |
+| struct | `Struct`; fields are found by name or alias |
+| tuple, tuple struct | `Seq` of exactly the length (`LengthMismatch`); `Box<T>` and `Arc<T>` from the inner value |
+| enum | `Enum`; also a `String` (a unit variant) and a `Struct` of one field named like the variant (`{"Circle": 0.5}`: the payload of a variant with one field is that field, with more fields a `Seq`, of a struct variant a `Struct`, of a unit variant `Null`), which is how text formats write enums; the variant is found by name or alias |
+| `Option<T>` | `Null` is `None`; any other value is the value of `Some`; `Enum` `Some` with one `Null` item is `Some(None)` / `Some(())` |
+| list, array, set | `Seq`; a list or array of `u8` also from `Bytes` (a `Vec<u8>` is built directly) |
+| map | `Map`, a `Seq` of two-item sequences, or a `Struct` whose field names are the keys |
+
+Missing and unknown fields:
+
+* a missing field with `#[reflect(default)]` is left to the `from_reflect` of the type (`Default::default()`);
+* a missing field that is `transient` (the field or its type) is filled from the `ReflectDefault` of its type in the
+  registry (the standard types have one); with neither, it is `MissingField`;
+* any other missing field is `MissingField`;
+* a field the type does not know is ignored and reported as `LoadWarning::UnknownField`, or `UnknownField` in strict
+  mode; a `transient` field that is in the data is ignored and reported as `LoadWarning::IgnoredTransientField`.
+
+The limits are checked on the whole `Value` before anything is built, so the recursion of the reader is bounded by
+`max_depth` and nothing is allocated for a collection that is over its limit. Errors inside a value carry the path
+(`stats.health`, `scores[key 0]`).
+
+Known limits: a `Some` of a value that an enum with a variant called `Some` writes as `Some` with one `Null` item
+(`Option<Option<E>>` where `E` has such a variant) reads back as the nested option; `Map` keys that repeat are not
+detected; `range` metadata is not applied yet (the optional clamp of D7 is later); a transient field of a tuple-like
+type cannot be read.
+
 ## Decisions
 
 | | Decision |
@@ -98,7 +138,7 @@ visitor stays the tool for read-only inspection.)
 |:----------|:--------|
 | S1 | **Done.** Skeleton, `Value`, errors, `Limits`. |
 | S2 | **Done.** Writing: `Reflect` to `Value`; `ReflectEncode` type data and the built-in encoding of the standard opaque types; the type-tagged envelope; `Bytes` for `Vec<u8>`. |
-| S3 | Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
+| S3 | **Done.** Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
 | S4 | JSON text format: writer, strict parser, envelope with `format` and `version`. |
 | S5 | Binary format: magic and version, LEB128 integers, string table, checksum. |
 | S6 | Versioning and migrations on `Value`. |
