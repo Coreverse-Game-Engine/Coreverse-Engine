@@ -675,11 +675,12 @@ struct Scene {
         );
 
         // Readback misuse: a buffer that is too small / not a transfer destination.
-        renderer::BufferDesc small{};
-        small.size = 16;
-        small.usage = renderer::BufferUsage::TransferDst;
-        small.memoryUsage = renderer::BufferMemoryUsage::GpuToCpu;
-        auto tooSmall = device->CreateBuffer(small);
+        // (not named `small`: <windows.h> defines that as a macro)
+        renderer::BufferDesc tinyDesc{};
+        tinyDesc.size = 16;
+        tinyDesc.usage = renderer::BufferUsage::TransferDst;
+        tinyDesc.memoryUsage = renderer::BufferMemoryUsage::GpuToCpu;
+        auto tooSmall = device->CreateBuffer(tinyDesc);
         renderer::BufferDesc noTransfer{};
         noTransfer.size = readback.GetSize();
         noTransfer.usage = renderer::BufferUsage::VertexBuffer;

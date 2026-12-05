@@ -73,10 +73,22 @@ bool Refused(const std::expected<T, renderer::RenderError>& result, const char* 
     return true;
 }
 
+/// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
+#if defined(_WIN32)
+    char* value = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
+        return false;
+    }
+    const bool set = value[0] != '\0' && value[0] != '0';
+    std::free(value);
+    return set;
+#else
     const char* value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): single-threaded test
     return value != nullptr && value[0] != '\0' && value[0] != '0';
+#endif
 }
 
 renderer::Buffer MakeBuffer(
