@@ -1,17 +1,17 @@
 # Serialization
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
-milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits) and
-what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
+**S2**, writing reflected values) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
 and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
 reserved for S7).
 
-> **Verification status.** S1 was written in a sandbox without a Rust toolchain and has not been compiled,
-> linted or run yet. Run `cargo fmt --all`, `cargo clippy --workspace --all-features --all-targets -- -D
-> warnings`, `cargo test -p serialization`, `cargo test -p serialization --all-features` and `cargo doc -p serialization
-> --no-deps --all-features` before merging. Its `Cargo.lock` change (`ccore`, `log-core`, `reflection` for
-> `serialization`) was made by hand.
+> **Verification status.** S1 passed `cargo fmt`, `clippy`, `test` and Miri. S2 was written in a sandbox without a
+> Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy --workspace
+> --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
+> --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p
+> serialization` before merging. The `Cargo.lock` change of S2 (`math` for `serialization`) was made by hand.
 
 ## The pipeline
 
@@ -38,7 +38,44 @@ floats to `F32`/`F64`, `bool` to `Bool`, `()` and `None` to `Null`, `String` and
 `[u8; N]` to `Bytes`, lists, arrays, sets, tuples and tuple structs to `Seq`, maps to `Map`, structs to `Struct`,
 enums to `Enum`.
 
-Nothing is written or read yet: S1 is the vocabulary the other milestones speak.
+S1 is the vocabulary the other milestones speak.
+
+## Writing (S2)
+
+`to_value(&registry, &value)` (and `to_value_with` with `WriteOptions`, which carry the `Limits`) writes any reflected
+value as a `Value`:
+
+| Kind | Written as |
+|:-----|:-----------|
+| struct | `Struct`, fields in declaration order; a field is left out when it, or its type, is `transient` |
+| tuple, tuple struct | `Seq`; a transient field is an error (it would shift the others). `Box<T>` and `Arc<T>` are transparent |
+| enum | `Enum` with the variant name and `Unit`/`Tuple`/`Struct` data |
+| `Option<T>` | `Null` for `None`, the value for `Some`; `Some(None)` and `Some(())` stay different from `None` as the variant `Some` with one `Null` item |
+| list, array | `Seq`; `Vec<u8>` and `[u8; N]` are `Bytes` |
+| map, set | `Map` (pairs) and `Seq`, sorted by the written key (a total order on `Value`: integers by number, floats by `total_cmp`), except `BTreeMap`/`BTreeSet`, which are already ordered |
+| opaque | the `ReflectEncode` in the registry, else the built-in encoding (below) |
+
+The built-in encoding covers integers (`Int`, `UInt`, `Int128`, `UInt128`), floats, `bool`, `()` (`Null`), `char`,
+`String` and `Cow<str>` (`String`), `PathBuf` (`String`, an error if it is not UTF-8), `UuidId` (its text), `ByteSize`
+(bytes), `FrameNumber`, `Timestamp` (milliseconds) and, with the `math` feature, `F16` (an `F32`). `GenerationId`,
+`Handle<T>` and `WeakHandle<T>` are runtime plumbing: they give `SerializeError::NotPersistable`. A type without an
+encoder gives `SerializeError::Unsupported`.
+
+`ReflectEncode` is type data (`ReflectEncode::new::<T>(|v| ...)`, `display::<T>()`, `not_persistable::<T>()`) stored with
+`registry.add_type_data`; it is consulted before the built-in encoding, so it can also override it. Reading gets its own
+type data in S3 (`ReflectDecode`), so a type that can only be written does not need a reader.
+
+`to_tagged_value` wraps the result in an envelope (`serialization::envelope`): a struct of `$type` (the path of the
+type) and `$value`. The type must be registered, so a reader can find it. `envelope::tag` and `envelope::untag` build
+and take apart envelopes.
+
+Errors inside a value are wrapped in `SerializeError::At` with the path of the place (`player.items[2]`,
+`scores[key 0]`, `scores[value 0]`, `flags[item 1]`). The writer checks `Limits` while it writes: depth, collection
+length, string and blob length and the number of values.
+
+The writer walks the values through `reflect_ref()` and recurses; the depth limit keeps the recursion bounded. (The
+plan named the `visit` visitor; direct recursion is simpler for building a tree and gives the same paths. The
+visitor stays the tool for read-only inspection.)
 
 ## Decisions
 
@@ -60,8 +97,8 @@ Nothing is written or read yet: S1 is the vocabulary the other milestones speak.
 | Milestone | Content |
 |:----------|:--------|
 | S1 | **Done.** Skeleton, `Value`, errors, `Limits`. |
-| S2 | Writing: `Reflect` to `Value` through the visitor; `ReflectCodec` type data and the codecs of the standard opaque types; the type-tagged envelope; `Bytes` for `Vec<u8>`. |
-| S3 | Reading: `Value` to `Reflect` guided by `TypeInfo`; aliases, defaults, `LoadReport`, limit checks before allocation. |
+| S2 | **Done.** Writing: `Reflect` to `Value`; `ReflectEncode` type data and the built-in encoding of the standard opaque types; the type-tagged envelope; `Bytes` for `Vec<u8>`. |
+| S3 | Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
 | S4 | JSON text format: writer, strict parser, envelope with `format` and `version`. |
 | S5 | Binary format: magic and version, LEB128 integers, string table, checksum. |
 | S6 | Versioning and migrations on `Value`. |

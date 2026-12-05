@@ -1,6 +1,6 @@
 [package]
 name = "serialization"
-description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors and the limits of S1; reflection-driven writing and reading, the JSON and binary formats, migrations and VFS persistence follow; no unsafe code"
+description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors, the limits and the writer (reflected value to value); reading, the JSON and binary formats, migrations and VFS persistence follow; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,13 @@ license.workspace = true
 [dependencies]
 ccore = { path = "../ccore" }
 log-core = { path = "../log-core", optional = true }
+math = { path = "../math", optional = true }
 reflection = { path = "../reflection" }
 
 [features]
-# Serialization of the types of the `math` crate: turns on `reflection/math`, so they can be registered.
-math = ["reflection/math"]
+# Serialization of the types of the `math` crate: turns on `reflection/math`, so they can be registered, and
+# lets the writer encode `F16`.
+math = ["reflection/math", "dep:math"]
 # Reserved for S7 (`CV-SERIAL-*` diagnostics of the logging core); in S1 it only turns the dependencies on.
 logging = ["dep:log-core", "reflection/logging"]
 
