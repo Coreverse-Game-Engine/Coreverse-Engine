@@ -2,17 +2,16 @@
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
 milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values, **S3**, reading them, and **S4**, the JSON text format) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, and **S5**, the binary format) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
 and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
 reserved for S7).
 
-> **Verification status.** S1 to S3 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S4 was written in a
+> **Verification status.** S1 to S4 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S5 was written in a
 > sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
 > --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
 > --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
-> before merging. S4 adds `serde_json` as a dev-dependency (the cross-check in the tests); the `Cargo.lock` change was
-> made by hand.
+> before merging. S5 changes no dependency and no `Cargo.lock`.
 
 ## The pipeline
 
@@ -165,6 +164,49 @@ The writer is deterministic (S2 sorts unordered collections) and checks the limi
 S3 in three small places: floats are read from `"NaN"`/`"Infinity"`/`"-Infinity"`, a `Vec<u8>` or `[u8; N]` is read from
 a Base64 string, and `Some(None)` is also read from `{"Some": null}`.
 
+## Binary format (S5)
+
+The `serialization::binary` module is the compact format: packed builds, caches and saves. It carries the same `Value`
+as the JSON format, but exactly: every integer keeps its kind (`Int` stays `Int`, `UInt` stays `UInt`), a float keeps its
+width and its bits (`NaN` and the infinities too), so `from_bytes(to_bytes(v)) == v` for every value without a `NaN`.
+There is nothing to guess and no text to parse; the cost is that people cannot read or diff it.
+
+| Function | Purpose |
+|:---------|:--------|
+| `to_bytes`, `from_bytes` | a `Value` to a binary file and back |
+| `write_document`, `read_document::<T>` | a reflected value to a binary file and back (`to_value_with` / `from_value_with` plus the above); `Loaded<T>` has the `LoadReport` |
+| `write_tagged_document`, `read_tagged_document` | the same for files that hold values of different types (the data is an envelope with `$type`) |
+
+`BinaryOptions`: `limits` and `strict` (for `read_document`: unknown fields are an error). `MAGIC` (`CVBF`) and
+`FORMAT_VERSION` (1) are public.
+
+Layout (little-endian):
+
+| Part | Bytes | Content |
+|:-----|:------|:--------|
+| magic | 4 | `CVBF` |
+| version | 1 | the version of the format |
+| flags | 1 | reserved, must be 0 |
+| names | varint count, then per name a varint length and UTF-8 bytes | the names of struct fields and enum variants, each once, in the order they first appear |
+| value | tag byte and content | the root value |
+| checksum | 4 | the CRC-32 (IEEE) of everything before it |
+
+Tags: `0x00` `Null`, `0x01`/`0x02` `Bool`, `0x03` `Int` (zigzag varint), `0x04` `UInt` (varint), `0x05` `Int128`,
+`0x06` `UInt128`, `0x07` `F32` (4 bytes), `0x08` `F64` (8 bytes), `0x09` `String` (length, UTF-8), `0x0A` `Bytes` (length,
+bytes), `0x0B` `Seq` (count, items), `0x0C` `Map` (count, key and value per entry), `0x0D` `Struct` (count, name index and
+value per field), `0x0E` unit `Enum` (name index), `0x0F` tuple `Enum` (name index, count, items), `0x10` struct `Enum`
+(name index, count, name index and value per field). Integers are LEB128 varints and must be in their shortest form, so
+every value has exactly one encoding and the same data always gives the same bytes.
+
+The reader checks the magic, the version, the flags and the checksum first, so damaged data is refused as damaged.
+Data that has a correct checksum and lies is refused too: a count is checked against the `Limits` and against the bytes
+that are left (a collection cannot claim more items than there are bytes) before anything is allocated; nesting,
+string length and the number of values are limited; a name index must exist; text must be UTF-8; a number must fit its
+kind; the tag must be known; and nothing may follow the value. Errors say the byte (`invalid binary data at byte 17: ...`).
+
+Not in S5: compression (the packed VFS backend is the place for it), a schema-bound compact mode without names (S8
+decides after the benchmarks), and streaming (S7 reads and writes whole files).
+
 ## Decisions
 
 | | Decision |
@@ -188,7 +230,7 @@ a Base64 string, and `Some(None)` is also read from `{"Some": null}`.
 | S2 | **Done.** Writing: `Reflect` to `Value`; `ReflectEncode` type data and the built-in encoding of the standard opaque types; the type-tagged envelope; `Bytes` for `Vec<u8>`. |
 | S3 | **Done.** Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
 | S4 | **Done.** JSON text format: writer, strict parser, Base64 bytes, document with `format` and `version`, reflect-level `write_document`/`read_document`. |
-| S5 | Binary format: magic and version, LEB128 integers, string table, checksum. |
+| S5 | **Done.** Binary format: magic and version, LEB128 integers, name table, exact floats, CRC-32 checksum, hardened reader. |
 | S6 | Versioning and migrations on `Value`. |
 | S7 | VFS save/load and `CV-SERIAL-*` diagnostics. |
 | S8 | Hardening, benchmarks, Miri commands, closing documentation. |

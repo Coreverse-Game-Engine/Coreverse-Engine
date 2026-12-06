@@ -1,8 +1,9 @@
 //! `serialization` — writing reflected values to data and reading them back, for the Coreverse Engine.
 //!
-//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S4**: the format-neutral
+//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S5**: the format-neutral
 //! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2), reading a
-//! reflected value from a [`Value`] (S3) and the JSON text format (S4). The binary format (S5) comes next.
+//! reflected value from a [`Value`] (S3), the JSON text format (S4) and the binary format (S5). Versioning and
+//! migrations (S6) come next.
 //!
 //! # What is here today
 //!
@@ -31,6 +32,10 @@
 //!   the [`Limits`] checked while reading) and a deterministic writer (pretty or compact) between text and
 //!   [`Value`], and [`json::write_document`] / [`json::read_document`] for whole files with a `format` and a
 //!   `version` header.
+//! * The [`binary`] module: the compact binary format. A header with magic and version, a table of the names
+//!   of fields and variants, LEB128 integers, exact floats and a CRC-32 checksum; a reader that refuses damaged
+//!   or lying data before it allocates, and [`binary::write_document`] / [`binary::read_document`] for whole
+//!   files.
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
 //!
@@ -112,6 +117,28 @@
 //! assert!(loaded.report.is_clean());
 //! ```
 //!
+//! Or to the binary format:
+//!
+//! ```
+//! use reflection::{Reflect, TypeRegistry};
+//! use serialization::binary::{self, BinaryOptions};
+//!
+//! #[derive(Reflect, PartialEq, Debug)]
+//! struct Player {
+//!     name: String,
+//!     level: u32,
+//! }
+//!
+//! let registry = TypeRegistry::new();
+//! let player = Player { name: "Ada".to_string(), level: 7 };
+//!
+//! let bytes = binary::write_document(&registry, &player, &BinaryOptions::default()).unwrap();
+//! assert_eq!(&bytes[..4], b"CVBF");
+//!
+//! let loaded = binary::read_document::<Player>(&registry, &bytes, &BinaryOptions::default()).unwrap();
+//! assert_eq!(loaded.value, player);
+//! ```
+//!
 //! # Features
 //!
 //! * `math`: turns on `reflection/math` and the `math` crate, so the `math` types can be registered and
@@ -123,6 +150,8 @@
 //! only safe to build when its depth was limited with [`Limits`] first; readers do that.
 
 mod base64;
+pub mod binary;
+mod crc32;
 mod decode;
 mod encode;
 pub mod envelope;
