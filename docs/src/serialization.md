@@ -2,16 +2,16 @@
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
 milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, and **S5**, the binary format) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, **S5**, the binary format, and **S6**, versions and migrations) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
 and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
 reserved for S7).
 
-> **Verification status.** S1 to S4 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S5 was written in a
+> **Verification status.** S1 to S5 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S6 was written in a
 > sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
 > --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
 > --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
-> before merging. S5 changes no dependency and no `Cargo.lock`.
+> before merging. S6 changes no dependency and no `Cargo.lock`, and no file of S1 to S5 except `lib.rs`.
 
 ## The pipeline
 
@@ -207,6 +207,51 @@ kind; the tag must be known; and nothing may follow the value. Errors say the by
 Not in S5: compression (the packed VFS backend is the place for it), a schema-bound compact mode without names (S8
 decides after the benchmarks), and streaming (S7 reads and writes whole files).
 
+## Versions and migrations (S6)
+
+Types change; files saved before the change must still load. Renames are handled by aliases (S3: a field, variant or type
+is found by an old name). Everything else (a field split in two, a unit that changes, a list that becomes a map) is a
+*migration*: a function that changes the old `Value` into what the current type reads. They live in
+`serialization::migrate`.
+
+**Versions.** The version of a type is a number from 1. A migration `from` version *n* turns data of version *n* into
+data of version *n + 1*; the current version of a type is one more than the highest `from` that is registered (1 if none).
+Bumping the version means adding a migration (an empty one if the data did not change). `Migrations::add(type_path, from,
+step)` registers one (versions start at 1, no duplicates), `current_version`, `validate()` (no gap in the chain of a type)
+and `migrate(type_path, from, &mut value)` (runs the chain, says which migration failed). Register migrations under the
+*current* path of the type.
+
+**Where the version is saved.** In a versioned envelope: the tagged envelope of S2 with one more field, `$type`,
+`$version`, `$value` (`tag_versioned`, `untag_versioned`). `to_versioned_value` writes the current version of the type
+with the data. `from_versioned_value` (type from `$type`) and `from_versioned_value_as::<T>` (the envelope must hold a
+`T`; `T` must be registered) find the type by path, alias or old name, bring the data up to date and read it; the `_with`
+variants take `ReadOptions` and return `Versioned<T>`: the value, the `LoadReport`, the stored and the current version
+(`was_migrated()`). An envelope without `$version` (an ordinary tagged envelope, or data from before versions) counts as
+version 1. A version newer than the program knows is an error; a version that is not a positive number is an error. Data
+of the current version is read without a copy.
+
+**Whole files.** `write_json_document` / `read_json_document::<T>` and `write_binary_document` /
+`read_binary_document::<T>` put the versioned envelope in the data of a JSON document or a binary file. The `version` of
+the document (JSON) and of the header (binary) is the version of the *container* format, not of the data.
+
+**Writing migrations.** A migration receives the whole value under the root, nested values included. Helpers for structs
+and sequences, which behave the same for every format (the formats read objects as structs): `field_mut`,
+`rename_field`, `remove_field`, `add_field` and `walk_mut` (visits every value, each before its children). Variants are
+read in different shapes by the formats (`Enum`, a string, an object), so renaming a variant is better done with an alias.
+
+```rust
+migrations.add("game::Hero", 1, |value| {
+    migrate::rename_field(value, "hp", "health");
+    let health = value.get("health").cloned().unwrap_or(Value::Null);
+    migrate::add_field(value, "max_health", health);
+    Ok(())
+})?;
+```
+
+Only the root of a file is versioned: the versions of nested types are not saved separately, and a migration of the root
+changes what it needs inside. That keeps files simple and the history of a type in one place. A migration that grows
+the value beyond the `Limits` is stopped by the reader that follows it.
+
 ## Decisions
 
 | | Decision |
@@ -231,7 +276,7 @@ decides after the benchmarks), and streaming (S7 reads and writes whole files).
 | S3 | **Done.** Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
 | S4 | **Done.** JSON text format: writer, strict parser, Base64 bytes, document with `format` and `version`, reflect-level `write_document`/`read_document`. |
 | S5 | **Done.** Binary format: magic and version, LEB128 integers, name table, exact floats, CRC-32 checksum, hardened reader. |
-| S6 | Versioning and migrations on `Value`. |
+| S6 | **Done.** Versioning and migrations on `Value`: `Migrations`, versioned envelope, `Versioned<T>`, helpers, JSON and binary documents. |
 | S7 | VFS save/load and `CV-SERIAL-*` diagnostics. |
 | S8 | Hardening, benchmarks, Miri commands, closing documentation. |
 

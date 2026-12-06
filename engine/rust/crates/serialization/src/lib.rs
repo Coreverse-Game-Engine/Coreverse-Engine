@@ -1,9 +1,9 @@
 //! `serialization` — writing reflected values to data and reading them back, for the Coreverse Engine.
 //!
-//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S5**: the format-neutral
+//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S6**: the format-neutral
 //! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2), reading a
-//! reflected value from a [`Value`] (S3), the JSON text format (S4) and the binary format (S5). Versioning and
-//! migrations (S6) come next.
+//! reflected value from a [`Value`] (S3), the JSON text format (S4), the binary format (S5) and versions and
+//! migrations (S6). Saving to and loading from the virtual file system (S7) comes next.
 //!
 //! # What is here today
 //!
@@ -36,6 +36,11 @@
 //!   of fields and variants, LEB128 integers, exact floats and a CRC-32 checksum; a reader that refuses damaged
 //!   or lying data before it allocates, and [`binary::write_document`] / [`binary::read_document`] for whole
 //!   files.
+//! * The [`migrate`] module: data written by an older version of a type. [`migrate::Migrations`] holds the
+//!   functions that bring old data up to date, [`migrate::to_versioned_value`] saves the version of the type with
+//!   the data and [`migrate::from_versioned_value_as`] reads it back, migrating what is old and refusing what is
+//!   newer than the program; helpers ([`migrate::rename_field`], [`migrate::walk_mut`], ...) make the migrations
+//!   short, and [`migrate::write_json_document`] and [`migrate::write_binary_document`] put it all into files.
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
 //!
@@ -158,6 +163,7 @@ pub mod envelope;
 mod error;
 pub mod json;
 mod limits;
+pub mod migrate;
 mod read;
 mod value;
 mod write;
