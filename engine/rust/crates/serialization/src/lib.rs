@@ -1,8 +1,8 @@
 //! `serialization` — writing reflected values to data and reading them back, for the Coreverse Engine.
 //!
-//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S3**: the format-neutral
-//! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2) and
-//! reading a reflected value from a [`Value`] (S3). The JSON (S4) and binary (S5) formats come next.
+//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S4**: the format-neutral
+//! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2), reading a
+//! reflected value from a [`Value`] (S3) and the JSON text format (S4). The binary format (S5) comes next.
 //!
 //! # What is here today
 //!
@@ -27,6 +27,10 @@
 //!   name or alias, missing fields are filled from their defaults, unknown fields are reported (or an error
 //!   in strict mode), numbers are range-checked, and the limits are checked before anything is built.
 //! * [`ReflectDecode`]: the reading counterpart of [`ReflectEncode`].
+//! * The [`json`] module: the JSON text format. A strict reader (RFC 8259, with line and column in the errors and
+//!   the [`Limits`] checked while reading) and a deterministic writer (pretty or compact) between text and
+//!   [`Value`], and [`json::write_document`] / [`json::read_document`] for whole files with a `format` and a
+//!   `version` header.
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
 //!
@@ -85,6 +89,29 @@
 //! assert_eq!(player, Player { name: "Ada".to_string(), level: 7 });
 //! ```
 //!
+//! To and from a JSON file:
+//!
+//! ```
+//! use reflection::{Reflect, TypeRegistry};
+//! use serialization::json::{self, JsonOptions};
+//!
+//! #[derive(Reflect, PartialEq, Debug)]
+//! struct Player {
+//!     name: String,
+//!     level: u32,
+//! }
+//!
+//! let registry = TypeRegistry::new();
+//! let player = Player { name: "Ada".to_string(), level: 7 };
+//!
+//! let text = json::write_document(&registry, &player, &JsonOptions::default()).unwrap();
+//! assert!(text.contains("\"format\": \"coreverse-data\""));
+//!
+//! let loaded = json::read_document::<Player>(&registry, &text, &JsonOptions::default()).unwrap();
+//! assert_eq!(loaded.value, player);
+//! assert!(loaded.report.is_clean());
+//! ```
+//!
 //! # Features
 //!
 //! * `math`: turns on `reflection/math` and the `math` crate, so the `math` types can be registered and
@@ -95,10 +122,12 @@
 //! The crate contains no `unsafe` code. Dropping a [`Value`] is recursive, so a very deeply nested one is
 //! only safe to build when its depth was limited with [`Limits`] first; readers do that.
 
+mod base64;
 mod decode;
 mod encode;
 pub mod envelope;
 mod error;
+pub mod json;
 mod limits;
 mod read;
 mod value;

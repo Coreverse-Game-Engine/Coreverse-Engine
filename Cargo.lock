@@ -1622,6 +1622,7 @@ dependencies = [
  "log-core",
  "math",
  "reflection",
+ "serde_json",
 ]
 
 [[package]]

@@ -579,6 +579,8 @@ impl Reader<'_> {
         item_info: &'static TypeInfo,
         len: Option<usize>,
     ) -> DeserializeResult<Vec<Box<dyn Reflect>>> {
+        let normalized = self.bytes_from_text(value, item_info)?;
+        let value: &Value = &normalized;
         match value {
             Value::Seq(items) => {
                 self.check_len(len, items.len())?;
@@ -599,6 +601,26 @@ impl Reader<'_> {
         }
     }
 
+    /// A string that holds the bytes of a list or an array of `u8` in Base64 (how the text formats write
+    /// bytes) as `Bytes`; any other value is borrowed unchanged.
+    fn bytes_from_text<'v>(
+        &self,
+        value: &'v Value,
+        item_info: &'static TypeInfo,
+    ) -> DeserializeResult<Cow<'v, Value>> {
+        if let Value::String(text) = value
+            && item_info.std_type_id() == TypeId::of::<u8>()
+        {
+            return match crate::base64::decode(text) {
+                Ok(bytes) => Ok(Cow::Owned(Value::Bytes(bytes))),
+                Err(err) => Err(self.fail(DeserializeError::other(format!(
+                    "invalid Base64: {err}"
+                )))),
+            };
+        }
+        Ok(Cow::Borrowed(value))
+    }
+
     fn check_len(&self, expected: Option<usize>, found: usize) -> DeserializeResult<()> {
         match expected {
             Some(expected) if expected != found => {
@@ -615,6 +637,8 @@ impl Reader<'_> {
         value: &Value,
     ) -> DeserializeResult<Box<dyn Reflect>> {
         let item_info = list.item().info();
+        let normalized = self.bytes_from_text(value, item_info)?;
+        let value: &Value = &normalized;
         if let Value::Bytes(bytes) = value
             && info.std_type_id() == TypeId::of::<Vec<u8>>()
         {
@@ -781,17 +805,22 @@ fn payload_of(data: &EnumData) -> Payload<'_> {
     }
 }
 
-/// The `Null` inside `Some(Null)` in the form `to_value` writes it.
+/// The `Null` inside `Some(Null)`, in the form `to_value` writes it (the variant `Some` with one `Null` item)
+/// and in the text form (`{"Some": null}`).
 fn tagged_some(value: &Value) -> Option<&Value> {
-    let Value::Enum(variant) = value else {
-        return None;
-    };
-    match &variant.data {
-        EnumData::Tuple(items)
-            if variant.variant == "Some" && items.len() == 1 && items[0].is_null() =>
-        {
-            Some(&items[0])
-        }
+    match value {
+        Value::Enum(variant) => match &variant.data {
+            EnumData::Tuple(items)
+                if variant.variant == "Some" && items.len() == 1 && items[0].is_null() =>
+            {
+                Some(&items[0])
+            }
+            _ => None,
+        },
+        Value::Struct(fields) => match fields.as_slice() {
+            [(name, inner)] if name.as_str() == "Some" && inner.is_null() => Some(inner),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -861,6 +890,13 @@ fn read_float(value: &Value) -> DeserializeResult<f64> {
     }
     if let Some(number) = value.as_u128() {
         return Ok(number as f64);
+    }
+    // How the text formats write `NaN` and the infinities.
+    match value.as_str() {
+        Some("NaN") => return Ok(f64::NAN),
+        Some("Infinity") => return Ok(f64::INFINITY),
+        Some("-Infinity") => return Ok(f64::NEG_INFINITY),
+        _ => {}
     }
     Err(DeserializeError::wrong_kind("number", value.kind()))
 }

@@ -2,16 +2,17 @@
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
 milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values, and **S3**, reading them) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+**S2**, writing reflected values, **S3**, reading them, and **S4**, the JSON text format) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
 and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
 reserved for S7).
 
-> **Verification status.** S1 and S2 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S3 was written in a
+> **Verification status.** S1 to S3 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S4 was written in a
 > sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
 > --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
 > --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
-> before merging. S3 changes no dependency and no `Cargo.lock`.
+> before merging. S4 adds `serde_json` as a dev-dependency (the cross-check in the tests); the `Cargo.lock` change was
+> made by hand.
 
 ## The pipeline
 
@@ -117,12 +118,59 @@ Known limits: a `Some` of a value that an enum with a variant called `Some` writ
 detected; `range` metadata is not applied yet (the optional clamp of D7 is later); a transient field of a tuple-like
 type cannot be read.
 
+## JSON text format (S4)
+
+The `serialization::json` module turns a `Value` into JSON text and back. It is the human-readable format: files that
+people read, diff and merge. Everything in it is written by this crate; `serde_json` is only a dev-dependency that the
+tests use to cross-check (D2: own writer and strict parser, no new dependency, exact control over 64-bit and 128-bit
+integers, key order, `NaN` and the limits).
+
+| Function | Purpose |
+|:---------|:--------|
+| `to_string`, `from_str`, `from_slice` | a `Value` to text and back; `from_slice` checks UTF-8 and every reader skips a BOM |
+| `to_document_string`, `from_document_str` | the document: `{"format": "coreverse-data", "version": 1, "data": ...}`; `Document { version, data }` |
+| `write_document`, `read_document::<T>` | a reflected value to a document and back (`to_value_with` / `from_value_with` plus the above); `Loaded<T>` has the `LoadReport` |
+| `write_tagged_document`, `read_tagged_document` | the same for files that hold values of different types (the data is an envelope with `$type`) |
+
+`JsonOptions` (`default()` is pretty with two spaces; `compact()`): `pretty`, `indent`, `limits`, `non_finite`
+(`Error`, or `AsStrings`: `"NaN"`, `"Infinity"`, `"-Infinity"`, which the typed reader reads back as floats),
+`duplicate_keys` (`Error`, or `Allow`) and `strict` (for `read_document`: unknown fields are an error).
+
+How a `Value` is written:
+
+| `Value` | JSON |
+|:--------|:-----|
+| `Null`, `Bool` | `null`, `true`, `false` |
+| `Int`, `UInt`, `Int128`, `UInt128` | an integer literal (other tools may lose digits above 2^53) |
+| `F32`, `F64` | the shortest decimal that reads back as the same float (`1.0`, `0.1`, `1e21`) |
+| `String` | a string; `"`, `\` and control characters are escaped, everything else stays UTF-8 |
+| `Bytes` | a string of padded Base64 (the typed reader reads a `Vec<u8>` or `[u8; N]` from it, and from an array of numbers) |
+| `Seq` | an array (an array of scalars stays on one line when pretty) |
+| `Struct` | an object, fields in order |
+| `Map` | an object when every key is a string, else an array of `[key, value]` pairs |
+| `Enum` | a unit variant is a string; `{"Variant": value}` for one field; `{"Variant": [..]}` for several; `{"Variant": {..}}` for named fields; `Some(None)` is `{"Some": null}` |
+
+JSON does not say which integer kind or float width a number has, and an object can be a struct or a map, so the reader
+gives plain `Value`s (`Int`, or `UInt`/`Int128`/`UInt128` when the number does not fit, `F64`, `Struct`, `String`) and the
+typed reader (S3) turns them into what the type needs. `parse(write(v)) == v` therefore holds for the text and for the
+typed value, not always for the raw `Value`.
+
+The reader follows RFC 8259 strictly: no comments, trailing commas, `NaN`, leading zeros, invalid escapes, lone
+surrogates or text after the value. Errors say the line and the column (`invalid JSON at line 2, column 4: ...`). The
+`Limits` are checked while reading (depth when a container opens, collection length after each item, string length
+after each string, number of values for the whole text), so a hostile file cannot make it recurse or allocate beyond
+them. Duplicate keys are an error by default.
+
+The writer is deterministic (S2 sorts unordered collections) and checks the limits first. S4 also changes the reader of
+S3 in three small places: floats are read from `"NaN"`/`"Infinity"`/`"-Infinity"`, a `Vec<u8>` or `[u8; N]` is read from
+a Base64 string, and `Some(None)` is also read from `{"Some": null}`.
+
 ## Decisions
 
 | | Decision |
 |:--|:--|
 | D1 | `Value` is the hub (see above). The price is a second copy of the data in memory; S8 measures it and decides whether the binary format also gets a direct, streaming writer. |
-| D2 | **Open:** the JSON format (S4) is planned with its own writer and a strict parser (no dependency, exact control over 64-bit integers, key order and `NaN`; the parser is security-sensitive code), with `serde_json` only as a dev-dependency to cross-check. The alternative is `serde_json` as the tokenizer. Decided before S4. |
+| D2 | Decided in S4: the JSON format has its own writer and a strict parser (no dependency, exact control over 64-bit integers, key order and `NaN`; the parser is security-sensitive code, so it has limits, a differential test against `serde_json` and, later, fuzz-style tests in S8). `serde_json` is only a dev-dependency. The alternative was `serde_json` as the tokenizer. |
 | D3 | Enums: a unit variant is a plain string in text, other variants are `{"Variant": data}`. `Option<T>` is `null` or the value; `Option<Option<T>>` falls back to the tagged form. |
 | D4 | `Box<T>` and `Arc<T>` are transparent: the inner value is written. |
 | D5 | No shared references or cycles in v1: a shared `Arc` is written once per use. Assets are referred to by `UuidId`. |
@@ -139,7 +187,7 @@ type cannot be read.
 | S1 | **Done.** Skeleton, `Value`, errors, `Limits`. |
 | S2 | **Done.** Writing: `Reflect` to `Value`; `ReflectEncode` type data and the built-in encoding of the standard opaque types; the type-tagged envelope; `Bytes` for `Vec<u8>`. |
 | S3 | **Done.** Reading: `Value` to `Reflect` guided by `TypeInfo`; `ReflectDecode` type data and the built-in decoding of the standard opaque types; aliases, defaults, `LoadReport`, limit checks before allocation. |
-| S4 | JSON text format: writer, strict parser, envelope with `format` and `version`. |
+| S4 | **Done.** JSON text format: writer, strict parser, Base64 bytes, document with `format` and `version`, reflect-level `write_document`/`read_document`. |
 | S5 | Binary format: magic and version, LEB128 integers, string table, checksum. |
 | S6 | Versioning and migrations on `Value`. |
 | S7 | VFS save/load and `CV-SERIAL-*` diagnostics. |

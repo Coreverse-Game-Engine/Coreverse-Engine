@@ -19,5 +19,8 @@ math = ["reflection/math", "dep:math"]
 # Reserved for S7 (`CV-SERIAL-*` diagnostics of the logging core); in S1 it only turns the dependencies on.
 logging = ["dep:log-core", "reflection/logging"]
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
