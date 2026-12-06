@@ -67,9 +67,11 @@ pub(crate) fn decode(text: &str) -> Result<Vec<u8>, Base64Error> {
     if !bytes.len().is_multiple_of(4) {
         return Err(Base64Error::Length);
     }
-    let chunk_count = bytes.len() / 4;
+    // The length is a multiple of four, so there is no remainder.
+    let (chunks, _) = bytes.as_chunks::<4>();
+    let chunk_count = chunks.len();
     let mut out = Vec::with_capacity(chunk_count * 3);
-    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (index, chunk) in chunks.iter().enumerate() {
         let last = index + 1 == chunk_count;
         let mut sextets = [0_u32; 4];
         let mut padding = 0;

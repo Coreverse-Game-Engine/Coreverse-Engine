@@ -52,13 +52,7 @@ fn player() -> Player {
         pos: (1.0, 2.5),
         tag: Some(7),
         scores: BTreeMap::from([("a".to_string(), 1), ("b".to_string(), 2)]),
-        by_level: BTreeMap::from([(
-            1,
-            Stats {
-                health: 1,
-                mana: 2,
-            },
-        )]),
+        by_level: BTreeMap::from([(1, Stats { health: 1, mana: 2 })]),
         shape: Shape::Rect { w: 1.5, h: 2.5 },
         blob: (0..=255).collect(),
         boxed: Box::new(9),
@@ -160,20 +154,8 @@ struct Collections {
 fn collections_round_trip_through_text() {
     let data = Collections {
         hash: HashMap::from([
-            (
-                "x".to_string(),
-                Stats {
-                    health: 1,
-                    mana: 2,
-                },
-            ),
-            (
-                "y".to_string(),
-                Stats {
-                    health: 3,
-                    mana: 4,
-                },
-            ),
+            ("x".to_string(), Stats { health: 1, mana: 2 }),
+            ("y".to_string(), Stats { health: 3, mana: 4 }),
         ]),
         array: [7, 8, 9],
         bytes: vec![0, 255, 1],
@@ -188,15 +170,7 @@ fn the_same_data_gives_the_same_text() {
     let make = |order: [&str; 3]| {
         let hash = order
             .iter()
-            .map(|key| {
-                (
-                    (*key).to_string(),
-                    Stats {
-                        health: 1,
-                        mana: 2,
-                    },
-                )
-            })
+            .map(|key| ((*key).to_string(), Stats { health: 1, mana: 2 }))
             .collect();
         Collections {
             hash,
@@ -318,8 +292,7 @@ fn text_that_people_write_by_hand_is_read() {
 fn errors_in_the_data_say_where() {
     let registry = TypeRegistry::new();
     let text = r#"{"format":"coreverse-data","version":1,"data":{"health":"full","mana":1}}"#;
-    let err =
-        json::read_document::<Stats>(&registry, text, &JsonOptions::default()).unwrap_err();
+    let err = json::read_document::<Stats>(&registry, text, &JsonOptions::default()).unwrap_err();
     assert_eq!(err.path(), Some("health"));
     assert!(matches!(
         err.without_path(),
@@ -465,11 +438,17 @@ fn the_reader_agrees_with_serde_json_on_what_is_json() {
 #[test]
 fn what_the_writer_writes_is_valid_json_with_the_same_content() {
     let value = Value::Struct(vec![
-        ("text".to_string(), Value::from("a\"b\\c\n\t\u{1f}é😀\u{7f}")),
+        (
+            "text".to_string(),
+            Value::from("a\"b\\c\n\t\u{1f}é😀\u{7f}"),
+        ),
         ("int".to_string(), Value::Int(-42)),
         ("big".to_string(), Value::UInt(u64::MAX)),
         ("float".to_string(), Value::F64(1.5e-7)),
-        ("list".to_string(), Value::from(vec![Value::Null, Value::Bool(true)])),
+        (
+            "list".to_string(),
+            Value::from(vec![Value::Null, Value::Bool(true)]),
+        ),
         ("bytes".to_string(), Value::Bytes(vec![0, 1, 2, 250])),
     ]);
     for options in [JsonOptions::default(), JsonOptions::compact()] {

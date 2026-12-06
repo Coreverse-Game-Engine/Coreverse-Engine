@@ -636,7 +636,11 @@ impl Parser<'_> {
 
     /// `message` and what is at the current position.
     fn found(&self, message: &str) -> DeserializeError {
-        match self.text.get(self.pos..).and_then(|rest| rest.chars().next()) {
+        match self
+            .text
+            .get(self.pos..)
+            .and_then(|rest| rest.chars().next())
+        {
             Some(ch) => self.error(&format!("{message}, found `{}`", ch.escape_debug())),
             None => self.error(&format!("{message}, found the end of the input")),
         }
@@ -1089,7 +1093,17 @@ mod tests {
     #[test]
     fn numbers_that_are_not_json_are_refused() {
         for text in [
-            "01", "+1", ".5", "1.", "1e", "1e+", "-", "--1", "0x10", "1e999", "1_000",
+            "01",
+            "+1",
+            ".5",
+            "1.",
+            "1e",
+            "1e+",
+            "-",
+            "--1",
+            "0x10",
+            "1e999",
+            "1_000",
             "340282366920938463463374607431768211456",
         ] {
             assert!(
@@ -1103,7 +1117,10 @@ mod tests {
     fn strings_are_unescaped() {
         assert_eq!(parse("\"abc\""), Value::from("abc"));
         assert_eq!(parse("\"a\\\"b\\\\c\\/d\""), Value::from("a\"b\\c/d"));
-        assert_eq!(parse("\"\\b\\f\\n\\r\\t\""), Value::from("\u{8}\u{c}\n\r\t"));
+        assert_eq!(
+            parse("\"\\b\\f\\n\\r\\t\""),
+            Value::from("\u{8}\u{c}\n\r\t")
+        );
         assert_eq!(parse("\"\\u00e9\\u00E9\""), Value::from("éé"));
         assert_eq!(parse("\"\\ud83d\\ude00\""), Value::from("😀"));
         assert_eq!(parse("\"é😀\""), Value::from("é😀"));
@@ -1153,9 +1170,28 @@ mod tests {
     #[test]
     fn malformed_text_is_refused() {
         for text in [
-            "", " ", "[1,]", "{\"a\":1,}", "[1 2]", "{\"a\"}", "{\"a\":}", "{a:1}", "{'a':1}",
-            "[1]x", "[1] [2]", "nul", "tru", "NaN", "Infinity", "[,1]", "[", "{\"a\":1",
-            "{\"a\" 1}", "[1,", "/* c */ 1", "// c\n1",
+            "",
+            " ",
+            "[1,]",
+            "{\"a\":1,}",
+            "[1 2]",
+            "{\"a\"}",
+            "{\"a\":}",
+            "{a:1}",
+            "{'a':1}",
+            "[1]x",
+            "[1] [2]",
+            "nul",
+            "tru",
+            "NaN",
+            "Infinity",
+            "[,1]",
+            "[",
+            "{\"a\":1",
+            "{\"a\" 1}",
+            "[1,",
+            "/* c */ 1",
+            "// c\n1",
         ] {
             assert!(
                 from_str(text, &JsonOptions::default()).is_err(),
@@ -1238,8 +1274,14 @@ mod tests {
         let value = Value::Struct(vec![
             ("name".to_string(), Value::from("Ada \"the\" \u{1} é")),
             ("pi".to_string(), Value::F64(std::f64::consts::PI)),
-            ("list".to_string(), Value::from(vec![Value::Int(-1), Value::Null])),
-            ("deep".to_string(), Value::Struct(vec![("x".to_string(), Value::Bool(false))])),
+            (
+                "list".to_string(),
+                Value::from(vec![Value::Int(-1), Value::Null]),
+            ),
+            (
+                "deep".to_string(),
+                Value::Struct(vec![("x".to_string(), Value::Bool(false))]),
+            ),
         ]);
         for options in [JsonOptions::compact(), JsonOptions::default()] {
             let text = to_string(&value, &options).unwrap();

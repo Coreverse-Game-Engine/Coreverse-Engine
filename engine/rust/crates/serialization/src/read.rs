@@ -613,9 +613,9 @@ impl Reader<'_> {
         {
             return match crate::base64::decode(text) {
                 Ok(bytes) => Ok(Cow::Owned(Value::Bytes(bytes))),
-                Err(err) => Err(self.fail(DeserializeError::other(format!(
-                    "invalid Base64: {err}"
-                )))),
+                Err(err) => {
+                    Err(self.fail(DeserializeError::other(format!("invalid Base64: {err}"))))
+                }
             };
         }
         Ok(Cow::Borrowed(value))
