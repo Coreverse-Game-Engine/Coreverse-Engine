@@ -7,6 +7,12 @@ Each Slang module becomes ONE SPIR-V module holding all of its entry points (com
 -fvk-use-entrypoint-name, so the entry points keep their Slang names: vertexMain, fragmentMain).
 The renderer picks them by name (GraphicsPipelineDesc::vertex/fragment, see BuiltinShaders.hpp).
 
+A module may be linked from several Slang files ("link": [...]): the main file declares an `extern`
+type and a variant file exports the implementation (Slang link-time specialization). The variants
+are first compiled to .slang-module files in the temporary directory, then linked with the main
+file. This is how textured_mesh (material_bound.slang) and textured_mesh_bindless
+(material_bindless.slang) share one textured_core.slang.
+
 Needs the pinned Slang compiler (slang-version.json) and python3. slangc is looked up in this
 order: --slangc, $SLANGC, <repo>/.tools/slang/<version>/ (see devkit/scripts/get_slangc.py),
 PATH. Pass --download to fetch the pinned build when it is not found. A slangc whose version
@@ -61,7 +67,8 @@ MODULES = [
     },
     {
         "name": "textured_mesh",
-        "source": "textured_mesh.slang",
+        "source": "textured_core.slang",
+        "link": ["material_bound.slang"],
         "entries": [("vertexMain", "vertex"), ("fragmentMain", "fragment")],
         "array": "kTexturedMesh",
         "accessor": "TexturedMeshShader",
@@ -69,11 +76,38 @@ MODULES = [
         "entry_constants": {"kTexturedMeshVertexEntry": "vertexMain", "kTexturedMeshFragmentEntry": "fragmentMain"},
         "reflection_array": "kTexturedMeshReflection",
     },
+    {
+        "name": "textured_mesh_bindless",
+        "source": "textured_core.slang",
+        "link": ["material_bindless.slang"],
+        # Runtime descriptor arrays are core in Vulkan 1.2 / SPIR-V 1.5; with 1.3 Slang would emit the
+        # SPV_EXT_descriptor_indexing extension instead, which the device would then have to list.
+        "profile": "spirv_1_5",
+        "entries": [("vertexMain", "vertex"), ("fragmentMain", "fragment")],
+        "array": "kTexturedMeshBindless",
+        "accessor": "TexturedMeshBindlessShader",
+        "name_constant": "kTexturedMeshBindlessShaderName",
+        "entry_constants": {
+            "kTexturedMeshBindlessVertexEntry": "vertexMain",
+            "kTexturedMeshBindlessFragmentEntry": "fragmentMain",
+        },
+        "reflection_array": "kTexturedMeshBindlessReflection",
+    },
 ]
 
 # -matrix-layout-column-major: cv-math matrices are column-major; with this flag `mul(M, v)`
 # in Slang equals GLSL's `M * v` on the same memory (see the comment in colored_mesh.slang).
-COMMON_FLAGS = ["-target", "spirv", "-profile", "spirv_1_3", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
+DEFAULT_PROFILE = "spirv_1_3"
+COMMON_FLAGS = ["-target", "spirv", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
+
+# slangc notes that its .slang-module files are not versioned across releases whenever it writes
+# one. We only ever read them back in the same run, with the same (pinned) compiler: not a problem.
+IGNORED_DIAGNOSTICS = ("E00088",)
+
+
+def meaningful_stderr(text: str) -> str:
+    lines = [line for line in text.splitlines() if line.strip() and not any(code in line for code in IGNORED_DIAGNOSTICS)]
+    return "\n".join(lines)
 
 
 def exe_name() -> str:
@@ -117,15 +151,30 @@ def entry_args(module: dict) -> list[str]:
     return args
 
 
+def run_slangc(cmd: list[str], source: Path) -> None:
+    # Run inside the shaders directory with the sources named relative to it: a precompiled
+    # .slang-module remembers the path of the files it imports, and finds them again from here.
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False, cwd=HERE)
+    if result.returncode != 0 or meaningful_stderr(result.stderr):
+        sys.exit(f"error: slangc failed for {source.name}\n{result.stdout}{result.stderr}")
+
+
 def compile_module(slangc: str, module: dict, out: Path, reflection: Path | None = None) -> None:
     source = HERE / module["source"]
-    cmd = [slangc, str(source), *COMMON_FLAGS, *entry_args(module)]
+    include = ["-I", "."]
+    # Variant files (link-time specialization) become modules of their own first.
+    linked: list[str] = []
+    for variant in module.get("link", []):
+        variant_source = HERE / variant
+        compiled = out.parent / f"{module['name']}.{Path(variant).stem}.slang-module"
+        run_slangc([slangc, variant, *include, "-o", str(compiled)], variant_source)
+        linked.append(str(compiled))
+    cmd = [slangc, module["source"], *linked, *include, *COMMON_FLAGS, "-profile", module.get("profile", DEFAULT_PROFILE)]
+    cmd += entry_args(module)
     if reflection is not None:
         cmd += ["-reflection-json", str(reflection)]
     cmd += ["-o", str(out)]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if result.returncode != 0 or result.stderr.strip():
-        sys.exit(f"error: slangc failed for {source.name}\n{result.stdout}{result.stderr}")
+    run_slangc(cmd, source)
 
 
 # Keys the renderer never reads, dropped from the embedded copy to keep BuiltinShaders.cpp small.

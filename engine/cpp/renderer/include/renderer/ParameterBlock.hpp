@@ -37,7 +37,10 @@ inline constexpr std::size_t kWholeBuffer = ~std::size_t{0};
 /// is always safe.
 ///
 /// Every binding of the layout must be written before the block is bound; binding a half-written
-/// block is reported as an error instead of being left to the GPU.
+/// block is reported as an error instead of being left to the GPU. (A block of an updateAfterBind
+/// layout - BindlessTable's - is the exception: its bindings are partially bound by design, so it
+/// may be bound with any number of elements written, and elements may be rewritten at any time as
+/// long as the GPU is not reading the one being written. Only BindlessTable should do that.)
 class ParameterBlock
 {
 public:
@@ -64,17 +67,24 @@ public:
     /// Points a UniformBuffer binding at `size` bytes of `buffer` starting at `offset`
     /// (kWholeBuffer = to the end). The buffer needs BufferUsage::UniformBuffer; `offset` must be a
     /// multiple of RenderDevice::GetUniformBufferAlignment() and the range at most
-    /// RenderDevice::GetMaxUniformBufferRange().
+    /// RenderDevice::GetMaxUniformBufferRange(). `arrayElement` selects the element of an array
+    /// binding (DescriptorBindingDesc::count > 1); it must be 0 for a plain binding.
     [[nodiscard]] std::expected<void, RenderError> SetBuffer(
-        std::uint32_t binding, const Buffer& buffer, std::size_t offset = 0, std::size_t size = kWholeBuffer
+        std::uint32_t binding,
+        const Buffer& buffer,
+        std::size_t offset = 0,
+        std::size_t size = kWholeBuffer,
+        std::uint32_t arrayElement = 0
     ) noexcept;
 
-    /// Points a SampledImage binding at `image` (needs ImageUsage::Sampled; read in its resting
-    /// layout, so it must not be in the middle of an upload).
-    [[nodiscard]] std::expected<void, RenderError> SetTexture(std::uint32_t binding, const Image& image) noexcept;
+    /// Points a SampledImage binding (element `arrayElement` of it) at `image` (needs
+    /// ImageUsage::Sampled; read in its resting layout, so it must not be in the middle of an upload).
+    [[nodiscard]] std::expected<void, RenderError>
+    SetTexture(std::uint32_t binding, const Image& image, std::uint32_t arrayElement = 0) noexcept;
 
-    /// Points a Sampler binding at `sampler`.
-    [[nodiscard]] std::expected<void, RenderError> SetSampler(std::uint32_t binding, const Sampler& sampler) noexcept;
+    /// Points a Sampler binding (element `arrayElement` of it) at `sampler`.
+    [[nodiscard]] std::expected<void, RenderError>
+    SetSampler(std::uint32_t binding, const Sampler& sampler, std::uint32_t arrayElement = 0) noexcept;
 
     /// Backend-owned opaque handle; same contract as Buffer::GetNativeHandle().
     [[nodiscard]] void* GetNativeHandle() const noexcept

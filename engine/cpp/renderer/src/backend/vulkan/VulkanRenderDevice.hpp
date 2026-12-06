@@ -128,6 +128,11 @@ public:
     [[nodiscard]] std::expected<ParameterBlock, RenderError>
     CreateParameterBlock(const ParameterLayout& layout) noexcept override;
 
+    [[nodiscard]] BindlessCapabilities GetBindlessCapabilities() const noexcept override
+    {
+        return m_bindless;
+    }
+
     [[nodiscard]] std::size_t GetUniformBufferAlignment() const noexcept override
     {
         return m_uniformBufferAlignment;
@@ -199,12 +204,19 @@ protected:
         void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
     ) noexcept override;
     std::expected<void, RenderError> UpdateParameterBlockBuffer(
-        void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+        void* blockHandle,
+        std::uint32_t binding,
+        std::uint32_t arrayElement,
+        const Buffer& buffer,
+        std::size_t offset,
+        std::size_t size
     ) noexcept override;
-    std::expected<void, RenderError>
-    UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept override;
-    std::expected<void, RenderError>
-    UpdateParameterBlockSampler(void* blockHandle, std::uint32_t binding, const Sampler& sampler) noexcept override;
+    std::expected<void, RenderError> UpdateParameterBlockImage(
+        void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Image& image
+    ) noexcept override;
+    std::expected<void, RenderError> UpdateParameterBlockSampler(
+        void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Sampler& sampler
+    ) noexcept override;
     std::expected<void, RenderError>
     WriteBufferData(void* bufferHandle, const void* data, std::size_t size, std::size_t offset) noexcept override;
     std::expected<void, RenderError>
@@ -318,6 +330,9 @@ private:
     std::size_t m_uniformBufferAlignment = 256;
     std::size_t m_maxUniformBufferRange = 16384;
     std::uint32_t m_maxBoundDescriptorSets = 4;
+
+    /// Bindless (descriptor indexing) support, decided in CreateLogicalDeviceAndQueues().
+    BindlessCapabilities m_bindless{};
 
     /// Pools of the long-lived ParameterBlocks (CreateParameterBlock()); destroyed in Shutdown().
     DescriptorPoolSet m_descriptorPools{{}, 0, true};

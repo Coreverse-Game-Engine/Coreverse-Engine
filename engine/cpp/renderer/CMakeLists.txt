@@ -24,6 +24,7 @@ add_library(renderer STATIC
         src/ParameterBlock.cpp
         src/ShaderReflection.cpp
         src/UniformRing.cpp
+        src/BindlessTable.cpp
         src/GraphicsPipeline.cpp
         src/BuiltinShaders.cpp
         src/ShaderModule.cpp

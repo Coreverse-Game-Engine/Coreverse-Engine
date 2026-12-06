@@ -29,6 +29,12 @@ const char* TypeName(DescriptorType type) noexcept
     return "an unknown descriptor";
 }
 
+std::string ElementMessage(const char* setter, std::uint32_t binding, std::uint32_t element, std::uint32_t count)
+{
+    return std::string(setter) + "(): array element " + std::to_string(element) + " is out of range, binding " +
+           std::to_string(binding) + " holds " + std::to_string(count) + " descriptor" + (count == 1 ? "" : "s");
+}
+
 } // namespace
 
 ParameterBlock::~ParameterBlock()
@@ -68,8 +74,9 @@ void ParameterBlock::Release() noexcept
     m_desc = {};
 }
 
-std::expected<void, RenderError>
-ParameterBlock::SetBuffer(std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size) noexcept
+std::expected<void, RenderError> ParameterBlock::SetBuffer(
+    std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size, std::uint32_t arrayElement
+) noexcept
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return Invalid("SetBuffer() called on an invalid ParameterBlock");
@@ -81,6 +88,9 @@ ParameterBlock::SetBuffer(std::uint32_t binding, const Buffer& buffer, std::size
     if (slot->type != DescriptorType::UniformBuffer) {
         return Invalid("SetBuffer(): binding " + std::to_string(binding) + " is " + TypeName(slot->type));
     }
+    if (arrayElement >= slot->count) {
+        return Invalid(ElementMessage("SetBuffer", binding, arrayElement, slot->count));
+    }
     if (!buffer.IsValid() || RenderDevice::DeviceOf(buffer) != m_device) {
         return Invalid("SetBuffer() needs a valid Buffer created by the same device");
     }
@@ -91,10 +101,11 @@ ParameterBlock::SetBuffer(std::uint32_t binding, const Buffer& buffer, std::size
     if (range == 0 || range > buffer.GetSize() - offset) {
         return Invalid("SetBuffer(): the range is empty or does not fit into the buffer");
     }
-    return m_device->UpdateParameterBlockBuffer(m_nativeHandle, binding, buffer, offset, range);
+    return m_device->UpdateParameterBlockBuffer(m_nativeHandle, binding, arrayElement, buffer, offset, range);
 }
 
-std::expected<void, RenderError> ParameterBlock::SetTexture(std::uint32_t binding, const Image& image) noexcept
+std::expected<void, RenderError>
+ParameterBlock::SetTexture(std::uint32_t binding, const Image& image, std::uint32_t arrayElement) noexcept
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return Invalid("SetTexture() called on an invalid ParameterBlock");
@@ -106,13 +117,17 @@ std::expected<void, RenderError> ParameterBlock::SetTexture(std::uint32_t bindin
     if (slot->type != DescriptorType::SampledImage) {
         return Invalid("SetTexture(): binding " + std::to_string(binding) + " is " + TypeName(slot->type));
     }
+    if (arrayElement >= slot->count) {
+        return Invalid(ElementMessage("SetTexture", binding, arrayElement, slot->count));
+    }
     if (!image.IsValid() || RenderDevice::DeviceOf(image) != m_device) {
         return Invalid("SetTexture() needs a valid Image created by the same device");
     }
-    return m_device->UpdateParameterBlockImage(m_nativeHandle, binding, image);
+    return m_device->UpdateParameterBlockImage(m_nativeHandle, binding, arrayElement, image);
 }
 
-std::expected<void, RenderError> ParameterBlock::SetSampler(std::uint32_t binding, const Sampler& sampler) noexcept
+std::expected<void, RenderError>
+ParameterBlock::SetSampler(std::uint32_t binding, const Sampler& sampler, std::uint32_t arrayElement) noexcept
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return Invalid("SetSampler() called on an invalid ParameterBlock");
@@ -124,10 +139,13 @@ std::expected<void, RenderError> ParameterBlock::SetSampler(std::uint32_t bindin
     if (slot->type != DescriptorType::Sampler) {
         return Invalid("SetSampler(): binding " + std::to_string(binding) + " is " + TypeName(slot->type));
     }
+    if (arrayElement >= slot->count) {
+        return Invalid(ElementMessage("SetSampler", binding, arrayElement, slot->count));
+    }
     if (!sampler.IsValid() || RenderDevice::DeviceOf(sampler) != m_device) {
         return Invalid("SetSampler() needs a valid Sampler created by the same device");
     }
-    return m_device->UpdateParameterBlockSampler(m_nativeHandle, binding, sampler);
+    return m_device->UpdateParameterBlockSampler(m_nativeHandle, binding, arrayElement, sampler);
 }
 
 } // namespace renderer

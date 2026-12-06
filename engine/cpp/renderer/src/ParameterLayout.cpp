@@ -18,7 +18,7 @@ const DescriptorBindingDesc* ParameterLayoutDesc::Find(std::uint32_t binding) co
 
 bool ParameterLayoutDesc::IsCompatibleWith(const ParameterLayoutDesc& other) const noexcept
 {
-    if (bindings.size() != other.bindings.size()) {
+    if (updateAfterBind != other.updateAfterBind || bindings.size() != other.bindings.size()) {
         return false;
     }
     return std::ranges::all_of(bindings, [&other](const DescriptorBindingDesc& entry) {

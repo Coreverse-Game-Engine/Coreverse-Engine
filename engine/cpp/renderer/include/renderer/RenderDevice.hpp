@@ -7,6 +7,7 @@
 #include <span>
 #include <string_view>
 
+#include "renderer/BindlessCapabilities.hpp"
 #include "renderer/Buffer.hpp"
 #include "renderer/CommandBuffer.hpp"
 #include "renderer/FrameSync.hpp"
@@ -235,6 +236,12 @@ public:
     [[nodiscard]] virtual std::expected<ParameterBlock, RenderError>
     CreateParameterBlock(const ParameterLayout& layout) noexcept = 0;
 
+    /// What the device offers for bindless descriptor tables (BindlessTable): see BindlessCapabilities.
+    /// Fixed after device creation. Setting the environment variable CV_RENDERER_NO_BINDLESS to "1" before
+    /// the device is created makes it report no support, to exercise the
+    /// fallback path on hardware that has the feature.
+    [[nodiscard]] virtual BindlessCapabilities GetBindlessCapabilities() const noexcept = 0;
+
     /// `minUniformBufferOffsetAlignment` of the device: the granularity of the byte offsets a
     /// uniform buffer binding may start at. UniformRing aligns its allocations to it.
     [[nodiscard]] virtual std::size_t GetUniformBufferAlignment() const noexcept = 0;
@@ -434,12 +441,19 @@ protected:
         void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
     ) noexcept = 0;
     virtual std::expected<void, RenderError> UpdateParameterBlockBuffer(
-        void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+        void* blockHandle,
+        std::uint32_t binding,
+        std::uint32_t arrayElement,
+        const Buffer& buffer,
+        std::size_t offset,
+        std::size_t size
     ) noexcept = 0;
-    virtual std::expected<void, RenderError>
-    UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept = 0;
-    virtual std::expected<void, RenderError>
-    UpdateParameterBlockSampler(void* blockHandle, std::uint32_t binding, const Sampler& sampler) noexcept = 0;
+    virtual std::expected<void, RenderError> UpdateParameterBlockImage(
+        void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Image& image
+    ) noexcept = 0;
+    virtual std::expected<void, RenderError> UpdateParameterBlockSampler(
+        void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Sampler& sampler
+    ) noexcept = 0;
 
     /// Backs Buffer::Write() (bounds are already checked there).
     virtual std::expected<void, RenderError>

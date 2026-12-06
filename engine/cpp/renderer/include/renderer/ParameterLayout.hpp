@@ -39,14 +39,23 @@ struct DescriptorBindingDesc {
     std::uint32_t binding = 0; ///< `[[vk::binding(N, set)]]` / the register Slang assigned.
     DescriptorType type = DescriptorType::UniformBuffer;
     ShaderStages stages = ShaderStages::Vertex | ShaderStages::Fragment;
+
     /// Name of the shader parameter, for diagnostics only; it does not take part in comparisons.
     std::string name;
+
+    /// Number of descriptors in the binding: 1 for a plain resource, N for a fixed array
+    /// (`SamplerState samplers[16]`). 0 appears only in what ParseShaderReflection() returns and
+    /// means an *unsized* array (`Texture2D textures[]`) whose length the shader leaves open; such a
+    /// description cannot create a ParameterLayout until the length is filled in (BindlessTable does
+    /// that). Arrays of more than one descriptor need the bindless path for any real size: sets from
+    /// ordinary ParameterBlock pools hold at most a few hundred descriptors per type.
+    std::uint32_t count = 1;
 };
 
 /// True if the two bindings are interchangeable for pipeline compatibility (everything but the name).
 [[nodiscard]] constexpr bool SameBinding(const DescriptorBindingDesc& lhs, const DescriptorBindingDesc& rhs) noexcept
 {
-    return lhs.binding == rhs.binding && lhs.type == rhs.type && lhs.stages == rhs.stages;
+    return lhs.binding == rhs.binding && lhs.type == rhs.type && lhs.stages == rhs.stages && lhs.count == rhs.count;
 }
 
 /// The shape of one descriptor set - what one Slang `ParameterBlock<T>` turns into. Backend-agnostic
@@ -55,11 +64,20 @@ struct DescriptorBindingDesc {
 struct ParameterLayoutDesc {
     std::vector<DescriptorBindingDesc> bindings;
 
+    /// Create the set "update after bind": its descriptors may be rewritten while command buffers that
+    /// use the set are still executing, as long as the GPU does not access the element being
+    /// written, and elements nobody wrote may stay unwritten if no shader reads them (every binding
+    /// becomes partially bound). This is what a bindless table needs. Requires
+    /// RenderDevice::GetBindlessCapabilities().supported; creating the layout reports Unsupported
+    /// otherwise. Blocks of such a layout are never taken from per-frame pools.
+    bool updateAfterBind = false;
+
     /// The binding numbered `binding`, or nullptr.
     [[nodiscard]] const DescriptorBindingDesc* Find(std::uint32_t binding) const noexcept;
 
     /// True if a ParameterBlock built from `other` can be bound where this layout is expected:
-    /// same bindings with the same types and stages, names ignored, order ignored.
+    /// same bindings with the same types, stages and descriptor counts and the same updateAfterBind
+    /// setting; names ignored, order ignored.
     [[nodiscard]] bool IsCompatibleWith(const ParameterLayoutDesc& other) const noexcept;
 };
 

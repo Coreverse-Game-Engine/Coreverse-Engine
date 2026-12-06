@@ -83,6 +83,52 @@ struct TexturedMeshFrameParams {
 };
 static_assert(sizeof(TexturedMeshFrameParams) == 80, "TexturedMeshFrameParams mirrors a std140 struct");
 
+/// The "bindless" variant of the textured mesh shader (renderer milestone M6): the same shading code
+/// (textured_core.slang) linked with material_bindless.slang instead of material_bound.slang. Needs a
+/// device with descriptor indexing (RenderDevice::GetBindlessCapabilities().supported); a device
+/// without it uses TexturedMeshShader() and draws the same picture. Its descriptor sets, as
+/// reflection reports them (FindBuiltinReflection(kTexturedMeshBindlessShaderName)):
+///  * set 0, `frame`: identical to the bound variant (TexturedMeshFrameParams);
+///  * set 1, `material`: ParameterBlock<Material> - ONE uniform buffer holding a
+///    TexturedMeshBindlessMaterial (the texture and sampler indices);
+///  * set 2, `bindless`: the global tables - a fixed array of kBindlessSamplerCapacity samplers and an
+///    unsized texture array, backed by a BindlessTable (renderer/BindlessTable.hpp);
+///  * push constants: one mat4, the model matrix, as in the bound variant.
+/// Vertex layout is TexturedVertex, exactly as for TexturedMeshShader().
+[[nodiscard]] std::span<const std::uint32_t> TexturedMeshBindlessShader() noexcept;
+
+inline constexpr std::string_view kTexturedMeshBindlessShaderName = "textured_mesh_bindless";
+inline constexpr std::string_view kTexturedMeshBindlessVertexEntry = "vertexMain";
+inline constexpr std::string_view kTexturedMeshBindlessFragmentEntry = "fragmentMain";
+
+/// The name of the textured mesh shader that fits the device: the bindless variant when `bindless`
+/// is set (RenderDevice::GetBindlessCapabilities().supported), the M5 bound variant otherwise.
+/// Pipelines built from either have different descriptor sets; see the two variants' comments.
+[[nodiscard]] constexpr std::string_view TexturedMeshShaderName(bool bindless) noexcept
+{
+    return bindless ? kTexturedMeshBindlessShaderName : kTexturedMeshShaderName;
+}
+
+/// C++ mirror of the bindless variant's `Material` uniform struct (set 1): indices into the global
+/// tables. Hand out the indices with BindlessTable::RegisterTexture()/RegisterSampler() and write
+/// them with their handle's `index`. Checked against the shader's reflection by
+/// tests/cpp/parameter_layout_test.cpp.
+struct alignas(16) TexturedMeshBindlessMaterial {
+    std::uint32_t albedoTexture;
+    std::uint32_t albedoSampler;
+};
+// std140 rounds a uniform struct up to 16 bytes, and the shader's block (reflection: 16) is what a
+// uniform buffer binding covers, so the mirror is padded to the same size.
+static_assert(sizeof(TexturedMeshBindlessMaterial) == 16, "TexturedMeshBindlessMaterial mirrors a std140 struct");
+
+/// Length of the bindless variant's sampler array (`SamplerState samplers[16]` in
+/// material_bindless.slang). A BindlessTable built from that shader's reflection has exactly this
+/// many sampler slots; the texture array's length is chosen at BindlessTable creation.
+inline constexpr std::uint32_t kBindlessSamplerCapacity = 16;
+
+/// Descriptor set of the bindless variant that holds the global tables.
+inline constexpr std::uint32_t kTexturedMeshBindlessTableSet = 2;
+
 /// Binding numbers of the textured mesh shader's material block (set 1), as Slang assigned them.
 /// Code that has the reflection should look them up by name instead; these exist for code that
 /// builds a layout by hand, and the layout test keeps them honest.

@@ -9,7 +9,13 @@
 //   * a block that mixes data and resources gets the implicit uniform buffer on its own binding and
 //     the resources behind it (Slang numbers them; the renderer never hard-codes binding numbers);
 //   * unsupported or malformed reflection is rejected with a message naming the problem;
-//   * ParameterLayoutDesc compatibility ignores names and order but not type, stage or binding.
+//   * ParameterLayoutDesc compatibility ignores names and order but not type, stage, binding,
+//     descriptor count or the update-after-bind setting;
+//   * (M6) the bindless variant's reflection: set 1 is a uniform buffer mirrored by
+//     TexturedMeshBindlessMaterial, set 2 holds a fixed sampler array (kBindlessSamplerCapacity) and an
+//     unsized texture array (count 0), array reflection that cannot be bound is rejected, and the
+//     bound and bindless variants of the shader agree on everything they share (frame block, push
+//     constants) - they are the same shading code.
 
 #include <cstddef>
 #include <cstdio>
@@ -147,6 +153,110 @@ void TestTexturedMeshReflection()
     Check(model != nullptr && model->offset == 0 && model->size == 64, "push constant 'model' is a mat4 at offset 0");
 }
 
+void TestBoundVariantHasNoArrays()
+{
+    const auto parsed =
+        renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshShaderName));
+    if (!parsed) {
+        return; // reported by TestTexturedMeshReflection()
+    }
+    for (const renderer::ParameterBlockReflection& block : parsed->blocks) {
+        for (const renderer::DescriptorBindingDesc& binding : block.layout.bindings) {
+            Check(binding.count == 1, "every binding of the bound variant is a plain (count 1) descriptor");
+        }
+        Check(!block.layout.updateAfterBind, "reflection never asks for update-after-bind by itself");
+    }
+}
+
+void TestBindlessVariantReflection()
+{
+    const auto bound =
+        renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshShaderName));
+    const auto bindless =
+        renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshBindlessShaderName));
+    if (!bound || !bindless) {
+        std::fprintf(stderr, "FAIL: a built-in textured mesh reflection does not parse\n");
+        ++g_failures;
+        return;
+    }
+    Check(bindless->blocks.size() == 3, "the bindless variant has three parameter blocks");
+    const renderer::ParameterBlockReflection* frame = bindless->FindBlockBySet(renderer::kTexturedMeshFrameSet);
+    const renderer::ParameterBlockReflection* material = bindless->FindBlockBySet(renderer::kTexturedMeshMaterialSet);
+    const renderer::ParameterBlockReflection* tables =
+        bindless->FindBlockBySet(renderer::kTexturedMeshBindlessTableSet);
+    Check(frame != nullptr && material != nullptr && tables != nullptr, "sets 0, 1 and 2 exist");
+    if (frame == nullptr || material == nullptr || tables == nullptr) {
+        return;
+    }
+    Check(
+        tables->name == "bindless" && material->name == "material" && frame->name == "frame",
+        "the blocks keep their shader names"
+    );
+
+    // The shading code is shared: the frame block and the push constants are the bound variant's.
+    const renderer::ParameterBlockReflection* boundFrame = bound->FindBlockBySet(renderer::kTexturedMeshFrameSet);
+    Check(
+        boundFrame != nullptr && frame->layout.IsCompatibleWith(boundFrame->layout),
+        "the frame block is identical in both variants"
+    );
+    Check(
+        boundFrame != nullptr && frame->uniformData.size == boundFrame->uniformData.size &&
+            frame->uniformData.size == sizeof(renderer::TexturedMeshFrameParams),
+        "the frame uniform struct is identical in both variants"
+    );
+    Check(
+        bindless->hasPushConstants && bindless->pushConstants.size == renderer::kTexturedMeshPushConstantSize,
+        "the push constants are the bound variant's"
+    );
+
+    // set 1: two indices, mirrored by TexturedMeshBindlessMaterial.
+    Check(
+        material->hasUniformData && material->layout.bindings.size() == 1, "the bindless material is one uniform buffer"
+    );
+    Check(
+        material->uniformData.size == sizeof(renderer::TexturedMeshBindlessMaterial),
+        "its size equals sizeof(TexturedMeshBindlessMaterial)"
+    );
+    const renderer::StructField* albedoTexture = material->uniformData.FindField("albedoTexture");
+    const renderer::StructField* albedoSampler = material->uniformData.FindField("albedoSampler");
+    Check(albedoTexture != nullptr && albedoSampler != nullptr, "the material has albedoTexture and albedoSampler");
+    if (albedoTexture != nullptr && albedoSampler != nullptr) {
+        Check(
+            albedoTexture->offset == offsetof(renderer::TexturedMeshBindlessMaterial, albedoTexture) &&
+                albedoTexture->size == sizeof(std::uint32_t),
+            "albedoTexture offset/size match the C++ struct"
+        );
+        Check(
+            albedoSampler->offset == offsetof(renderer::TexturedMeshBindlessMaterial, albedoSampler) &&
+                albedoSampler->size == sizeof(std::uint32_t),
+            "albedoSampler offset/size match the C++ struct"
+        );
+    }
+
+    // set 2: a fixed sampler array and an unsized texture array, no ordinary data.
+    Check(!tables->hasUniformData && tables->layout.bindings.size() == 2, "the table block is two descriptor arrays");
+    const renderer::DescriptorBindingDesc* samplers = nullptr;
+    const renderer::DescriptorBindingDesc* textures = nullptr;
+    for (const renderer::DescriptorBindingDesc& binding : tables->layout.bindings) {
+        (binding.type == renderer::DescriptorType::Sampler ? samplers : textures) = &binding;
+    }
+    Check(samplers != nullptr && samplers->type == renderer::DescriptorType::Sampler, "the table has a sampler array");
+    Check(
+        textures != nullptr && textures->type == renderer::DescriptorType::SampledImage, "the table has a texture array"
+    );
+    if (samplers != nullptr && textures != nullptr) {
+        Check(
+            samplers->count == renderer::kBindlessSamplerCapacity, "the sampler array is kBindlessSamplerCapacity long"
+        );
+        Check(textures->count == 0, "the texture array is unsized (count 0)");
+        Check(samplers->binding != textures->binding, "the arrays sit on different bindings");
+        Check(
+            samplers->name == "bindless.samplers" && textures->name == "bindless.textures",
+            "the array bindings are named after their members"
+        );
+    }
+}
+
 void TestColoredMeshReflection()
 {
     const auto parsed =
@@ -236,6 +346,42 @@ void TestRejections()
         "share descriptor set",
         "two blocks on one set"
     );
+    // Arrays (M6): only arrays of samplers / Texture2D are descriptor arrays.
+    constexpr std::string_view kArrayPrefix =
+        R"json({"parameters":[{"name":"b","binding":{"kind":"subElementRegisterSpace","index":0},"type":{"kind":"parameterBlock","containerVarLayout":{"bindings":[{"kind":"subElementRegisterSpace"}]},"elementType":{"kind":"struct","fields":[{"name":"arr","binding":{"kind":"descriptorTableSlot","index":0},"type":)json";
+    constexpr std::string_view kArraySuffix = R"json(}]}}}]})json";
+    Rejects(
+        std::string(kArrayPrefix) +
+            R"json({"kind":"array","elementCount":4,"elementType":{"kind":"constantBuffer"}})json" +
+            std::string(kArraySuffix),
+        "array of constant buffers",
+        "an array of constant buffers"
+    );
+    Rejects(
+        std::string(kArrayPrefix) +
+            R"json({"kind":"array","elementCount":4,"elementType":{"kind":"resource","baseShape":"texture3D"}})json" +
+            std::string(kArraySuffix),
+        "b.arr",
+        "an array of Texture3D"
+    );
+    Rejects(
+        std::string(kArrayPrefix) + R"json({"kind":"array","elementType":{"kind":"samplerState"}})json" +
+            std::string(kArraySuffix),
+        "not described",
+        "an array without an element count"
+    );
+    {
+        const auto ok = renderer::ParseShaderReflection(
+            std::string(kArrayPrefix) +
+            R"json({"kind":"array","elementCount":0,"elementType":{"kind":"resource","baseShape":"texture2D"}})json" +
+            std::string(kArraySuffix)
+        );
+        Check(
+            ok && ok->blocks.size() == 1 && ok->blocks[0].layout.bindings.size() == 1 &&
+                ok->blocks[0].layout.bindings[0].count == 0,
+            "an unsized Texture2D array parses to count 0"
+        );
+    }
     // JSON details: nesting limit and a stray comma.
     Rejects(std::string(200, '['), "deeply", "excessive nesting");
     Rejects(R"json({"parameters":[],})json", "key", "a trailing comma");
@@ -278,6 +424,16 @@ void TestCompatibility()
     shorter.bindings.pop_back();
     Check(!a.IsCompatibleWith(shorter) && !shorter.IsCompatibleWith(a), "a different binding count is incompatible");
     Check(a.Find(1) != nullptr && a.Find(2) == nullptr, "Find() looks bindings up by number");
+
+    renderer::ParameterLayoutDesc otherCount = a;
+    otherCount.bindings[1].count = 4;
+    Check(!a.IsCompatibleWith(otherCount), "a different descriptor count is incompatible");
+    renderer::ParameterLayoutDesc otherFlag = a;
+    otherFlag.updateAfterBind = true;
+    Check(
+        !a.IsCompatibleWith(otherFlag) && !otherFlag.IsCompatibleWith(a), "update-after-bind is part of compatibility"
+    );
+    Check(a.bindings[0].count == 1, "a binding's default count is 1");
 }
 
 } // namespace
@@ -285,6 +441,8 @@ void TestCompatibility()
 int main()
 {
     TestTexturedMeshReflection();
+    TestBoundVariantHasNoArrays();
+    TestBindlessVariantReflection();
     TestColoredMeshReflection();
     TestMixedBlock();
     TestRejections();

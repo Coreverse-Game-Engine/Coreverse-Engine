@@ -457,8 +457,13 @@ struct VulkanParameterBlockHandle {
     /// per-frame block, whose pool is reset as a whole.
     VkDescriptorPool pool = VK_NULL_HANDLE;
     ParameterLayoutDesc desc;
-    std::vector<bool> written;                        ///< Parallel to desc.bindings: has Set*() filled it in yet?
+    /// written[i][e]: has Set*() filled element e of desc.bindings[i] yet? Empty for update-after-bind
+    /// sets, whose bindings are partially bound by design and are never checked.
+    std::vector<std::vector<bool>> written;
     std::shared_ptr<DescriptorSetLayoutOwner> layout; ///< Keeps the set's layout alive.
+    /// True when `pool` holds only this set (update-after-bind blocks): it is destroyed with the block
+    /// instead of the set being freed from a shared pool.
+    bool ownsPool = false;
 };
 
 // ---- Descriptor pools ----
@@ -556,6 +561,42 @@ void DestroyDescriptorPools(VkDevice device, DescriptorPoolSet& pools) noexcept
     }
     pools.pools.clear();
     pools.next = 0;
+}
+
+/// A pool for exactly one set of `desc` (an update-after-bind set, e.g. a bindless table): big tables
+/// would not fit the shared pools' sizes, and the pool needs the update-after-bind flag.
+std::expected<VkDescriptorPool, RenderError>
+CreateExclusiveDescriptorPool(VkDevice device, const ParameterLayoutDesc& desc) noexcept
+{
+    std::uint32_t images = 0;
+    std::uint32_t samplers = 0;
+    for (const DescriptorBindingDesc& binding : desc.bindings) {
+        (binding.type == DescriptorType::Sampler ? samplers : images) += binding.count;
+    }
+    std::vector<VkDescriptorPoolSize> sizes;
+    if (images != 0) {
+        sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, images});
+    }
+    if (samplers != 0) {
+        sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER, samplers});
+    }
+    VkDescriptorPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    info.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    info.maxSets = 1;
+    info.poolSizeCount = static_cast<std::uint32_t>(sizes.size());
+    info.pPoolSizes = sizes.data();
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateDescriptorPool(device, &info, nullptr, &pool); result != VK_SUCCESS) {
+        return std::unexpected(MakeVkError(
+            result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY
+                ? RenderErrorCode::OutOfMemory
+                : RenderErrorCode::InitializationFailed,
+            "vkCreateDescriptorPool (update-after-bind)",
+            result
+        ));
+    }
+    return pool;
 }
 
 VkDescriptorType ToVkDescriptorType(DescriptorType type) noexcept
@@ -1329,10 +1370,15 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
     vkGetPhysicalDeviceProperties(m_physicalDevice, &deviceProps);
     VkPhysicalDeviceVulkan13Features supported13{};
     supported13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+    VkPhysicalDeviceVulkan12Features supported12{};
+    supported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
         VkPhysicalDeviceFeatures2 supported{};
         supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        supported.pNext = &supported13;
+        supported.pNext = &supported12;
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+            supported12.pNext = &supported13;
+        }
         vkGetPhysicalDeviceFeatures2(m_physicalDevice, &supported);
     }
     m_dynamicRendering = deviceProps.apiVersion >= VK_API_VERSION_1_3 && supported13.dynamicRendering == VK_TRUE;
@@ -1345,6 +1391,51 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
     enabled13.synchronization2 = hasSynchronization2 ? VK_TRUE : VK_FALSE;
     if (m_dynamicRendering || hasSynchronization2) {
         deviceCreateInfo.pNext = &enabled13;
+    }
+
+    // Bindless (descriptor indexing, core in Vulkan 1.2): enabled only when the device offers every
+    // feature a BindlessTable needs and limits that allow a useful table; see BindlessCapabilities.
+    // CV_RENDERER_NO_BINDLESS forces the fallback path for tests on hardware that has it.
+    VkPhysicalDeviceVulkan12Features enabled12{};
+    enabled12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    if (deviceProps.apiVersion >= VK_API_VERSION_1_2 && !EnvFlagSet("CV_RENDERER_NO_BINDLESS") &&
+        supported12.runtimeDescriptorArray == VK_TRUE &&
+        supported12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE &&
+        supported12.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+        supported12.descriptorBindingPartiallyBound == VK_TRUE &&
+        supported12.descriptorBindingUpdateUnusedWhilePending == VK_TRUE) {
+        VkPhysicalDeviceVulkan12Properties properties12{};
+        properties12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2{};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &properties12;
+        vkGetPhysicalDeviceProperties2(m_physicalDevice, &properties2);
+        // Sized for what a table is for (thousands of textures), not for what the limits allow in theory.
+        constexpr std::uint32_t kTextureCap = 1U << 20;
+        constexpr std::uint32_t kSamplerCap = 1U << 12;
+        const std::uint32_t textures = std::min(
+            {properties12.maxPerStageDescriptorUpdateAfterBindSampledImages,
+             properties12.maxDescriptorSetUpdateAfterBindSampledImages,
+             properties12.maxPerStageUpdateAfterBindResources,
+             kTextureCap}
+        );
+        const std::uint32_t samplers = std::min(
+            {properties12.maxPerStageDescriptorUpdateAfterBindSamplers,
+             properties12.maxDescriptorSetUpdateAfterBindSamplers,
+             properties12.maxPerStageUpdateAfterBindResources,
+             kSamplerCap}
+        );
+        if (textures >= kMinBindlessTextures && samplers >= kMinBindlessSamplers) {
+            m_bindless = BindlessCapabilities{true, textures, samplers};
+            enabled12.descriptorIndexing = VK_TRUE;
+            enabled12.runtimeDescriptorArray = VK_TRUE;
+            enabled12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            enabled12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+            enabled12.descriptorBindingPartiallyBound = VK_TRUE;
+            enabled12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+            enabled12.pNext = const_cast<void*>(deviceCreateInfo.pNext); // keeps the 1.3 features in the chain
+            deviceCreateInfo.pNext = &enabled12;
+        }
     }
 
     // Core features: only anisotropic filtering, and only when the device has it.
@@ -3615,6 +3706,15 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
     if (desc.bindings.empty()) {
         return invalid("CreateParameterLayout: a layout needs at least one binding");
     }
+    if (desc.updateAfterBind && !m_bindless.supported) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::Unsupported,
+                "CreateParameterLayout: update-after-bind sets need descriptor indexing, which this device does "
+                "not offer (see RenderDevice::GetBindlessCapabilities())"
+            }
+        );
+    }
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.reserve(desc.bindings.size());
     for (const DescriptorBindingDesc& entry : desc.bindings) {
@@ -3628,16 +3728,59 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
                 return invalid("CreateParameterLayout: binding " + std::to_string(entry.binding) + " appears twice");
             }
         }
+        if (entry.count == 0) {
+            return invalid(
+                "CreateParameterLayout: binding " + std::to_string(entry.binding) +
+                " is an unsized array; give it a length first (BindlessTable does this for bindless tables)"
+            );
+        }
+        if (desc.updateAfterBind) {
+            // Only sampled images and samplers have their update-after-bind feature enabled.
+            if (entry.type == DescriptorType::UniformBuffer) {
+                return invalid(
+                    "CreateParameterLayout: uniform buffers cannot be bound in an update-after-bind set (binding " +
+                    std::to_string(entry.binding) + ")"
+                );
+            }
+            const std::uint32_t limit =
+                entry.type == DescriptorType::Sampler ? m_bindless.maxSamplers : m_bindless.maxTextures;
+            if (entry.count > limit) {
+                return std::unexpected(
+                    RenderError{
+                        RenderErrorCode::Unsupported,
+                        "CreateParameterLayout: binding " + std::to_string(entry.binding) + " asks for " +
+                            std::to_string(entry.count) + " descriptors, the device hosts at most " +
+                            std::to_string(limit) + " in an update-after-bind set"
+                    }
+                );
+            }
+        }
         VkDescriptorSetLayoutBinding binding{};
         binding.binding = entry.binding;
         binding.descriptorType = ToVkDescriptorType(entry.type);
-        binding.descriptorCount = 1;
+        binding.descriptorCount = entry.count;
         binding.stageFlags = ToVkShaderStages(entry.stages);
         bindings.push_back(binding);
     }
 
+    // An update-after-bind set: every binding may be rewritten while the set is in use, and may be
+    // left partly (or wholly) unwritten as long as no shader reads the empty slots.
+    const std::vector<VkDescriptorBindingFlags> bindingFlags(
+        bindings.size(),
+        VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+            VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT
+    );
+    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{};
+    flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    flagsInfo.bindingCount = static_cast<std::uint32_t>(bindingFlags.size());
+    flagsInfo.pBindingFlags = bindingFlags.data();
+
     VkDescriptorSetLayoutCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    if (desc.updateAfterBind) {
+        info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+        info.pNext = &flagsInfo;
+    }
     info.bindingCount = static_cast<std::uint32_t>(bindings.size());
     info.pBindings = bindings.data();
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
@@ -3676,17 +3819,48 @@ VulkanRenderDevice::CreateParameterBlock(const ParameterLayout& layout) noexcept
         );
     }
     const auto* layoutHandle = static_cast<const VulkanParameterLayoutHandle*>(layout.GetNativeHandle());
+    const bool exclusive = layout.GetDesc().updateAfterBind;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    auto set = AllocateDescriptorSet(m_device, m_descriptorPools, layoutHandle->layout, pool);
-    if (!set) {
-        return std::unexpected(std::move(set.error()));
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    if (exclusive) {
+        // A bindless table gets a pool of its own, sized for it; the pool goes away with the block.
+        auto created = CreateExclusiveDescriptorPool(m_device, layout.GetDesc());
+        if (!created) {
+            return std::unexpected(std::move(created.error()));
+        }
+        pool = *created;
+        VkDescriptorSetAllocateInfo allocateInfo{};
+        allocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocateInfo.descriptorPool = pool;
+        allocateInfo.descriptorSetCount = 1;
+        allocateInfo.pSetLayouts = &layoutHandle->layout;
+        if (const VkResult result = vkAllocateDescriptorSets(m_device, &allocateInfo, &set); result != VK_SUCCESS) {
+            vkDestroyDescriptorPool(m_device, pool, nullptr);
+            return std::unexpected(MakeVkError(RenderErrorCode::OutOfMemory, "vkAllocateDescriptorSets", result));
+        }
+    } else {
+        auto allocated = AllocateDescriptorSet(m_device, m_descriptorPools, layoutHandle->layout, pool);
+        if (!allocated) {
+            return std::unexpected(std::move(allocated.error()));
+        }
+        set = *allocated;
     }
-    auto* handle = new (std::nothrow) VulkanParameterBlockHandle{*set, pool, layout.GetDesc(), {}, layoutHandle->owner};
+    auto* handle =
+        new (std::nothrow) VulkanParameterBlockHandle{set, pool, layout.GetDesc(), {}, layoutHandle->owner, exclusive};
     if (handle == nullptr) {
-        vkFreeDescriptorSets(m_device, pool, 1, &*set);
+        if (exclusive) {
+            vkDestroyDescriptorPool(m_device, pool, nullptr);
+        } else {
+            vkFreeDescriptorSets(m_device, pool, 1, &set);
+        }
         return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
     }
-    handle->written.assign(handle->desc.bindings.size(), false);
+    if (!exclusive) {
+        handle->written.reserve(handle->desc.bindings.size());
+        for (const DescriptorBindingDesc& binding : handle->desc.bindings) {
+            handle->written.emplace_back(binding.count, false);
+        }
+    }
     return MakeParameterBlock(this, handle, layout.GetDesc());
 }
 
@@ -3694,6 +3868,15 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
     void* frameSyncHandle, std::uint32_t frameIndex, const ParameterLayout& layout
 ) noexcept
 {
+    if (layout.GetDesc().updateAfterBind) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed,
+                "AllocateParameterBlock: update-after-bind layouts (bindless tables) are long-lived; use "
+                "RenderDevice::CreateParameterBlock()"
+            }
+        );
+    }
     auto* frameSync = static_cast<VulkanFrameSyncHandle*>(frameSyncHandle);
     if (frameSync == nullptr || frameIndex >= frameSync->slots.size()) {
         return std::unexpected(
@@ -3713,7 +3896,10 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
     if (handle == nullptr) {
         return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
     }
-    handle->written.assign(handle->desc.bindings.size(), false);
+    handle->written.reserve(handle->desc.bindings.size());
+    for (const DescriptorBindingDesc& binding : handle->desc.bindings) {
+        handle->written.emplace_back(binding.count, false);
+    }
     return MakeParameterBlock(this, handle, layout.GetDesc());
 }
 
@@ -3723,7 +3909,9 @@ void VulkanRenderDevice::ReleaseParameterBlock(void* nativeHandle) noexcept
         return;
     }
     auto* handle = static_cast<VulkanParameterBlockHandle*>(nativeHandle);
-    if (handle->pool != VK_NULL_HANDLE) {
+    if (handle->ownsPool) {
+        vkDestroyDescriptorPool(m_device, handle->pool, nullptr); // frees the one set in it
+    } else if (handle->pool != VK_NULL_HANDLE) {
         vkFreeDescriptorSets(m_device, handle->pool, 1, &handle->set);
     }
     delete handle;
@@ -3737,6 +3925,7 @@ void WriteDescriptor(
     VkDevice device,
     VulkanParameterBlockHandle& block,
     std::uint32_t binding,
+    std::uint32_t arrayElement,
     VkDescriptorType type,
     const VkDescriptorBufferInfo* bufferInfo,
     const VkDescriptorImageInfo* imageInfo
@@ -3746,14 +3935,15 @@ void WriteDescriptor(
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = block.set;
     write.dstBinding = binding;
+    write.dstArrayElement = arrayElement;
     write.descriptorCount = 1;
     write.descriptorType = type;
     write.pBufferInfo = bufferInfo;
     write.pImageInfo = imageInfo;
     vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     for (std::size_t i = 0; i < block.desc.bindings.size(); ++i) {
-        if (block.desc.bindings[i].binding == binding) {
-            block.written[i] = true;
+        if (block.desc.bindings[i].binding == binding && !block.written.empty()) {
+            block.written[i][arrayElement] = true;
         }
     }
 }
@@ -3761,7 +3951,12 @@ void WriteDescriptor(
 } // namespace
 
 std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockBuffer(
-    void* blockHandle, std::uint32_t binding, const Buffer& buffer, std::size_t offset, std::size_t size
+    void* blockHandle,
+    std::uint32_t binding,
+    std::uint32_t arrayElement,
+    const Buffer& buffer,
+    std::size_t offset,
+    std::size_t size
 ) noexcept
 {
     const auto invalid = [](std::string message) {
@@ -3786,12 +3981,13 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockBuffer(
         );
     }
     const VkDescriptorBufferInfo info{bufferHandle->buffer, offset, size};
-    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &info, nullptr);
+    WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &info, nullptr);
     return {};
 }
 
-std::expected<void, RenderError>
-VulkanRenderDevice::UpdateParameterBlockImage(void* blockHandle, std::uint32_t binding, const Image& image) noexcept
+std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockImage(
+    void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Image& image
+) noexcept
 {
     auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
     const auto* imageHandle = static_cast<const VulkanImageHandle*>(image.GetNativeHandle());
@@ -3803,18 +3999,18 @@ VulkanRenderDevice::UpdateParameterBlockImage(void* blockHandle, std::uint32_t b
         );
     }
     const VkDescriptorImageInfo info{VK_NULL_HANDLE, imageHandle->view, imageHandle->restingLayout};
-    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
+    WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
     return {};
 }
 
 std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockSampler(
-    void* blockHandle, std::uint32_t binding, const Sampler& sampler
+    void* blockHandle, std::uint32_t binding, std::uint32_t arrayElement, const Sampler& sampler
 ) noexcept
 {
     auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
     const auto* samplerHandle = static_cast<const VulkanSamplerHandle*>(sampler.GetNativeHandle());
     const VkDescriptorImageInfo info{samplerHandle->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    WriteDescriptor(m_device, *block, binding, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &info);
+    WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &info);
     return {};
 }
 
@@ -3839,12 +4035,17 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBindParameterBlock(
             std::to_string(set)
         );
     }
+    // (Update-after-bind blocks track nothing: their bindings are partially bound.)
     for (std::size_t i = 0; i < block->written.size(); ++i) {
-        if (!block->written[i]) {
-            return invalid(
-                "BindParameterBlock: binding " + std::to_string(block->desc.bindings[i].binding) + " ('" +
-                block->desc.bindings[i].name + "') was never written"
-            );
+        for (std::size_t element = 0; element < block->written[i].size(); ++element) {
+            if (!block->written[i][element]) {
+                return invalid(
+                    "BindParameterBlock: binding " + std::to_string(block->desc.bindings[i].binding) + " ('" +
+                    block->desc.bindings[i].name + "')" +
+                    (block->written[i].size() > 1 ? " element " + std::to_string(element) : std::string()) +
+                    " was never written"
+                );
+            }
         }
     }
     vkCmdBindDescriptorSets(

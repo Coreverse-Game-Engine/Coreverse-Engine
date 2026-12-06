@@ -136,12 +136,27 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
                 );
             }
             const json::Value* fieldType = field.Find("type");
-            const std::string_view typeKind =
+            std::string_view typeKind =
                 fieldType != nullptr && fieldType->Find("kind") != nullptr ? fieldType->Find("kind")->StringOr() : "";
 
             DescriptorBindingDesc entry;
             entry.name = block.name + "." + fieldName;
             entry.binding = fieldBinding->Find("index") != nullptr ? fieldBinding->Find("index")->Uint32Or(0) : 0;
+            // `Texture2D textures[16]` / `Texture2D textures[]`: an array reports its element count (0 =
+            // unsized) and the kind of its element; the rest is judged on the element.
+            if (typeKind == "array") {
+                const json::Value* elementCount = fieldType->Find("elementCount");
+                const json::Value* elementType = fieldType->Find("elementType");
+                if (elementCount == nullptr || !elementCount->IsNumber() || elementType == nullptr) {
+                    return Error(where + " is an array whose size or element type is not described");
+                }
+                entry.count = elementCount->Uint32Or(0);
+                fieldType = elementType;
+                typeKind = fieldType->Find("kind") != nullptr ? fieldType->Find("kind")->StringOr() : "";
+                if (typeKind == "constantBuffer") {
+                    return Error(where + " is an array of constant buffers, which the renderer cannot bind");
+                }
+            }
             if (typeKind == "samplerState") {
                 entry.type = DescriptorType::Sampler;
             } else if (typeKind == "constantBuffer") {

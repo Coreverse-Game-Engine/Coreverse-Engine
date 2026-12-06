@@ -261,6 +261,43 @@ if(BUILD_RENDERER)
     add_test(NAME descriptor_cube_test COMMAND descriptor_cube_test)
     set_tests_properties(descriptor_cube_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
+    # Renderer M6 proof, part 1: BindlessTable on a real device (no window) - capability
+    # reporting, a table built from the shader reflection (binding numbers and array lengths come
+    # from Slang), slot/handle/generation semantics, slots held back for the frames in flight,
+    # capacity limits, update-after-bind layouts. The _no_bindless entry runs the same executable
+    # with CV_RENDERER_NO_BINDLESS=1, which makes the device report no descriptor indexing: it must
+    # then say Unsupported cleanly (the signal that selects the bound material path).
+    add_executable(bindless_table_test bindless_table_test.cpp)
+    target_link_libraries(bindless_table_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME bindless_table_test COMMAND bindless_table_test)
+    set_tests_properties(bindless_table_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    add_test(NAME bindless_table_test_no_bindless COMMAND bindless_table_test)
+    set_tests_properties(bindless_table_test_no_bindless PROPERTIES
+            ${CV_GPU_TEST_PROPERTIES}
+            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+
+    # Renderer M6 proof, part 2: the textured cube through every path the device offers - the
+    # bound (M5) material path and, with descriptor indexing, the bindless path (indices into the
+    # global tables), verified pixel by pixel and required to draw byte-identical images; many
+    # frames in flight with both; a texture hot-swapped under a material that is not touched
+    # (slot retired, held back, reused with a new generation, written while frames are in
+    # flight). On a device without bindless support only the bound path runs - the fallback - and
+    # the test still passes; the _no_bindless entry forces exactly that on any device.
+    add_executable(bindless_cube_test bindless_cube_test.cpp)
+    target_link_libraries(bindless_cube_test PRIVATE compiler_warnings renderer::renderer cv-math::cv-math)
+    if(WIN32)
+        target_link_libraries(bindless_cube_test PRIVATE user32)
+    elseif(UNIX AND NOT APPLE)
+        find_package(X11 REQUIRED)
+        target_link_libraries(bindless_cube_test PRIVATE X11::X11)
+    endif()
+    add_test(NAME bindless_cube_test COMMAND bindless_cube_test)
+    set_tests_properties(bindless_cube_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    add_test(NAME bindless_cube_test_no_bindless COMMAND bindless_cube_test)
+    set_tests_properties(bindless_cube_test_no_bindless PROPERTIES
+            ${CV_GPU_TEST_PROPERTIES}
+            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+
     # Renderer M3 proof: the legacy barrier path. The renderer records its barriers with
     # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
     # feature takes the legacy vkCmdPipelineBarrier path, which a 1.3 driver would never
@@ -268,7 +305,7 @@ if(BUILD_RENDERER)
     # executables that cover every barrier site (buffer and image uploads, mip generation,
     # ClearColor, the graphics pass, the swapchain readback of descriptor_cube_test) run once
     # more through the fallback.
-    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test descriptor_cube_test)
+    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test descriptor_cube_test bindless_cube_test)
         add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
         set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
                 ${CV_GPU_TEST_PROPERTIES}
