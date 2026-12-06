@@ -190,15 +190,13 @@ impl Migrations {
                 .map(|(_, version)| *version)
                 .collect();
             versions.sort_unstable();
-            let mut expected = 1_u32;
-            for version in versions {
+            for (expected, version) in (1_u32..).zip(versions) {
                 if version != expected {
                     return Err(MigrationSetupError::Gap {
                         type_path: path.clone(),
                         missing: expected,
                     });
                 }
-                expected += 1;
             }
         }
         Ok(())
