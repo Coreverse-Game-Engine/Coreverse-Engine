@@ -2,16 +2,17 @@
 
 `engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
 milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, **S5**, the binary format, and **S6**, versions and migrations) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
+**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, **S5**, the binary format, **S6**, versions and migrations, and **S7**, files and diagnostics) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
 values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
-and `reflection`, and contains no `unsafe` code. `log-core` is an optional dependency (feature `logging`,
-reserved for S7).
+and `reflection`, and contains no `unsafe` code. `log-core` and `vfs` are optional dependencies (features `logging` and `vfs`).
 
-> **Verification status.** S1 to S5 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S6 was written in a
+> **Verification status.** S1 to S6 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S7 was written in a
 > sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
 > --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
 > --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
-> before merging. S6 changes no dependency and no `Cargo.lock`, and no file of S1 to S5 except `lib.rs`.
+> before merging (the file tests of S7 only run with the `vfs` feature, the diagnostics tests with `logging`; run the
+> crate with no features, with each of them and with all of them). S7 adds one optional dependency (`vfs`, behind
+> the feature of the same name) and the dev-dependency `camino`; the `Cargo.lock` change was made by hand.
 
 ## The pipeline
 
@@ -252,6 +253,53 @@ Only the root of a file is versioned: the versions of nested types are not saved
 changes what it needs inside. That keeps files simple and the history of a type in one place. A migration that grows
 the value beyond the `Limits` is stopped by the reader that follows it.
 
+## Files and diagnostics (S7)
+
+### Files: the `vfs` feature
+
+With the `vfs` feature (off by default, so the core crate needs no file system) `serialization::store` saves and loads
+through the virtual file system. `Store::new(&registry)` (`with_migrations`, `with_options`) is the entry point; `Format`
+is `Json` or `Binary`.
+
+| Method | What it does |
+|:-------|:-------------|
+| `save(path, &value, format)` / `load::<T>(path)` | a reflected value as a document, and back (`Loaded<T>` with the `LoadReport`) |
+| `save_tagged` / `load_tagged` | the data names its type (`$type`), for files that hold values of different types |
+| `save_versioned` / `load_versioned::<T>` | the data names its type and its version; loading migrates old data (`Versioned<T>`); the migrated data is not written back |
+| `save_value` / `load_value` | a raw `Value` as the data of a document |
+| `exists` | whether the file exists |
+
+`load*` finds the format of the file by itself (`Format::detect`: the binary magic `CVBF`, or a JSON document that starts
+with `{`), so a program can change the format of its files and still read the old ones. `Format::from_extension` /
+`extension` map `json` and `cvbf`. `StoreOptions` holds the `JsonOptions` and the `BinaryOptions`; the limits and `strict`
+of the format of the file apply to reading it. `StoreError`: `Vfs` (see `is_not_found()`), `Serialize`, `Deserialize`,
+`UnknownFormat`; it converts into `CoreError`.
+
+**Replacing a file safely.** A save is one call of `vfs::file_manager::write_bytes`. On the operating system's file system
+that is crash-safe (`OsFileSystem::write_bytes` writes a temporary file next to the target, flushes it and renames it
+over the target), so after a crash or a full disk the file is the old one or the new one, never half of each. The whole
+file is built in memory before the first byte is written, so a value that cannot be written (an error of the writer, a
+limit, a `NaN` with the default JSON options) leaves the old file alone. Nothing had to be added to the VFS for this. The
+VFS is global: initialize it (`VfsContext::init`) before the first save or load.
+
+### Diagnostics: the `logging` feature
+
+With the `logging` feature, `to_diagnostic()` turns `SerializeError`, `DeserializeError`, `LoadWarning`,
+`MigrationSetupError` (and `StoreError`, with `vfs`) into a diagnostic of the logging core, and
+`LoadReport::to_diagnostics()` gives all the warnings of a load. The producer is `CV-SERIAL` and the module
+`serialization`; the values of the error (type, field, limit, ...) are extra fields, and most have a suggestion.
+
+| Code | What | Severity |
+|:-----|:-----|:---------|
+| `CV-SERIAL-WRITE-0001` to `0006` | `SerializeError`: reflection, unregistered type, not persistable, unsupported, limit, other | Error |
+| `CV-SERIAL-READ-0001` to `0010` | `DeserializeError`: reflection, wrong value kind, missing field, unknown field, unknown variant, unknown type, out of range, length mismatch, limit, other | Error |
+| `CV-SERIAL-LOAD-0001`, `0002` | `LoadWarning`: unknown field, ignored transient field | Warning |
+| `CV-SERIAL-MIGRATE-0001` to `0003` | `MigrationSetupError`: zero version, duplicate, gap | Error |
+| `CV-SERIAL-STORE-0001`, `0002` | `StoreError`: file system, unknown format | Error |
+
+An error with a path gives the diagnostic of the error inside it, with the whole message and the path in the extra field
+`path`. A wrapped reflection error names its own code in `cause`.
+
 ## Decisions
 
 | | Decision |
@@ -277,7 +325,7 @@ the value beyond the `Limits` is stopped by the reader that follows it.
 | S4 | **Done.** JSON text format: writer, strict parser, Base64 bytes, document with `format` and `version`, reflect-level `write_document`/`read_document`. |
 | S5 | **Done.** Binary format: magic and version, LEB128 integers, name table, exact floats, CRC-32 checksum, hardened reader. |
 | S6 | **Done.** Versioning and migrations on `Value`: `Migrations`, versioned envelope, `Versioned<T>`, helpers, JSON and binary documents. |
-| S7 | VFS save/load and `CV-SERIAL-*` diagnostics. |
+| S7 | **Done.** `store` (feature `vfs`): save and load through the VFS, format detection, crash-safe replacement, plain/tagged/versioned; `CV-SERIAL-*` diagnostics (feature `logging`). |
 | S8 | Hardening, benchmarks, Miri commands, closing documentation. |
 
 Not planned for now: an `ffi_serialization_*` surface (the C++ side reads the JSON), shared-reference graphs,

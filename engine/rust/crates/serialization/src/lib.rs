@@ -2,8 +2,9 @@
 //!
 //! The crate is built in milestones (see `docs/src/serialization.md`). This is **S6**: the format-neutral
 //! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2), reading a
-//! reflected value from a [`Value`] (S3), the JSON text format (S4), the binary format (S5) and versions and
-//! migrations (S6). Saving to and loading from the virtual file system (S7) comes next.
+//! reflected value from a [`Value`] (S3), the JSON text format (S4), the binary format (S5), versions and
+//! migrations (S6) and files of the virtual file system with diagnostics (S7). Hardening and benchmarks (S8)
+//! come last.
 //!
 //! # What is here today
 //!
@@ -41,6 +42,9 @@
 //!   the data and [`migrate::from_versioned_value_as`] reads it back, migrating what is old and refusing what is
 //!   newer than the program; helpers ([`migrate::rename_field`], [`migrate::walk_mut`], ...) make the migrations
 //!   short, and [`migrate::write_json_document`] and [`migrate::write_binary_document`] put it all into files.
+//! * With the `vfs` feature, the `store` module: `store::Store` saves a reflected value as a JSON or binary
+//!   file of the virtual file system (crash-safe on the operating system's file system) and loads it back, finding
+//!   the format of the file by itself, plain, tagged with its type or versioned with migrations.
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
 //!
@@ -148,8 +152,10 @@
 //!
 //! * `math`: turns on `reflection/math` and the `math` crate, so the `math` types can be registered and
 //!   written (`F16` is written as an `F32`).
-//! * `logging`: reserved for the `CV-SERIAL-*` diagnostics of S7; in S1 it only turns on `log-core` and
-//!   `reflection/logging`.
+//! * `logging`: the `CV-SERIAL-*` diagnostics of the logging core: `to_diagnostic` of [`SerializeError`],
+//!   [`DeserializeError`], [`LoadWarning`] and [`migrate::MigrationSetupError`], and
+//!   `LoadReport::to_diagnostics` (also turns on `reflection/logging`).
+//! * `vfs`: the `store` module, saving and loading through the virtual file system.
 //!
 //! The crate contains no `unsafe` code. Dropping a [`Value`] is recursive, so a very deeply nested one is
 //! only safe to build when its depth was limited with [`Limits`] first; readers do that.
@@ -158,6 +164,8 @@ mod base64;
 pub mod binary;
 mod crc32;
 mod decode;
+#[cfg(feature = "logging")]
+mod diagnostics;
 mod encode;
 pub mod envelope;
 mod error;
@@ -165,6 +173,8 @@ pub mod json;
 mod limits;
 pub mod migrate;
 mod read;
+#[cfg(feature = "vfs")]
+pub mod store;
 mod value;
 mod write;
 

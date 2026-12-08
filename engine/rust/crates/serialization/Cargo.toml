@@ -11,15 +11,20 @@ ccore = { path = "../ccore" }
 log-core = { path = "../log-core", optional = true }
 math = { path = "../math", optional = true }
 reflection = { path = "../reflection" }
+vfs = { path = "../vfs", optional = true }
 
 [features]
 # Serialization of the types of the `math` crate: turns on `reflection/math`, so they can be registered, and
 # lets the writer encode `F16`.
 math = ["reflection/math", "dep:math"]
-# Reserved for S7 (`CV-SERIAL-*` diagnostics of the logging core); in S1 it only turns the dependencies on.
+# `CV-SERIAL-*` diagnostics of the logging core: `to_diagnostic` of the errors and the warnings (also turns on
+# `reflection/logging`).
 logging = ["dep:log-core", "reflection/logging"]
+# Saving and loading through the virtual file system: the `store` module.
+vfs = ["dep:vfs"]
 
 [dev-dependencies]
+camino.workspace = true
 serde_json.workspace = true
 
 [lints]

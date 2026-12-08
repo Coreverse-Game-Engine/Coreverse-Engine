@@ -1618,11 +1618,13 @@ dependencies = [
 name = "serialization"
 version = "0.1.0"
 dependencies = [
+ "camino",
  "ccore",
  "log-core",
  "math",
  "reflection",
  "serde_json",
+ "vfs",
 ]
 
 [[package]]
