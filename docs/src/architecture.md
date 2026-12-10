@@ -4,8 +4,8 @@
 engine/
 ├── rust/            Rust 2024 workspace
 │   ├── common/      small structures shared by several crates (today: `root`, the file system root enum)
-│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, and placeholder crates for future systems
-│   └── macros/      proc macros (vfs-macros, math-macros)
+│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, and placeholder crates for future systems
+│   └── macros/      proc macros (vfs-macros, math-macros, reflection-macros)
 └── cpp/             C++23
     ├── math/        cv-math: header-only mirror of the Rust math crate
     ├── renderer/    Vulkan renderer library
@@ -29,6 +29,11 @@ engine/
   preset, observer hooks and per-worker scratch arenas taken from `memory`; see [Threading](threading.md)) and `event`
   (a typed publish/subscribe bus whose handlers can be delivered as jobs on the `threading` pool); the last two have no FFI
   surface yet. A pool is an explicit object owned by the runtime; there is no global pool.
+* **Data systems** describe and save the engine's data: `reflection` (runtime type information, the `Reflect` traits,
+  the type registry; see [Reflection](reflection.md)) and `serialization` (reflected values to a format-neutral `Value`
+  and from there to JSON text or a compact checksummed binary format, with versions and migrations, files through the
+  `vfs` and diagnostics; see [Serialization](serialization.md)). Reflection knows no format and the formats know no
+  reflection; `Value` is the hub between them. Neither has an FFI surface yet.
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.

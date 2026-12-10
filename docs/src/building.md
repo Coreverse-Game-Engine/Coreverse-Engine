@@ -59,6 +59,7 @@ the Vulkan validation layer is not running.
 cargo bench -p math
 cargo bench -p memory
 cargo bench -p reflection
+cargo bench -p serialization
 ```
 
 ## Format

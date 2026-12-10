@@ -1,10 +1,10 @@
 //! `serialization` — writing reflected values to data and reading them back, for the Coreverse Engine.
 //!
-//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S6**: the format-neutral
-//! data model, the error types and the limits (S1), writing a reflected value as a [`Value`] (S2), reading a
-//! reflected value from a [`Value`] (S3), the JSON text format (S4), the binary format (S5), versions and
-//! migrations (S6) and files of the virtual file system with diagnostics (S7). Hardening and benchmarks (S8)
-//! come last.
+//! The crate is built in milestones (see `docs/src/serialization.md`). This is **S8**, the last one: the
+//! format-neutral data model, the error types and the limits (S1), writing a reflected value as a [`Value`]
+//! (S2), reading a reflected value from a [`Value`] (S3), the JSON text format (S4), the binary format (S5),
+//! versions and migrations (S6), files of the virtual file system with diagnostics (S7) and hardening with
+//! benchmarks (S8).
 //!
 //! # What is here today
 //!
@@ -47,6 +47,12 @@
 //!   the format of the file by itself, plain, tagged with its type or versioned with migrations.
 //! * [`to_tagged_value`] and the [`envelope`] module: a value wrapped together with the path of its type
 //!   (`$type`, `$value`), for places that hold values of different types.
+//! * Hardening (S8, in `tests/` and `benches/`, not in the API): fuzz-style tests that damage JSON, binary files
+//!   (with a checksum that is made right again) and `Value`s and require that every reader refuses instead of
+//!   panicking, files crafted to lie about their size or nesting, a test with one registry shared by many
+//!   threads (the same bytes whatever thread produced them), a test that measures the memory cost of the
+//!   [`Value`] hub and checks that nothing leaks (`memory_cost`), and criterion benchmarks
+//!   (`cargo bench -p serialization`).
 //!
 //! # Example
 //!

@@ -1,18 +1,21 @@
 # Serialization
 
-`engine/rust/crates/serialization` writes reflected values to data and reads them back. It is being built in
-milestones **S1 to S8**; this page describes what exists (**S1**, the data model, the errors and the limits, and
-**S2**, writing reflected values, **S3**, reading them, **S4**, the JSON text format, **S5**, the binary format, **S6**, versions and migrations, and **S7**, files and diagnostics) and what is planned. It builds on [`reflection`](reflection.md): reflection describes types and gives access to
-values, this crate owns every format. The crate uses `std`, `ccore` (both error types convert into `CoreError`)
-and `reflection`, and contains no `unsafe` code. `log-core` and `vfs` are optional dependencies (features `logging` and `vfs`).
+`engine/rust/crates/serialization` writes reflected values to data and reads them back. It was built in
+milestones **S1 to S8**; this page describes all of them: the data model, the errors and the limits (**S1**), writing
+reflected values (**S2**), reading them (**S3**), the JSON text format (**S4**), the binary format (**S5**), versions and
+migrations (**S6**), files and diagnostics (**S7**) and hardening, benchmarks and verification (**S8**). It builds on
+[`reflection`](reflection.md): reflection describes types and gives access to values, this crate owns every
+format. The crate uses `std`, `ccore` (both error types convert into `CoreError`) and `reflection`, and contains no
+`unsafe` code. `log-core` and `vfs` are optional dependencies (features `logging` and `vfs`).
 
-> **Verification status.** S1 to S6 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S7 was written in a
-> sandbox without a Rust toolchain and has not been compiled, linted or run yet: run `cargo fmt --all`, `cargo clippy
-> --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p serialization
-> --all-features`, `cargo doc -p serialization --no-deps --all-features` and `cargo +nightly miri test -p serialization`
-> before merging (the file tests of S7 only run with the `vfs` feature, the diagnostics tests with `logging`; run the
-> crate with no features, with each of them and with all of them). S7 adds one optional dependency (`vfs`, behind
-> the feature of the same name) and the dev-dependency `camino`; the `Cargo.lock` change was made by hand.
+> **Verification status.** S1 to S6 passed `cargo fmt`, `clippy`, `test`, the doc tests and Miri. S7 and S8 were
+> written in a sandbox without a Rust toolchain and have not been compiled, linted or run yet: run `cargo fmt --all`,
+> `cargo clippy --workspace --all-features --all-targets -- -D warnings`, `cargo test -p serialization`, `cargo test -p
+> serialization --all-features`, `cargo doc -p serialization --no-deps --all-features`, `cargo bench -p serialization
+> --no-run` and the Miri commands of the S8 section below before merging (the file tests of S7 only run with the `vfs`
+> feature, the diagnostics tests with `logging`; run the crate with no features, with each of them and with all of
+> them). S7 added one optional dependency (`vfs`, behind the feature of the same name) and the dev-dependency `camino`;
+> S8 adds the dev-dependencies `criterion` and `memory`. The `Cargo.lock` changes were made by hand.
 
 ## The pipeline
 
@@ -206,7 +209,7 @@ string length and the number of values are limited; a name index must exist; tex
 kind; the tag must be known; and nothing may follow the value. Errors say the byte (`invalid binary data at byte 17: ...`).
 
 Not in S5: compression (the packed VFS backend is the place for it), a schema-bound compact mode without names (S8
-decides after the benchmarks), and streaming (S7 reads and writes whole files).
+decided against it, see below), and streaming (S7 reads and writes whole files).
 
 ## Versions and migrations (S6)
 
@@ -300,12 +303,117 @@ With the `logging` feature, `to_diagnostic()` turns `SerializeError`, `Deseriali
 An error with a path gives the diagnostic of the error inside it, with the whole message and the path in the extra field
 `path`. A wrapped reflection error names its own code in `cause`.
 
+## Hardening, benchmarks and verification (S8)
+
+S8 adds no API. It adds the tests and the benchmarks that decide whether the crate can be trusted with files from
+outside the program, and the documentation that closes the plan.
+
+### Tests
+
+| Test file | What it checks |
+|:----------|:---------------|
+| `tests/hostile.rs` | **Damaged and hostile input.** JSON texts (as documents and as plain values) are damaged at random (a byte replaced, removed, inserted, cut) and read every way the crate offers; binary files are damaged *behind a correct checksum* (the checksum is calculated again by a copy of CRC-32 written in the test, so the reader has to cope with the content) and read; `Value`s of the right shape get one or more places replaced by a value of another kind and are read as a type; every cut of a JSON document and of a binary file is refused; a JSON text and a binary file nested a million levels deep are refused without overflowing the stack; files that claim 2^40 items, entries, names or bytes are refused with and without limits; the limits of `Limits` are checked on texts and on typed reads. The random parts are driven by a small deterministic generator, so a failure repeats. Nothing is asserted about the damaged inputs except that nothing panics (they may be refused or, when the damage happens to be harmless, read). |
+| `tests/concurrency.rs` | **One registry, many threads.** Eight threads write and read through one `Arc<TypeRegistry>` (documents of both formats, tagged documents, `to_value`, `from_value`), half of them with data built in the opposite order and with other hash seeds, and every thread has to produce exactly the bytes the main thread produced (D8). Errors (a limit, a damaged file) are the same on every thread. A set of `Migrations` is shared the same way. A compile-time check says that `Value`, the options, the reports, the errors, `Migrations` and `TypeRegistry` are `Send + Sync`. |
+| `tests/memory_cost.rs` | **Memory, exactly.** The test installs the `TrackingAllocator` of the `memory` crate as the allocator of its own program (safe code; the counters are process-wide, so the whole file is one test). It checks that write-and-read cycles of both formats leave nothing behind, prints the table of D1 (see below) and checks that a file that claims a billion items, or is nested a million levels deep, makes the reader allocate less than 256 KiB. |
+
+All of them scale their work down under Miri (`cfg!(miri)`). `tests/common/mod.rs` holds what `hostile.rs` and
+`memory_cost.rs` share (the generator, CRC-32, a function that builds a binary file with a correct checksum, the
+files that lie).
+
+### Benchmarks
+
+`cargo bench -p serialization` runs the criterion suite `benches/serialization_bench.rs` (add `-- <filter>` for one
+group, for example `-- binary`). Each group runs for a small world (16 entities) and a large one (1024 entities and a
+4 KiB blob); the sizes of the documents and of one `Value` are printed when the suite starts.
+
+| Group | Measures |
+|:------|:---------|
+| `value/to_value`, `value/from_value` | the two halves of the hub on their own (throughput in values per second) |
+| `json/write_pretty`, `json/write_compact`, `json/read` | the whole way between a reflected value and JSON text |
+| `json/to_string`, `json/from_str` | only the stage between `Value` and text |
+| `binary/write`, `binary/read` | the whole way between a reflected value and a binary file |
+| `binary/to_bytes`, `binary/from_bytes` | only the stage between `Value` and bytes, with the checksum |
+| `maps/*` | the price of deterministic output (D8): `to_value` of a `HashMap` (sorted) next to a `BTreeMap` (already ordered) |
+
+The benchmarks are manual (`.github/workflows/benchmarks.yml`), like the others: shared CI runners are too noisy to
+gate anything on, and there are no numeric targets. Compare variants of one group with each other, not with numbers
+from another machine.
+
+### The cost of the hub (D1)
+
+The plan said that the `Value` hub costs memory (a second copy of the data) and that S8 measures it and decides
+whether the binary format gets a direct writer that skips the tree. The two instruments:
+
+* **Memory**: `cargo test -p serialization --test memory_cost -- --nocapture` prints the heap bytes of the world,
+  of its `Value` tree, of the JSON and the binary document, and the peak of each write and read next to them
+  (a write's peak includes the tree and the document it builds; a read's peak includes the tree, the dynamic form
+  and the value that is returned). These are exact bytes counted by the allocator, not estimates.
+* **Time**: how much of `binary/write` is `value/to_value` (the part a direct writer would remove), and how much of
+  `binary/read` is `value/from_value`.
+
+The rule proposed for the decision, to be applied to the numbers of the maintainer's machine: add a direct,
+streaming writer for the binary format only if the peak of a binary write is several times the size of the
+document *and* `to_value` is a large share (about half) of `binary/write` for the large world. Otherwise the hub
+stays, because one path through `Value` is what makes migrations, diffs, tests and both formats share their rules.
+The numbers were not available when S8 was written (there was no Rust toolchain in the sandbox), so **the decision
+is open**: write the numbers here when the table has been run.
+
+| | Large world (1024 entities) |
+|:--|:--|
+| Heap of the world, of its `Value`, JSON and binary document | _to be filled in from `memory_cost`_ |
+| Peak of a binary write, of a JSON write | _to be filled in from `memory_cost`_ |
+| Share of `value/to_value` in `binary/write` | _to be filled in from the benchmark_ |
+
+A schema-bound compact mode without names (left to S8 by S5) is **not** added: the binary format already writes
+every name once in a table, so what such a mode would save is a few bytes per distinct name, and it would give up
+that a file can be read after fields were added, removed or reordered. The sizes printed by the benchmark show what
+the names cost; revisit it only if they are a real part of a file.
+
+### Verification commands
+
+Run everything in this order (the file tests of S7 need `vfs`, the diagnostics tests need `logging`):
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-features --all-targets -- -D warnings
+cargo test -p serialization
+cargo test -p serialization --features vfs
+cargo test -p serialization --features logging
+cargo test -p serialization --all-features
+cargo doc -p serialization --no-deps --all-features
+cargo bench -p serialization --no-run
+cargo test -p serialization --test memory_cost -- --nocapture
+```
+
+Miri runs the code in an interpreter, so run one target at a time (`.github/workflows/miri.yml` takes the package
+and the extra arguments as inputs). The useful targets:
+
+```bash
+cargo +nightly miri test -p serialization --lib
+cargo +nightly miri test -p serialization --doc
+cargo +nightly miri test -p serialization --test write
+cargo +nightly miri test -p serialization --test read
+cargo +nightly miri test -p serialization --test json
+cargo +nightly miri test -p serialization --test binary
+cargo +nightly miri test -p serialization --test migrate
+cargo +nightly miri test -p serialization --test hostile
+cargo +nightly miri test -p serialization --test memory_cost
+cargo +nightly miri test -p serialization --test concurrency
+cargo +nightly miri test -p serialization --all-features --test vfs
+cargo +nightly miri test -p serialization --all-features --test diagnostics
+# More thread interleavings for the one test that uses threads:
+MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test -p serialization --test concurrency
+```
+
+The crate has no `unsafe` code, so Miri here mostly checks the code of the crates below it (`reflection`, `memory`)
+and the tests themselves; `memory_cost` is the one test that runs a custom global allocator, which Miri supports.
+
 ## Decisions
 
 | | Decision |
 |:--|:--|
-| D1 | `Value` is the hub (see above). The price is a second copy of the data in memory; S8 measures it and decides whether the binary format also gets a direct, streaming writer. |
-| D2 | Decided in S4: the JSON format has its own writer and a strict parser (no dependency, exact control over 64-bit integers, key order and `NaN`; the parser is security-sensitive code, so it has limits, a differential test against `serde_json` and, later, fuzz-style tests in S8). `serde_json` is only a dev-dependency. The alternative was `serde_json` as the tokenizer. |
+| D1 | `Value` is the hub (see above). The price is a second copy of the data in memory. S8 built the instruments that measure it (`tests/memory_cost.rs` for exact bytes, the benchmark groups `value/*`, `json/*` and `binary/*` for time) and the rule for the decision (see "The cost of the hub" below). Until the numbers say otherwise the hub stays and there is no streaming writer. |
+| D2 | Decided in S4: the JSON format has its own writer and a strict parser (no dependency, exact control over 64-bit integers, key order and `NaN`; the parser is security-sensitive code, so it has limits, a differential test against `serde_json` and the fuzz-style tests of S8, `tests/hostile.rs`). `serde_json` is only a dev-dependency. The alternative was `serde_json` as the tokenizer. |
 | D3 | Enums: a unit variant is a plain string in text, other variants are `{"Variant": data}`. `Option<T>` is `null` or the value; `Option<Option<T>>` falls back to the tagged form. |
 | D4 | `Box<T>` and `Arc<T>` are transparent: the inner value is written. |
 | D5 | No shared references or cycles in v1: a shared `Arc` is written once per use. Assets are referred to by `UuidId`. |
@@ -326,7 +434,7 @@ An error with a path gives the diagnostic of the error inside it, with the whole
 | S5 | **Done.** Binary format: magic and version, LEB128 integers, name table, exact floats, CRC-32 checksum, hardened reader. |
 | S6 | **Done.** Versioning and migrations on `Value`: `Migrations`, versioned envelope, `Versioned<T>`, helpers, JSON and binary documents. |
 | S7 | **Done.** `store` (feature `vfs`): save and load through the VFS, format detection, crash-safe replacement, plain/tagged/versioned; `CV-SERIAL-*` diagnostics (feature `logging`). |
-| S8 | Hardening, benchmarks, Miri commands, closing documentation. |
+| S8 | **Done.** Hardening and verification: fuzz-style tests of the readers, crafted hostile files, a shared-registry concurrency test, an exact memory measurement of the `Value` hub, criterion benchmarks, Miri commands, closing documentation. |
 
 Not planned for now: an `ffi_serialization_*` surface (the C++ side reads the JSON), shared-reference graphs,
 streaming/mmap reading, and the scene, prefab and project formats (they belong to `ecs`, `asset` and

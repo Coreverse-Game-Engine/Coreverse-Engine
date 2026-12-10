@@ -1,6 +1,6 @@
 [package]
 name = "serialization"
-description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors, the limits and the writer (reflected value to value); reading, the JSON and binary formats, migrations and VFS persistence follow; no unsafe code"
+description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors and limits, writing and reading reflected values, the JSON and binary formats, versions and migrations, files of the virtual file system, diagnostics, benchmarks and hostile-input tests; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -25,7 +25,14 @@ vfs = ["dep:vfs"]
 
 [dev-dependencies]
 camino.workspace = true
+criterion = { workspace = true }
+# `tests/memory_cost.rs` installs its `TrackingAllocator` to measure the memory cost of the `Value` hub (D1).
+memory = { path = "../memory" }
 serde_json.workspace = true
+
+[[bench]]
+name = "serialization_bench"
+harness = false
 
 [lints]
 workspace = true

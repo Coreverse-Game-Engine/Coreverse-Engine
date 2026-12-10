@@ -552,7 +552,7 @@ ctest --preset linux-gcc-release-nogpu                             # C++ tests t
 
 The GPU/editor tests (`ctest --preset linux-gcc-release`) need a Vulkan driver; CI runs them with software Vulkan under Xvfb. They include the graphics pass test and the editor smoke tests (one of them loses the device on purpose and requires recovery). Set `CV_REQUIRE_VALIDATION=1` to fail when the Vulkan validation layer is not running.
 
-Benchmarks: `cargo bench -p math`, `cargo bench -p memory`, `cargo bench -p reflection`. Documentation: `mdbook build` (see [`docs/`](docs/)).
+Benchmarks: `cargo bench -p math`, `cargo bench -p memory`, `cargo bench -p reflection`, `cargo bench -p serialization`. Documentation: `mdbook build` (see [`docs/`](docs/)).
 
 ### Format
 
