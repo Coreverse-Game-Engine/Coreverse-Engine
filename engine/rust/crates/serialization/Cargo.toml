@@ -1,12 +1,38 @@
 [package]
 name = "serialization"
-description = "Placeholder for the engine's serialization formats and persistence; not yet implemented"
+description = "Coreverse's serialization (milestones S1-S8): the format-neutral value model, the errors and limits, writing and reading reflected values, the JSON and binary formats, versions and migrations, files of the virtual file system, diagnostics, benchmarks and hostile-input tests; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+ccore = { path = "../ccore" }
+log-core = { path = "../log-core", optional = true }
+math = { path = "../math", optional = true }
+reflection = { path = "../reflection" }
+vfs = { path = "../vfs", optional = true }
+
+[features]
+# Serialization of the types of the `math` crate: turns on `reflection/math`, so they can be registered, and
+# lets the writer encode `F16`.
+math = ["reflection/math", "dep:math"]
+# `CV-SERIAL-*` diagnostics of the logging core: `to_diagnostic` of the errors and the warnings (also turns on
+# `reflection/logging`).
+logging = ["dep:log-core", "reflection/logging"]
+# Saving and loading through the virtual file system: the `store` module.
+vfs = ["dep:vfs"]
+
+[dev-dependencies]
+camino.workspace = true
+criterion = { workspace = true }
+# `tests/memory_cost.rs` installs its `TrackingAllocator` to measure the memory cost of the `Value` hub (D1).
+memory = { path = "../memory" }
+serde_json.workspace = true
+
+[[bench]]
+name = "serialization_bench"
+harness = false
 
 [lints]
 workspace = true

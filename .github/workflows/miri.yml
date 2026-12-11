@@ -10,6 +10,9 @@ name: Miri
 # There is deliberately no `loom` job: see "Verification" in docs/src/threading.md.
 # For `reflection` (package: reflection) the useful targets are `--lib`, `--doc` and `--test concurrency`; the list is in
 # docs/src/reflection.md, "Benchmarks and verification (R8)".
+# For `serialization` (package: serialization) run one target at a time: `--lib`, `--doc`, `--test hostile`,
+# `--test concurrency`, `--test memory_cost`, ... (add `--all-features` for `--test vfs` and `--test diagnostics`); the
+# list is in docs/src/serialization.md, "Hardening, benchmarks and verification (S8)".
 on:
     workflow_dispatch:
         inputs:

@@ -75,6 +75,50 @@ std::string ShaderLoader::PathFor(std::string_view name)
     return path;
 }
 
+std::string ShaderLoader::ReflectionPathFor(std::string_view name)
+{
+    std::string path;
+    path.reserve(kDirectory.size() + name.size() + kReflectionExtension.size());
+    path.append(kDirectory).append(name).append(kReflectionExtension);
+    return path;
+}
+
+std::expected<LoadedReflection, RenderError> ShaderLoader::LoadReflection(std::string_view name) const
+{
+    if (!IsValidName(name)) {
+        return Error("invalid shader name '" + std::string(name) + "'");
+    }
+
+    std::string reason;
+    if (m_reader) {
+        const std::string path = ReflectionPathFor(name);
+        auto bytes = m_reader(path);
+        if (!bytes) {
+            reason = path + ": " + bytes.error();
+        } else {
+            const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+            if (auto parsed = ParseShaderReflection(text); !parsed) {
+                reason = path + ": " + parsed.error().detail;
+            } else {
+                return LoadedReflection{std::move(*parsed), ShaderOrigin::Loaded, {}};
+            }
+        }
+    }
+
+    const std::string_view builtin = FindBuiltinReflection(name);
+    if (builtin.empty()) {
+        return Error(
+            "reflection of shader '" + std::string(name) + "' not found" + (reason.empty() ? "" : " (" + reason + ")") +
+            ", and there is no built-in shader of that name"
+        );
+    }
+    auto parsed = ParseShaderReflection(builtin);
+    if (!parsed) {
+        return std::unexpected(std::move(parsed.error()));
+    }
+    return LoadedReflection{std::move(*parsed), ShaderOrigin::Builtin, std::move(reason)};
+}
+
 std::expected<LoadedShader, RenderError> ShaderLoader::Load(std::string_view name) const
 {
     if (!IsValidName(name)) {

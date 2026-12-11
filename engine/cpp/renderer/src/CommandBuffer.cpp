@@ -65,6 +65,40 @@ CommandBuffer::PushConstants(const GraphicsPipeline& pipeline, const void* data,
     return m_device->RecordPushConstants(m_nativeHandle, pipeline.GetNativeHandle(), data, size);
 }
 
+std::expected<void, RenderError> CommandBuffer::BindParameterBlock(
+    const GraphicsPipeline& pipeline, std::uint32_t set, const ParameterBlock& block
+) noexcept
+{
+    if (!pipeline.IsValid() || !block.IsValid()) {
+        return std::unexpected(
+            RenderError{RenderErrorCode::InitializationFailed, "BindParameterBlock needs a valid pipeline and block"}
+        );
+    }
+    if (RenderDevice::DeviceOf(block) != m_device) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed, "BindParameterBlock: the block belongs to another device"
+            }
+        );
+    }
+    return m_device->RecordBindParameterBlock(m_nativeHandle, pipeline.GetNativeHandle(), set, block.GetNativeHandle());
+}
+
+std::expected<void, RenderError> CommandBuffer::CopySwapchainImageToBuffer(
+    const Swapchain& swapchain, std::uint32_t imageIndex, const Buffer& dst
+) noexcept
+{
+    if (!swapchain.IsValid() || !dst.IsValid() || imageIndex >= swapchain.GetImageCount()) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed,
+                "CopySwapchainImageToBuffer needs a valid swapchain, image index and destination buffer"
+            }
+        );
+    }
+    return m_device->RecordCopySwapchainImageToBuffer(m_nativeHandle, swapchain.GetNativeHandle(), imageIndex, dst);
+}
+
 std::expected<void, RenderError> CommandBuffer::Draw(
     std::uint32_t vertexCount, std::uint32_t instanceCount, std::uint32_t firstVertex, std::uint32_t firstInstance
 ) noexcept

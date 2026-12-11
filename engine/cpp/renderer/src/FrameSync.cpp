@@ -1,5 +1,6 @@
 #include "renderer/FrameSync.hpp"
 
+#include "renderer/ParameterLayout.hpp"
 #include "renderer/RenderDevice.hpp"
 
 namespace renderer {
@@ -69,6 +70,34 @@ std::expected<SwapchainStatus, RenderError> FrameSync::EndFrame(Swapchain& swapc
         );
     }
     return m_device->EndFrameSync(m_nativeHandle, swapchain, frame);
+}
+
+std::expected<ParameterBlock, RenderError>
+FrameSync::AllocateParameterBlock(const Frame& frame, const ParameterLayout& layout) noexcept
+{
+    if (m_device == nullptr || m_nativeHandle == nullptr) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed, "AllocateParameterBlock() called on an invalid FrameSync"
+            }
+        );
+    }
+    if (!layout.IsValid() || RenderDevice::DeviceOf(layout) != m_device) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed,
+                "AllocateParameterBlock() needs a valid ParameterLayout created by the same device"
+            }
+        );
+    }
+    if (frame.frameIndex >= m_framesInFlight) {
+        return std::unexpected(
+            RenderError{
+                RenderErrorCode::InitializationFailed, "AllocateParameterBlock(): frame.frameIndex is out of range"
+            }
+        );
+    }
+    return m_device->AllocateFrameParameterBlock(m_nativeHandle, frame.frameIndex, layout);
 }
 
 } // namespace renderer

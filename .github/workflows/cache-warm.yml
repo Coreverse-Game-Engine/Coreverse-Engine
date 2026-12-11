@@ -7,6 +7,7 @@ name: Cache warm
 #     cache key contains the compiler), before the next pull request needs it.
 # Pull requests only restore these caches (see .github/actions/vcpkg-cache).
 # It is the same workflow as in ci.yml, so there is nothing to keep in sync.
+# It also runs the C++ validation (validation.yml) on Linux, Windows and macOS.
 # Remove the schedule if the nightly run is not wanted; the cache then only
 # lives as long as pushes to the default branch keep refreshing it.
 
@@ -39,3 +40,13 @@ jobs:
             # crate with the cheaper profile). Pushes to main/develop build and
             # cache the full release profile themselves.
             fast-rust: true
+
+    # The debugger / AddressSanitizer / UBSan runs on all three OSes. Pull requests only
+    # run the Linux part (ci.yml); Windows and macOS are checked here, every night.
+    validation:
+        needs: image
+        uses: ./.github/workflows/validation.yml
+        with:
+            image: ${{ needs.image.outputs.ref }}
+            fast-rust: true
+            all-platforms: true

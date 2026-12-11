@@ -9,6 +9,7 @@
 
 #include "renderer/RenderError.hpp"
 #include "renderer/ShaderModule.hpp"
+#include "renderer/ShaderReflection.hpp"
 
 namespace renderer {
 
@@ -37,6 +38,14 @@ struct LoadedShader {
     std::string fallbackReason;
 };
 
+/// Where a loaded reflection came from (see ShaderLoader::LoadReflection()).
+struct LoadedReflection {
+    ShaderReflection reflection;
+    ShaderOrigin origin = ShaderOrigin::Builtin;
+    /// Same meaning as LoadedShader::fallbackReason.
+    std::string fallbackReason;
+};
+
 /// Turns a shader name into a ShaderModule: first the file `shaders/<name>.spv` through the
 /// reader, then - when there is no reader, or that file cannot be used - the built-in module of
 /// the same name. A name that is neither a usable file nor a built-in is an error.
@@ -48,6 +57,7 @@ class ShaderLoader
 public:
     static constexpr std::string_view kDirectory = "shaders/";
     static constexpr std::string_view kExtension = ".spv";
+    static constexpr std::string_view kReflectionExtension = ".reflection.json";
 
     /// `reader` may be empty: only built-in shaders are available then.
     explicit ShaderLoader(RenderDevice& device, ShaderBinaryReader reader = {});
@@ -56,8 +66,18 @@ public:
     /// used to address a subfolder. Empty names, absolute paths, "..", ':' and '\\' are rejected.
     [[nodiscard]] std::expected<LoadedShader, RenderError> Load(std::string_view name) const;
 
+    /// Loads and parses the reflection JSON that belongs to shader `name`: first the file
+    /// `shaders/<name>.reflection.json` through the reader, then the built-in copy, with the same
+    /// fallback rules and name checks as Load(). A separate call (not part of LoadedShader) because
+    /// only code that builds descriptor layouts needs it. Load both for the same name from the same
+    /// source - generate_builtin_shaders.py's --spv-dir writes the pair together.
+    [[nodiscard]] std::expected<LoadedReflection, RenderError> LoadReflection(std::string_view name) const;
+
     /// The path the reader is asked for: "shaders/<name>.spv".
     [[nodiscard]] static std::string PathFor(std::string_view name);
+
+    /// The path the reader is asked for the reflection: "shaders/<name>.reflection.json".
+    [[nodiscard]] static std::string ReflectionPathFor(std::string_view name);
 
 private:
     RenderDevice* m_device;

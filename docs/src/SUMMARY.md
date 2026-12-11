@@ -14,5 +14,6 @@
 - [Threading](threading.md)
 - [Events](event.md)
 - [Reflection](reflection.md)
+- [Serialization](serialization.md)
 - [Editor](editor.md)
 - [Continuous integration](ci.md)

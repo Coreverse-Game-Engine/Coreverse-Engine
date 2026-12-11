@@ -84,6 +84,9 @@ cpp .clang-tidy
 cpp devkit/ci/*
 cpp devkit/scripts/setup/*
 cpp devkit/scripts/configure-windows.ps1
+# The C++ validation tool (debugger, AddressSanitizer, UBSan runs) and what it builds.
+cpp devkit/scripts/run_cpp_validation.py
+cpp devkit/scripts/cpp_validation/*
 # The workspace files decide how the Rust staticlib that C++ links is built.
 cpp Cargo.toml
 cpp Cargo.lock

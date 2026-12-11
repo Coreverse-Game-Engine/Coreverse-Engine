@@ -30,4 +30,52 @@ inline constexpr std::uint16_t kCubeIndices[] = {
     0, 1, 5, 0, 5, 4, // -Y
 };
 
+/// A cube spanning [-1, 1] with its own four vertices per face (24 in all), so each face carries the
+/// UVs (0,0) .. (1,1) of the whole texture, for the textured mesh shader (TexturedVertex). Within a
+/// face u grows towards +X / the face's right and v grows downwards, as seen from outside with +Y up
+/// (texture row 0 is the top of the picture); the +Z face is the one the graphics tests look at.
+/// Triangles are counter-clockwise seen from outside, like kCubeVertices.
+inline constexpr TexturedVertex kTexturedCubeVertices[] = {
+    // +Z (front): left -X, right +X
+    {{-1.0F, -1.0F, 1.0F}, {0.0F, 1.0F}},
+    {{1.0F, -1.0F, 1.0F}, {1.0F, 1.0F}},
+    {{1.0F, 1.0F, 1.0F}, {1.0F, 0.0F}},
+    {{-1.0F, 1.0F, 1.0F}, {0.0F, 0.0F}},
+    // -Z (back): left +X, right -X
+    {{1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
+    {{-1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
+    {{-1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
+    {{1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    // +X (right): left +Z, right -Z
+    {{1.0F, -1.0F, 1.0F}, {0.0F, 1.0F}},
+    {{1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
+    {{1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
+    {{1.0F, 1.0F, 1.0F}, {0.0F, 0.0F}},
+    // -X (left): left -Z, right +Z
+    {{-1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
+    {{-1.0F, -1.0F, 1.0F}, {1.0F, 1.0F}},
+    {{-1.0F, 1.0F, 1.0F}, {1.0F, 0.0F}},
+    {{-1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    // +Y (top): left -X, right +X, picture top towards -Z
+    {{-1.0F, 1.0F, 1.0F}, {0.0F, 1.0F}},
+    {{1.0F, 1.0F, 1.0F}, {1.0F, 1.0F}},
+    {{1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
+    {{-1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    // -Y (bottom): left -X, right +X, picture top towards +Z
+    {{-1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
+    {{1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
+    {{1.0F, -1.0F, 1.0F}, {1.0F, 0.0F}},
+    {{-1.0F, -1.0F, 1.0F}, {0.0F, 0.0F}},
+};
+
+/// 12 triangles, 16-bit indices (IndexType::U16): two per face, four vertices per face.
+inline constexpr std::uint16_t kTexturedCubeIndices[] = {
+    0,  1,  2,  0,  2,  3,  // +Z
+    4,  5,  6,  4,  6,  7,  // -Z
+    8,  9,  10, 8,  10, 11, // +X
+    12, 13, 14, 12, 14, 15, // -X
+    16, 17, 18, 16, 18, 19, // +Y
+    20, 21, 22, 20, 22, 23, // -Y
+};
+
 } // namespace renderer

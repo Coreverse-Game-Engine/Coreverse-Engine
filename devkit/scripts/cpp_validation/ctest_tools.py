@@ -13,6 +13,13 @@ from .context import Context
 from .toolchain import diagnose_loader_failure
 
 
+def label_exclusion(ctx: Context) -> list[str]:
+    """`-LE <regex>` for --exclude-label (CTest ORs several -LE regexes only through one regex)."""
+    if not ctx.exclude_labels:
+        return []
+    return ["-LE", "|".join(f"^{label}$" for label in ctx.exclude_labels)]
+
+
 def parse_ctest_xml(xml_path: Path) -> tuple[int, int, int, int]:
     """(tests, failures, errors, skipped) of a CTest --output-junit file."""
     try:
@@ -44,6 +51,7 @@ def run_ctest_phase(
         "--output-junit", path_arg(xml_report),
         "--output-log", path_arg(output_log),
     ]
+    command += label_exclusion(ctx)
     code = run_logged(command, console_log, cwd=ctx.root, env=env, dry_run=ctx.dry_run)
     if ctx.dry_run:
         return True, 0, 0, 0
@@ -62,6 +70,7 @@ def discover_tests(ctx: Context, env: dict[str, str], json_path: Path, log_path:
         ctx.tools.get("ctest", "ctest"), "--test-dir", path_arg(ctx.build_dir("debugger")),
         "-C", ctx.config, "--show-only=json-v1",
     ]
+    command += label_exclusion(ctx)
     code, text = run_capture(command, env, ctx.root)
     log_path.write_text(f"COMMAND: {' '.join(command)}\nEXIT CODE: {code}\n\n{text}", encoding="utf-8")
     if code != 0:
