@@ -5,7 +5,14 @@
 //! program, so the numbers are exact bytes, not estimates. The counters are process-wide, so everything is one
 //! test function that runs its steps one after another. Run it with
 //! `cargo test -p serialization --test memory_cost -- --nocapture` to see the table it prints; the numbers
-//! belong in `docs/src/serialization.md` (the section about D1). Under Miri the world is much smaller.
+//! belong in `docs/src/serialization.md` (the section about D1).
+//!
+//! Not run under Miri: with a custom global allocator Miri calls the allocator of the standard library of the
+//! host instead of its own, and on Windows that one (the header it keeps in front of over-aligned blocks) is
+//! reported as undefined behaviour by Stacked Borrows when the test harness frees such a block. The report is
+//! about `std` (`sys/alloc/windows.rs`), not about this crate, which has no `unsafe` code, nor about
+//! `TrackingAllocator`, which forwards every call unchanged.
+#![cfg(not(miri))]
 
 use std::alloc::System;
 use std::collections::BTreeMap;
@@ -108,12 +115,12 @@ fn ratio(part: u64, whole: u64) -> f64 {
 /// Step 1: nothing is left behind. The first uses fill caches that live as long as the program (descriptions
 /// of types, interned names), so they are done before the baseline is taken.
 fn nothing_is_left_behind(registry: &TypeRegistry) {
-    let small = world(if cfg!(miri) { 4 } else { 64 });
+    let small = world(64);
     cycle(registry, &small);
     cycle(registry, &small);
 
     let baseline = live();
-    let rounds = if cfg!(miri) { 2 } else { 10 };
+    let rounds = 10;
     for _ in 0..rounds {
         cycle(registry, &small);
     }
@@ -126,7 +133,7 @@ fn nothing_is_left_behind(registry: &TypeRegistry) {
 
 /// Step 2: the numbers of D1.
 fn the_cost_of_the_value_hub(registry: &TypeRegistry) {
-    let entities = if cfg!(miri) { 4 } else { 2048 };
+    let entities = 2048;
     let json_options = JsonOptions::default();
     let binary_options = BinaryOptions::default();
 
@@ -185,7 +192,7 @@ fn hostile_files_do_not_make_the_reader_allocate() {
     let mut files = common::lying_files();
 
     // A nesting a million levels deep, one byte of content per level.
-    let depth = if cfg!(miri) { 5_000 } else { 1_000_000 };
+    let depth = 1_000_000;
     let mut payload = vec![0x00];
     for _ in 0..depth {
         payload.extend_from_slice(&[common::TAG_SEQ, 0x01]);

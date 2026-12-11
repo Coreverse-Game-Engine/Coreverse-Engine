@@ -316,7 +316,7 @@ outside the program, and the documentation that closes the plan.
 | `tests/concurrency.rs` | **One registry, many threads.** Eight threads write and read through one `Arc<TypeRegistry>` (documents of both formats, tagged documents, `to_value`, `from_value`), half of them with data built in the opposite order and with other hash seeds, and every thread has to produce exactly the bytes the main thread produced (D8). Errors (a limit, a damaged file) are the same on every thread. A set of `Migrations` is shared the same way. A compile-time check says that `Value`, the options, the reports, the errors, `Migrations` and `TypeRegistry` are `Send + Sync`. |
 | `tests/memory_cost.rs` | **Memory, exactly.** The test installs the `TrackingAllocator` of the `memory` crate as the allocator of its own program (safe code; the counters are process-wide, so the whole file is one test). It checks that write-and-read cycles of both formats leave nothing behind, prints the table of D1 (see below) and checks that a file that claims a billion items, or is nested a million levels deep, makes the reader allocate less than 256 KiB. |
 
-All of them scale their work down under Miri (`cfg!(miri)`). `tests/common/mod.rs` holds what `hostile.rs` and
+`hostile.rs` and `concurrency.rs` scale their work down under Miri (`cfg!(miri)`); `memory_cost.rs` is not run under Miri (see the verification commands). `tests/common/mod.rs` holds what `hostile.rs` and
 `memory_cost.rs` share (the generator, CRC-32, a function that builds a binary file with a correct checksum, the
 files that lie).
 
@@ -397,7 +397,6 @@ cargo +nightly miri test -p serialization --test json
 cargo +nightly miri test -p serialization --test binary
 cargo +nightly miri test -p serialization --test migrate
 cargo +nightly miri test -p serialization --test hostile
-cargo +nightly miri test -p serialization --test memory_cost
 cargo +nightly miri test -p serialization --test concurrency
 cargo +nightly miri test -p serialization --all-features --test vfs
 cargo +nightly miri test -p serialization --all-features --test diagnostics
@@ -406,7 +405,10 @@ MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test -p serialization --t
 ```
 
 The crate has no `unsafe` code, so Miri here mostly checks the code of the crates below it (`reflection`, `memory`)
-and the tests themselves; `memory_cost` is the one test that runs a custom global allocator, which Miri supports.
+and the tests themselves. `tests/memory_cost.rs` is compiled out under Miri (`#![cfg(not(miri))]`): with a custom
+global allocator Miri runs the allocator of the host's `std`, and on Windows Stacked Borrows reports undefined
+behaviour inside `std` itself (`sys/alloc/windows.rs`) when the test harness frees an over-aligned block. It is not a
+bug of this crate or of `TrackingAllocator`; the test runs normally under `cargo test`.
 
 ## Decisions
 
