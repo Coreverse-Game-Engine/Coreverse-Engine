@@ -86,6 +86,22 @@ class CMakeArgumentTests(unittest.TestCase):
         self.assertTrue(any(a.startswith("-DCMAKE_MT:FILEPATH=") for a in args))
         self.assertIn("-DRENDERER_FORCE_VALIDATION=ON", args)
 
+    def test_a_long_checkout_path_moves_the_vcpkg_build_trees(self):
+        long_root = Path("D:/a/Coreverse-Engine/Coreverse-Engine")
+        short = toolchain.vcpkg_short_roots(long_root, {})
+        self.assertEqual(len(short), 2)
+        self.assertTrue(short[0].startswith("--x-buildtrees-root="))
+        self.assertTrue(short[1].startswith("--x-packages-root="))
+        self.assertEqual(toolchain.vcpkg_short_roots(Path("D:/coreverse-engine"), {}), [])
+
+    def test_the_short_root_can_be_chosen_or_switched_off(self):
+        root = Path("D:/a/Coreverse-Engine/Coreverse-Engine")
+        chosen = toolchain.vcpkg_short_roots(root, {"CV_VCPKG_SHORT_ROOT": "C:/vs"})
+        self.assertEqual(chosen, ["--x-buildtrees-root=C:/vs/bt", "--x-packages-root=C:/vs/pk"])
+        self.assertEqual(toolchain.vcpkg_short_roots(root, {"CV_VCPKG_SHORT_ROOT": "off"}), [])
+        # A short path is moved only when asked to.
+        self.assertEqual(len(toolchain.vcpkg_short_roots(Path("D:/x"), {"CV_VCPKG_SHORT_ROOT": "C:/vs"})), 2)
+
     def test_linux_arguments(self):
         args = toolchain.cmake_common_args(self.make_ctx("Linux", "x86_64"), Path("/repo/build/x"))
         self.assertIn("-DCMAKE_CXX_COMPILER=clang++", args)
