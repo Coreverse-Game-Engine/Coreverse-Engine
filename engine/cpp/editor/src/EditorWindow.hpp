@@ -123,8 +123,8 @@ private:
     bool m_smokeResized = false;
     bool m_smokeDone = false;
     unsigned m_smokeRebuilds = 0;
-    bool m_lossTest = false;      ///< enableDeviceLossTest() was called.
-    bool m_lossTriggered = false; ///< The loss has been simulated.
+    bool m_lossTest = false;             ///< enableDeviceLossTest() was called.
+    bool m_lossTriggered = false;        ///< The loss has been simulated.
     bool m_requireProjectAssets = false; ///< requireProjectAssets() was called.
 };
 

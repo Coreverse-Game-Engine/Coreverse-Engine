@@ -265,9 +265,10 @@ void EditorWindow::onFrameRendered(quint64 totalFrames)
                 // A device without dynamic rendering draws no scene (initialize() would have failed for any
                 // other reason): there is nothing to load the files into, so nothing to check.
                 qWarning() << "editor smoke test: no scene pass on this device, the project's files were not exercised";
-            } else if (pass->GetShaderOrigin() != renderer::ShaderOrigin::Loaded ||
-                       pass->GetTextureOrigin() != renderer::TextureOrigin::Loaded ||
-                       !pass->GetFallbackReasons().empty()) {
+            } else if (
+                pass->GetShaderOrigin() != renderer::ShaderOrigin::Loaded ||
+                pass->GetTextureOrigin() != renderer::TextureOrigin::Loaded || !pass->GetFallbackReasons().empty()
+            ) {
                 qCritical().noquote() << "editor smoke test: the scene is not drawing with the project's own shader and"
                                       << "texture:" << m_renderer->sceneDescription();
                 QApplication::exit(smoke_exit::kProjectAssetsNotUsed);

@@ -77,7 +77,8 @@ struct TextureData {
     /// Byte offset of stored level `level` inside `pixels`.
     [[nodiscard]] std::size_t LevelOffset(std::uint32_t level) const noexcept
     {
-        return static_cast<std::size_t>(TexturePixelBytes(width, height, format, level < mipLevels ? level : mipLevels)
+        return static_cast<std::size_t>(
+            TexturePixelBytes(width, height, format, level < mipLevels ? level : mipLevels)
         );
     }
 
