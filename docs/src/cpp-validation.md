@@ -78,6 +78,15 @@ drivers can hang), the whole process tree is killed and the executable is run on
 debugger. Its exit code decides, and the test is reported as `PASS-NO-DEBUGGER` with a warning. With
 `--strict-debugger` such a test fails instead.
 
+## Long checkout paths (Windows)
+
+vcpkg builds Qt and the Vulkan validation layers in `third_party/vcpkg/buildtrees`, whose paths are deep. On a
+GitHub runner the checkout is `D:\a\Coreverse-Engine\Coreverse-Engine`, which is long enough to push some of them
+over Windows' 260 character limit; it only shows on a build from scratch (a restored binary cache never builds). When
+the checkout path is longer than 30 characters the tool passes `--x-buildtrees-root` and `--x-packages-root` to vcpkg
+(`-DVCPKG_INSTALL_OPTIONS`), pointing at `<drive root>/vcpkg-short`. `CV_VCPKG_SHORT_ROOT=<dir>` chooses another
+directory and `CV_VCPKG_SHORT_ROOT=off` disables it. A short path such as `D:\coreverse-engine` is left alone.
+
 ## Logs
 
 Everything goes to `logs/` (deleted at the start of every run): `summary.txt`, `tool_versions.log`,

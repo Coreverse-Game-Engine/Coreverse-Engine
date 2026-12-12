@@ -178,6 +178,18 @@ jobs:
               with:
                   revision: validation-1
 
+            # Qt and the Vulkan layers have deep build trees and a cold vcpkg build (this job's
+            # own cache entry) runs from D:\\a\\Coreverse-Engine\\Coreverse-Engine, a long checkout
+            # path. The tool moves vcpkg's build trees to D:\\vcpkg-short (devkit/scripts/
+            # cpp_validation/toolchain.py, vcpkg_short_roots); long path support is switched on as
+            # well, for the tools that honour it.
+            - name: Allow long paths
+              shell: pwsh
+              run: |
+                  git config --system core.longpaths true
+                  New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
+                      -Name 'LongPathsEnabled' -Value 1 -PropertyType DWORD -Force | Out-Null
+
             # Installs the toolchain this job needs: LLVM/clang-cl, LLDB, Ninja, cbindgen,
             # Rust, vcpkg and Visual Studio's MSVC environment.
             - name: Bootstrap

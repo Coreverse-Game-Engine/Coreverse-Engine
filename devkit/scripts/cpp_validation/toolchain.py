@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from .common import (
@@ -255,6 +256,35 @@ def sanitizer_env(phase: str, env: dict[str, str]) -> None:
 
 # --------------------------------------------------------------------------- CMake
 
+# Qt and the Vulkan validation layers have deep build trees; with vcpkg's default buildtrees under
+# <repo>/third_party/vcpkg/buildtrees a long checkout path (D:\\a\\Coreverse-Engine\\Coreverse-Engine
+# on a GitHub runner) pushes files over Windows' 260 character limit, which only shows on a build
+# from scratch (a restored binary cache never touches the build trees).
+SHORT_ROOT_MIN_LENGTH = 30
+
+
+def vcpkg_short_roots(root: Path, environ: Mapping[str, str]) -> list[str]:
+    """vcpkg options that move its build trees and package staging to a short path.
+
+    Windows only (the caller checks). CV_VCPKG_SHORT_ROOT=<dir> chooses the directory, "off"
+    disables it; without the variable it is used when the checkout path is longer than
+    SHORT_ROOT_MIN_LENGTH characters, in <drive root>/vcpkg-short.
+    """
+    choice = environ.get("CV_VCPKG_SHORT_ROOT", "").strip()
+    if choice.lower() == "off":
+        return []
+    if choice:
+        base = Path(choice)
+    elif len(str(root)) > SHORT_ROOT_MIN_LENGTH:
+        base = Path(root.anchor or "/") / "vcpkg-short"
+    else:
+        return []
+    return [
+        f"--x-buildtrees-root={base.as_posix()}/bt",
+        f"--x-packages-root={base.as_posix()}/pk",
+    ]
+
+
 def cmake_common_args(ctx: Context, build_dir: Path) -> list[str]:
     profile = ctx.profile
     root = ctx.root
@@ -284,6 +314,9 @@ def cmake_common_args(ctx: Context, build_dir: Path) -> list[str]:
         args.append("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
         if mt:
             args.append(f"-DCMAKE_MT:FILEPATH={path_arg(Path(mt))}")
+        short = vcpkg_short_roots(root, os.environ)
+        if short:
+            args.append("-DVCPKG_INSTALL_OPTIONS=" + ";".join(short))
     return args
 
 
