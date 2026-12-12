@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
+#include "cv-math/Math.hpp"
 #include "renderer/CommandBuffer.hpp"
 #include "renderer/GraphicsAPI.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
@@ -17,6 +19,9 @@ constexpr std::uint32_t kFramesInFlight = 2;
 /// How many times in a row DrawFrame() rebuilds after a lost device/surface before giving up.
 constexpr std::uint32_t kMaxConsecutiveRecoveries = 3;
 constexpr double kColorCycleSeconds = 8.0;
+/// The cube's turning speed, radians per second around Y (X turns at two thirds of it), and the camera.
+constexpr float kCubeSpinRadiansPerSecond = 0.9F;
+constexpr float kFovYRadians = 1.0471976F; // 60 degrees
 
 std::string Describe(const renderer::RenderError& error)
 {
@@ -119,6 +124,7 @@ renderer::SwapchainDesc RendererBridge::MakeSwapchainDesc() const noexcept
     desc.preferredImageCount = 2;
     desc.width = m_width;
     desc.height = m_height;
+    desc.depthBuffer = true; // for the scene's depth test (BeginRendering() attaches it)
     return desc;
 }
 
@@ -165,8 +171,59 @@ std::expected<void, std::string> RendererBridge::OnSurfaceCreated(
         return std::unexpected("frame sync: " + Describe(frameSync.error()));
     }
     m_frameSync = std::move(*frameSync);
+
+    if (auto scene = CreateScene(); !scene) {
+        ReleaseSurface();
+        return std::unexpected(scene.error());
+    }
     m_handle = handle;
     return {};
+}
+
+void RendererBridge::SetAssetSource(AssetSource source)
+{
+    m_assets = std::move(source);
+}
+
+std::expected<void, std::string> RendererBridge::CreateScene()
+{
+    renderer::TexturedMeshPassDesc desc;
+    desc.shaderReader = m_assets.shaders;
+    desc.textureReader = m_assets.textures;
+    desc.framesInFlight = kFramesInFlight;
+
+    auto pass = renderer::TexturedMeshPass::Create(*m_device, m_swapchain, desc);
+    if (!pass) {
+        if (pass.error().code == renderer::RenderErrorCode::Unsupported) {
+            // No Vulkan 1.3 dynamic rendering (Create() has already retried without bindless): the runtime
+            // still runs, it draws the clear colour only.
+            std::fprintf(
+                stderr,
+                "coreverse-runtime: graphics pass unavailable, drawing the clear colour only: %s\n",
+                pass.error().detail.c_str()
+            );
+            return {};
+        }
+        return std::unexpected("scene: " + Describe(pass.error()));
+    }
+    m_pass = std::move(*pass);
+    for (const std::string& reason : m_pass.GetFallbackReasons()) {
+        std::fprintf(stderr, "coreverse-runtime: scene asset fell back to the built-in one: %s\n", reason.c_str());
+    }
+    return {};
+}
+
+std::string RendererBridge::DescribeScene() const
+{
+    if (!m_pass.IsValid()) {
+        return {};
+    }
+    const unsigned levels = m_pass.GetTextureMipLevels();
+    return std::string("textured cube - ") + (m_pass.IsBindless() ? "bindless" : "bound") + ", shader " +
+           (m_pass.GetShaderOrigin() == renderer::ShaderOrigin::Loaded ? "file" : "built-in") + ", texture " +
+           (m_pass.GetTextureOrigin() == renderer::TextureOrigin::Loaded ? "file" : "built-in") + " " +
+           std::to_string(m_pass.GetTextureWidth()) + "x" + std::to_string(m_pass.GetTextureHeight()) + " (" +
+           std::to_string(levels) + (levels == 1 ? " level)" : " levels)");
 }
 
 void RendererBridge::OnSurfaceLost() noexcept
@@ -181,6 +238,7 @@ void RendererBridge::ReleaseSurface() noexcept
         // The GPU must be done with the swapchain images before they go away.
         m_device->WaitIdle();
     }
+    m_pass = renderer::TexturedMeshPass{}; // its pipeline belongs to the swapchain that is going away
     m_frameSync = renderer::FrameSync{};
     m_swapchain = renderer::Swapchain{};
     m_surface = renderer::Surface{};
@@ -259,8 +317,39 @@ std::expected<bool, std::string> RendererBridge::DrawFrame(double seconds)
     if (auto r = commands.Begin(); !r) {
         return FrameFailed("record begin", r.error());
     }
-    if (auto r = commands.ClearColor(frame.imageHandle, ClearColorAt(seconds)); !r) {
-        return FrameFailed("record clear", r.error());
+    if (!m_pass.IsValid()) {
+        if (auto r = commands.ClearColor(frame.imageHandle, ClearColorAt(seconds)); !r) {
+            return FrameFailed("record clear", r.error());
+        }
+    } else {
+        namespace m = cv_math;
+        const float time = static_cast<float>(seconds);
+        const float aspect = static_cast<float>(frame.extent.width) / static_cast<float>(frame.extent.height);
+        const m::Mat4 model = m::Mat4::fromRotationY(time * kCubeSpinRadiansPerSecond) *
+                              m::Mat4::fromRotationX(time * kCubeSpinRadiansPerSecond * 0.66F);
+        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 proj = m::Mat4::perspectiveRh(kFovYRadians, aspect, 0.1F, 100.0F);
+        const m::Mat4 viewProjection = proj * view;
+        renderer::TexturedMeshDraw draw;
+        std::copy_n(model.data(), 16, draw.model);
+        std::copy_n(viewProjection.data(), 16, draw.viewProjection);
+
+        // The same animated background as the clear-only frame, darker so the cube stands out.
+        renderer::RenderingDesc rendering{};
+        rendering.color = ClearColorAt(seconds);
+        rendering.color.r *= 0.5F;
+        rendering.color.g *= 0.5F;
+        rendering.color.b *= 0.5F;
+        rendering.clearDepth = 1.0F;
+        if (auto r = commands.BeginRendering(m_swapchain, frame.imageIndex, rendering); !r) {
+            return FrameFailed("record begin rendering", r.error());
+        }
+        if (auto r = m_pass.Record(m_frameSync, frame, draw); !r) {
+            return FrameFailed("record scene", r.error());
+        }
+        if (auto r = commands.EndRendering(m_swapchain, frame.imageIndex); !r) {
+            return FrameFailed("record end rendering", r.error());
+        }
     }
     if (auto r = commands.End(); !r) {
         return FrameFailed("record end", r.error());

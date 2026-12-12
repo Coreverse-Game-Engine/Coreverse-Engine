@@ -8,7 +8,7 @@
 # which is what `--headless` and the ctest below need: no display, no GPU.
 #
 #   coreverse-runtime [--headless] [--frames N] [--trace] [--no-renderer]
-#                     [--title TEXT]
+#                     [--title TEXT] [--project DIR]
 #
 # On Android it is a shared library for the NativeActivity (cv_android_main in
 # src/android_entry.cpp) and on iOS an application bundle; see docs/src/runtime.md.
@@ -46,7 +46,9 @@ target_include_directories(coreverse-runtime PRIVATE src)
 target_link_libraries(coreverse-runtime PRIVATE cv-ffi::cv-ffi compiler_warnings)
 
 if(TARGET renderer::renderer)
-    target_link_libraries(coreverse-runtime PRIVATE renderer::renderer)
+    # renderer::vfs is defined further down in the root CMakeLists.txt (after this directory); a target
+    # name with `::` is resolved when the build system is generated, so the order does not matter.
+    target_link_libraries(coreverse-runtime PRIVATE renderer::renderer renderer::vfs cv-math::cv-math)
     target_compile_definitions(coreverse-runtime PRIVATE CV_RUNTIME_RENDERER=1)
 else()
     message(STATUS "coreverse-runtime: the renderer is not built, the runtime runs without presenting")

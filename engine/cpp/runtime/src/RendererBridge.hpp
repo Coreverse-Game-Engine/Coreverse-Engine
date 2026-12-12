@@ -10,8 +10,11 @@
 #include "cv-ffi/Window.hpp"
 #include "renderer/FrameSync.hpp"
 #include "renderer/RenderDevice.hpp"
+#include "renderer/ShaderLoader.hpp"
 #include "renderer/Surface.hpp"
 #include "renderer/Swapchain.hpp"
+#include "renderer/TextureLoader.hpp"
+#include "renderer/TexturedMeshPass.hpp"
 
 namespace runtime {
 
@@ -23,20 +26,42 @@ namespace runtime {
 [[nodiscard]] std::expected<renderer::NativeWindowHandle, std::string>
 ToRendererHandle(const cv_ffi::window::NativeWindowHandle& handle);
 
-/// The renderer side of the runtime: a Vulkan device, and a surface, swapchain
-/// and frame synchronisation for the window that currently has a surface.
+/// The renderer side of the runtime: a Vulkan device, and a surface, swapchain,
+/// frame synchronisation and scene for the window that currently has a surface.
+///
+/// What it draws (renderer milestone M7) is renderer::TexturedMeshPass - a spinning, textured cube, the same
+/// code the editor's viewport draws with - over the animated background. The shader and the texture come from
+/// the project's VFS when SetAssetSource() was given readers (`coreverse-runtime --project <dir>`) and from
+/// the renderer's built-ins otherwise; the pass takes the bindless or the bound descriptor path depending on
+/// the device. A device without dynamic rendering draws the clear color only.
 ///
 /// The device outlives surfaces (on Android the surface goes away and comes
 /// back while the application lives); the surface and everything built from it
-/// are created on `SurfaceCreated` and destroyed on `SurfaceLost`.
+/// - the pass included, whose pipeline is made for the swapchain's formats - are created on `SurfaceCreated`
+/// and destroyed on `SurfaceLost`.
 class RendererBridge
 {
 public:
+    /// Where the scene's shader and texture files come from: readers over the project's VFS
+    /// (renderer_vfs::MakeVfsShaderReader() / MakeVfsTextureReader()), or empty ones for the built-ins only.
+    struct AssetSource {
+        renderer::ShaderBinaryReader shaders;
+        renderer::TextureBinaryReader textures;
+    };
+
     RendererBridge() = default;
     ~RendererBridge();
 
     RendererBridge(const RendererBridge&) = delete;
     RendererBridge& operator=(const RendererBridge&) = delete;
+
+    /// Sets the readers for the scene's files; call it before the first OnSurfaceCreated(). It also applies to
+    /// every rebuild after a lost device or surface, so a recovery reloads the files the same way.
+    void SetAssetSource(AssetSource source);
+
+    /// One line about the scene that is drawing ("textured cube - bindless, shader built-in, texture file
+    /// 64x64 (7 levels)"); empty while there is no scene (no surface, or no dynamic rendering).
+    [[nodiscard]] std::string DescribeScene() const;
 
     /// Builds the surface and swapchain from the handle of a `SurfaceCreated`
     /// event (and the device on the first call). `width` x `height` is the
@@ -51,8 +76,9 @@ public:
     /// Rebuilds the swapchain for a new size. A zero size (minimised) keeps the old one.
     [[nodiscard]] std::expected<void, std::string> Resize(std::uint32_t width, std::uint32_t height);
 
-    /// Draws and presents one frame (a clear colour that cycles with `seconds`).
-    /// Does nothing without a surface. Returns whether a frame was presented.
+    /// Draws and presents one frame: the cube, turning with `seconds`, over a clear colour that cycles with
+    /// `seconds` (just the clear colour when there is no scene). Does nothing without a surface. Returns whether
+    /// a frame was presented.
     [[nodiscard]] std::expected<bool, std::string> DrawFrame(double seconds);
 
     [[nodiscard]] bool HasSurface() const noexcept
@@ -80,10 +106,15 @@ private:
     /// kMaxConsecutiveRecoveries failures in a row (a device that is lost again every frame).
     [[nodiscard]] std::expected<bool, std::string> Recover(std::string_view stage, const renderer::RenderError& error);
 
+    /// Builds the scene on the new swapchain. No dynamic rendering is not an error (no scene then).
+    [[nodiscard]] std::expected<void, std::string> CreateScene();
+
+    AssetSource m_assets;
     std::unique_ptr<renderer::RenderDevice> m_device;
     renderer::Surface m_surface;
     renderer::Swapchain m_swapchain;
     renderer::FrameSync m_frameSync;
+    renderer::TexturedMeshPass m_pass; ///< After the frame sync: it is destroyed first, as it must be.
     std::uint32_t m_width = 0;
     std::uint32_t m_height = 0;
     /// The handle of the live surface (a copy: the pointers inside stay valid until `SurfaceLost`).

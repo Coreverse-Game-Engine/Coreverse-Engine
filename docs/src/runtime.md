@@ -120,7 +120,7 @@ key number and every constant against `ffi.h`, so a drift between the Rust and t
 ## The executable: `coreverse-runtime`
 
 ```text
-coreverse-runtime [--headless] [--frames N] [--trace] [--no-renderer] [--title TEXT]
+coreverse-runtime [--headless] [--frames N] [--trace] [--no-renderer] [--title TEXT] [--project DIR]
 ```
 
 `RuntimeApp` (`engine/cpp/runtime/src/`) creates one window and runs a continuous loop: `AboutToWait` asks for a redraw,
@@ -129,14 +129,19 @@ built (`BUILD_RENDERER=ON`, the default) the surface events drive it:
 
 | Event | `RendererBridge` |
 |:------|:-----------------|
-| `SurfaceCreated(handle)` | converts the handle to `renderer::NativeWindowHandle` (it refuses a handle of the wrong kind), creates the Vulkan device on the first surface, then the surface, swapchain and frame sync |
+| `SurfaceCreated(handle)` | converts the handle to `renderer::NativeWindowHandle` (it refuses a handle of the wrong kind), creates the Vulkan device on the first surface, then the surface, swapchain, frame sync and the scene (`renderer::TexturedMeshPass`) |
 | `Resized` | rebuilds the swapchain (a zero size keeps the old one) |
-| `RedrawRequested` | acquires an image, clears it with a slowly cycling colour, presents |
-| `SurfaceLost` | waits for the GPU and destroys frame sync, swapchain and surface before the handler returns; the device stays for the next surface |
+| `RedrawRequested` | acquires an image, draws the spinning textured cube over a slowly cycling background (the clear colour only on a device without dynamic rendering), presents |
+| `SurfaceLost` | waits for the GPU and destroys the scene, frame sync, swapchain and surface before the handler returns; the device stays for the next surface (the scene is built again on the next `SurfaceCreated`, from the same files) |
 
 The renderer's `NativeWindowHandle` now has an Android field (`nativeWindow`, an `ANativeWindow*`, with the matching
 `vkCreateAndroidSurfaceKHR` branch and CMake definition), next to Win32, Xlib, Wayland and Metal. iOS uses the Metal
 field like macOS: Vulkan's Metal surface takes the `CAMetalLayer` of a `UIView` as well as of an `NSView`.
+
+`--project DIR` opens the project in `DIR` (`cv_ffi::vfs::Init`, development mode) before the loop starts, so the scene's
+shader and texture are read from `DIR/Assets/shaders` and `DIR/Assets/textures`; anything missing or unusable falls back to
+the built-in one (the reason goes to stderr) and the line `coreverse-runtime: scene: ...` on stdout says what draws.
+See [Rendering](rendering.md).
 
 CMake option `BUILD_RUNTIME` (default `ON`) builds it. With `-DBUILD_TESTS=ON` it also registers
 `coreverse_runtime_headless`, which runs `coreverse-runtime --headless --frames 3` and expects exit code 0; it needs no
@@ -156,5 +161,5 @@ display and no GPU.
 
 * The Android and iOS backends (the next phase): until then `ffi_platform_run` cannot start a window on them, and the
   `ANativeWindow` and mobile `CAMetalLayer` paths of the renderer are compile-checked only.
-* A game on top of the loop: `RuntimeApp` presents a clear colour. Scene, assets and the ECS are separate work.
+* A game on top of the loop: `RuntimeApp` draws one textured cube. Scenes, an asset pipeline and the ECS are separate work.
 * Gamepads, clipboard and dialogs are outside the plan.

@@ -26,6 +26,7 @@ inline constexpr int kNoSwapchainRebuild = 3;
 inline constexpr int kValidationErrors = 4;
 inline constexpr int kValidationMissing = 5;
 inline constexpr int kNoDeviceRecovery = 6;
+inline constexpr int kProjectAssetsNotUsed = 7;
 } // namespace smoke_exit
 
 /// Coreverse Editor's main window.
@@ -74,6 +75,20 @@ public:
     /// kept rendering.md until the end (exit code kNoDeviceRecovery otherwise).
     void enableDeviceLossTest();
 
+    /// Makes the viewport load the scene's shader (`shaders/textured_mesh*.spv` + reflection) and texture
+    /// (`textures/checker.cvtex`) through the VFS (Root::Assets of the open project) instead of using the
+    /// renderer's built-ins only; a file that is missing or unusable still falls back to the built-in one.
+    /// The VFS must be initialized first (cv_ffi::vfs::Init - main() does that for `--project <dir>`), and
+    /// this must be called before the window is shown. Also covers every rebuild after a lost device.
+    void useProjectAssets();
+
+    /// Only together with enableSmokeTest() and useProjectAssets() (`editor --project <dir> --smoke-frames N
+    /// --expect-project-assets`): at the end the scene must be drawing with the shader AND the texture it
+    /// loaded from the project's files - none fell back to a built-in - which, together with
+    /// enableDeviceLossTest(), also proves that the recovery reloads them (exit code kProjectAssetsNotUsed
+    /// otherwise).
+    void requireProjectAssets();
+
 protected:
     void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
@@ -110,6 +125,7 @@ private:
     unsigned m_smokeRebuilds = 0;
     bool m_lossTest = false;      ///< enableDeviceLossTest() was called.
     bool m_lossTriggered = false; ///< The loss has been simulated.
+    bool m_requireProjectAssets = false; ///< requireProjectAssets() was called.
 };
 
 } // namespace editor
