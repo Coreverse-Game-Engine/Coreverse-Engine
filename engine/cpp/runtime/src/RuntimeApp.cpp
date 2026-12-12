@@ -7,6 +7,8 @@
 
 #if defined(CV_RUNTIME_RENDERER)
     #include "RendererBridge.hpp"
+    #include "renderer_vfs/VfsShaderReader.hpp"
+    #include "renderer_vfs/VfsTextureReader.hpp"
 #else
 namespace runtime {
 // No renderer in this build: an empty type keeps RuntimeApp's unique_ptr complete.
@@ -165,6 +167,11 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
                 }
                 if (m_renderer == nullptr) {
                     m_renderer = std::make_unique<RendererBridge>();
+                    if (m_options.projectAssets) {
+                        m_renderer->SetAssetSource(
+                            {renderer_vfs::MakeVfsShaderReader(), renderer_vfs::MakeVfsTextureReader()}
+                        );
+                    }
                 }
                 std::uint32_t width = 1;
                 std::uint32_t height = 1;
@@ -174,6 +181,8 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
                 }
                 if (auto result = m_renderer->OnSurfaceCreated(created.handle, width, height); !result) {
                     Fail(ctx, result.error());
+                } else if (const std::string scene = m_renderer->DescribeScene(); !scene.empty()) {
+                    std::printf("coreverse-runtime: scene: %s\n", scene.c_str());
                 }
 #else
                 (void)created;

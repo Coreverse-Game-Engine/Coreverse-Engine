@@ -20,6 +20,10 @@ struct Options {
     /// Do not create a device and swapchain even if the renderer is built.
     bool useRenderer = true;
     std::string title = "Coreverse";
+    /// Load the scene's shader and texture through the VFS (the project was opened with cv_ffi::vfs::Init
+    /// before the loop started - main() does that for `--project <dir>`); a file that is missing or unusable
+    /// still falls back to the built-in one.
+    bool projectAssets = false;
 };
 
 /// Owns the renderer when there is one; defined in RendererBridge.hpp.

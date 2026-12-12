@@ -25,6 +25,10 @@ add_library(renderer STATIC
         src/ShaderReflection.cpp
         src/UniformRing.cpp
         src/BindlessTable.cpp
+        src/TextureFile.cpp
+        src/BuiltinTextures.cpp
+        src/TextureLoader.cpp
+        src/TexturedMeshPass.cpp
         src/GraphicsPipeline.cpp
         src/BuiltinShaders.cpp
         src/ShaderModule.cpp

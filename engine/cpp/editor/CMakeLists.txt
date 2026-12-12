@@ -24,6 +24,10 @@ if(NOT TARGET renderer::renderer)
     message(FATAL_ERROR "The editor presents through the renderer library: enable BUILD_RENDERER (or disable BUILD_EDITOR).")
 endif()
 
+if(NOT TARGET renderer::vfs)
+    message(FATAL_ERROR "The editor loads the scene's shader and texture through the VFS (renderer-vfs), which the root CMakeLists.txt adds whenever the editor and the renderer are both built.")
+endif()
+
 if(NOT TARGET cv-ffi::cv-ffi)
     message(FATAL_ERROR "The editor talks to the VFS/logger through cv-ffi, which BUILD_EDITOR should have already added (see the root CMakeLists.txt).")
 endif()
@@ -80,6 +84,7 @@ target_link_libraries(editor
         PRIVATE
         compiler_warnings
         renderer::renderer
+        renderer::vfs
         cv-ffi::cv-ffi
         cv-math::cv-math
         Qt6::Core

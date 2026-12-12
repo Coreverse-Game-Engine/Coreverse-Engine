@@ -4,10 +4,13 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include "RuntimeApp.hpp"
+#include "cv-ffi/Vfs.hpp"
 #include "cv-ffi/Window.hpp"
 
 namespace {
@@ -21,6 +24,8 @@ void PrintUsage(std::FILE* out)
         "  --trace          print every window event\n"
         "  --no-renderer    open the window and run the loop without a device or swapchain\n"
         "  --title TEXT     window title\n"
+        "  --project DIR    open the project in DIR: the scene's shader and texture are loaded from its\n"
+        "                   Assets/shaders and Assets/textures (missing files fall back to built-ins)\n"
         "  --help           this text\n"
         "Escape or closing the window exits; F11 toggles borderless fullscreen.\n",
         out
@@ -32,6 +37,7 @@ void PrintUsage(std::FILE* out)
 int main(int argc, char** argv)
 {
     runtime::Options options;
+    std::string projectRoot;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         if (arg == "--headless") {
@@ -50,6 +56,8 @@ int main(int argc, char** argv)
             options.maxFrames = frames;
         } else if (arg == "--title" && i + 1 < argc) {
             options.title = argv[++i];
+        } else if (arg == "--project" && i + 1 < argc) {
+            projectRoot = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             PrintUsage(stdout);
             return 0;
@@ -58,6 +66,28 @@ int main(int argc, char** argv)
             PrintUsage(stderr);
             return 1;
         }
+    }
+
+    // The VFS is a process-wide, initialize-once service: the project is opened here, before the loop (and
+    // so before any renderer object) exists.
+    if (!projectRoot.empty()) {
+        std::error_code notADirectory;
+        if (!std::filesystem::is_directory(projectRoot, notADirectory)) {
+            // The VFS would accept a folder that is not there and every file would then "fall back"; a mistyped
+            // path deserves an error instead.
+            std::fprintf(stderr, "coreverse-runtime: the project folder '%s' does not exist\n", projectRoot.c_str());
+            return 1;
+        }
+        if (auto opened = cv_ffi::vfs::Init(projectRoot, cv_ffi::vfs::Mode::Development); !opened) {
+            std::fprintf(
+                stderr,
+                "coreverse-runtime: cannot open the project '%s': %s\n",
+                projectRoot.c_str(),
+                opened.error().c_str()
+            );
+            return 1;
+        }
+        options.projectAssets = true;
     }
 
     runtime::RuntimeApp app(options);

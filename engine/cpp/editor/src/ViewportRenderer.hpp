@@ -10,12 +10,14 @@
 
 #include <QTimer>
 
-#include "renderer/Buffer.hpp"
 #include "renderer/FrameSync.hpp"
-#include "renderer/GraphicsPipeline.hpp"
 #include "renderer/RenderDevice.hpp"
+#include "renderer/RenderError.hpp"
+#include "renderer/ShaderLoader.hpp"
 #include "renderer/Surface.hpp"
 #include "renderer/Swapchain.hpp"
+#include "renderer/TextureLoader.hpp"
+#include "renderer/TexturedMeshPass.hpp"
 
 namespace cv_ffi {
 class Logger;
@@ -38,8 +40,13 @@ class ViewportWidget;
 /// could be seen (viewport hidden, window minimized) and whenever the
 /// swapchain has to be rebuilt but cannot be yet (zero-sized viewport, a
 /// failed rebuild — those retry on the next resize and on a slow timer).
-/// Nothing but a clear is drawn: pipelines and draw calls are later phases.
+/// What is drawn (renderer milestone M7): a spinning, textured cube - renderer::TexturedMeshPass, the same
+/// code path the runtime draws with - over the animated background. The shader and the texture come from
+/// the project's VFS when the editor has one (setAssetSource(); `editor --project <dir>`) and from the
+/// renderer's built-ins otherwise; the pass takes the bindless or the bound descriptor path depending on
+/// what the device offers. A device without dynamic rendering draws the animated clear color only.
 ///
+
 /// Lifetime rules (renderer/RenderDevice.hpp): a FrameSync and a Swapchain
 /// must die before the Surface they present to, a Surface before the
 /// device's Shutdown(), and the native window (and, on X11, the Display* the
@@ -131,12 +138,32 @@ public:
     /// timer; public so callers (and tests) can force it.
     [[nodiscard]] std::expected<bool, QString> rebuildSwapchain(bool force = false);
 
+    /// Where the scene's shader and texture files come from: the project's VFS (renderer_vfs readers) or
+    /// nothing, which means the renderer's built-in shader and texture. Set it before initialize(); it also
+    /// applies to every rebuild after a lost device. Without a reader the built-ins are used.
+    struct AssetSource {
+        renderer::ShaderBinaryReader shaders;
+        renderer::TextureBinaryReader textures;
+    };
+    void setAssetSource(AssetSource source);
+
     /// True when the viewport draws its scene with the graphics pass; false when the device cannot
-    /// (no Vulkan 1.3 dynamic rendering.md) and it falls back to the animated clear color.
+    /// (no Vulkan 1.3 dynamic rendering) and it falls back to the animated clear color.
     [[nodiscard]] bool graphicsPassActive() const noexcept
     {
-        return m_pipeline.IsValid();
+        return m_pass.IsValid();
     }
+
+    /// The scene's pass, for diagnostics and the smoke test (which path draws, where the shader and the
+    /// texture came from); nullptr when there is none (not initialized, or no dynamic rendering).
+    [[nodiscard]] const renderer::TexturedMeshPass* scenePass() const noexcept
+    {
+        return m_pass.IsValid() ? &m_pass : nullptr;
+    }
+
+    /// One line describing the scene, for the log and the status bar:
+    /// "textured cube - bindless, shader built-in, texture file 64x64 (7 levels)"; empty without a pass.
+    [[nodiscard]] QString sceneDescription() const;
 
     /// How many times the renderer survived a lost device (see recoverFromDeviceLoss()).
     [[nodiscard]] unsigned deviceRecoveries() const noexcept
@@ -173,14 +200,15 @@ signals:
     /// last interval and the running total.
     void frameStatsUpdated(double framesPerSecond, quint64 totalFrames);
 
-    /// Rendering stopped for good: the device or surface is unusable (device
-    /// lost, out of memory, a failed submit/present). Recovery — rebuilding
-    /// the whole renderer — is not implemented yet; the editor keeps
-    /// running without a viewport image.
+    /// Rendering stopped for good: the device or surface is unusable (out of
+    /// memory, a failed submit/present, a device lost again and again right
+    /// after being rebuilt). A single lost device is recovered from (see
+    /// deviceRecovered()); the editor keeps running without a viewport image.
     void renderingFailed(const QString& reason);
 
     /// The device was lost (driver reset, GPU hang, unplugged GPU) and the renderer rebuilt
-    /// everything on a new device; rendering.md continues. Swapchain, buffers and pipeline are new.
+    /// everything on a new device - swapchain, scene pass with its shader, texture, descriptors and
+    /// bindless table included - and rendering continues.
     void deviceRecovered();
 
 private slots:
@@ -200,13 +228,14 @@ private:
     /// Stops rendering.md for good and tells the world why.
     void failRendering(const QString& reason);
 
-    /// Builds the vertex/index buffers and the pipeline of the scene. A device without dynamic
-    /// rendering.md is not an error: the viewport then just animates the clear color.
+    /// Builds the scene's pass (shader, texture, buffers, descriptors) from the asset source. A device
+    /// without dynamic rendering is not an error: the viewport then just animates the clear color. Every
+    /// file that could not be used and fell back to a built-in is logged here.
     [[nodiscard]] std::expected<void, QString> createSceneResources();
 
-    /// Records the frame's commands: the spinning cube through the graphics pass, or the
-    /// animated clear color when there is no pipeline.
-    [[nodiscard]] std::expected<void, QString> recordFrame(renderer::Frame& frame);
+    /// Records the frame's commands: the spinning cube through the pass, or the animated clear color
+    /// when there is none. The error keeps its code, so a lost device can be told from a real failure.
+    [[nodiscard]] std::expected<void, renderer::RenderError> recordFrame(renderer::Frame& frame);
 
     /// Handles RenderErrorCode::DeviceLost: destroys everything (including the NativeWindowBridge
     /// and the device), creates it all again and carries on. Gives up (failRendering) after a few
@@ -215,6 +244,7 @@ private:
 
     ViewportWidget& m_viewport;
     cv_ffi::Logger* m_logger = nullptr; // not owned; see the constructor's doc comment
+    AssetSource m_assets;               ///< Readers for the scene's files; empty = built-ins only.
     QTimer m_resizeTimer;
     QTimer m_frameTimer;
     QTimer m_retryTimer;
@@ -239,9 +269,7 @@ private:
     renderer::Surface m_surface;
     renderer::Swapchain m_swapchain;
     renderer::FrameSync m_frameSync;
-    renderer::Buffer m_vertexBuffer;
-    renderer::Buffer m_indexBuffer;
-    renderer::GraphicsPipeline m_pipeline;
+    renderer::TexturedMeshPass m_pass; ///< Last: everything above it outlives it.
 };
 
 } // namespace editor

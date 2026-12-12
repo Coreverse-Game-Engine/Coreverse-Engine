@@ -2,8 +2,8 @@
 
 #include <QColor>
 #include <QDebug>
+#include <algorithm>
 #include <cmath>
-#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -12,12 +12,11 @@
 #include "cv-ffi/Diagnostic.hpp"
 #include "cv-ffi/Logger.hpp"
 #include "cv-math/Math.hpp"
-#include "renderer/BuiltinMeshes.hpp"
-#include "renderer/BuiltinShaders.hpp"
 #include "renderer/GraphicsAPI.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 #include "renderer/RenderError.hpp"
 #include "renderer/ShaderLoader.hpp"
+#include "renderer/TextureLoader.hpp"
 
 namespace editor {
 
@@ -240,9 +239,7 @@ void ViewportRenderer::shutdown() noexcept
     // Reverse creation order — see the member comment in the header.
     // Everything that references the device goes first, in dependency order. WaitIdle() above
     // makes sure the GPU is done with the pipeline and buffers.
-    m_pipeline = renderer::GraphicsPipeline{};
-    m_indexBuffer = renderer::Buffer{};
-    m_vertexBuffer = renderer::Buffer{};
+    m_pass = renderer::TexturedMeshPass{};
     m_frameSync = renderer::FrameSync{};
     m_swapchain = renderer::Swapchain{};
     m_surface = renderer::Surface{};
@@ -359,6 +356,33 @@ void ViewportRenderer::failRendering(const QString& reason)
     emit renderingFailed(reason);
 }
 
+void ViewportRenderer::setAssetSource(AssetSource source)
+{
+    m_assets = std::move(source);
+}
+
+QString ViewportRenderer::sceneDescription() const
+{
+    const renderer::TexturedMeshPass* pass = scenePass();
+    if (pass == nullptr) {
+        return {};
+    }
+    return QStringLiteral("textured cube - %1, shader %2, texture %3 %4x%5 (%6 level%7)")
+        .arg(pass->IsBindless() ? QStringLiteral("bindless") : QStringLiteral("bound"))
+        .arg(
+            pass->GetShaderOrigin() == renderer::ShaderOrigin::Loaded ? QStringLiteral("file")
+                                                                      : QStringLiteral("built-in")
+        )
+        .arg(
+            pass->GetTextureOrigin() == renderer::TextureOrigin::Loaded ? QStringLiteral("file")
+                                                                        : QStringLiteral("built-in")
+        )
+        .arg(pass->GetTextureWidth())
+        .arg(pass->GetTextureHeight())
+        .arg(pass->GetTextureMipLevels())
+        .arg(pass->GetTextureMipLevels() == 1 ? QString() : QStringLiteral("s"));
+}
+
 void ViewportRenderer::simulateDeviceLoss() noexcept
 {
     if (m_device != nullptr) {
@@ -368,86 +392,54 @@ void ViewportRenderer::simulateDeviceLoss() noexcept
 
 std::expected<void, QString> ViewportRenderer::createSceneResources()
 {
-    // Static geometry: device-local buffers, filled through the staging path. UploadBuffer()
-    // returns once the copy has finished on the GPU, so the first frame can already draw from them.
-    renderer::BufferDesc vertexDesc{};
-    vertexDesc.size = sizeof(renderer::kCubeVertices);
-    vertexDesc.usage = renderer::BufferUsage::VertexBuffer | renderer::BufferUsage::TransferDst;
-    vertexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
-    auto vertexBuffer = m_device->CreateBuffer(vertexDesc);
-    if (!vertexBuffer) {
-        return std::unexpected(QStringLiteral("vertex buffer: %1").arg(ToQString(vertexBuffer.error())));
-    }
-    m_vertexBuffer = std::move(*vertexBuffer);
-    if (auto uploaded =
-            m_device->UploadBuffer(m_vertexBuffer, renderer::kCubeVertices, sizeof(renderer::kCubeVertices));
-        !uploaded) {
-        return std::unexpected(QStringLiteral("vertex buffer upload: %1").arg(ToQString(uploaded.error())));
-    }
+    // Shader and texture come from the project's VFS when the editor has one (the readers in m_assets),
+    // else from the renderer's built-ins; a file that cannot be used falls back to the built-in with a
+    // reason, which is logged below. The pass uploads through the staging path and returns once it is
+    // done, so the first frame can already draw. A rebuild after a lost device runs through here again
+    // and therefore reloads everything the same way.
+    renderer::TexturedMeshPassDesc desc;
+    desc.shaderReader = m_assets.shaders;
+    desc.textureReader = m_assets.textures;
+    desc.framesInFlight = kFramesInFlight;
 
-    renderer::BufferDesc indexDesc{};
-    indexDesc.size = sizeof(renderer::kCubeIndices);
-    indexDesc.usage = renderer::BufferUsage::IndexBuffer | renderer::BufferUsage::TransferDst;
-    indexDesc.memoryUsage = renderer::BufferMemoryUsage::GpuOnly;
-    auto indexBuffer = m_device->CreateBuffer(indexDesc);
-    if (!indexBuffer) {
-        return std::unexpected(QStringLiteral("index buffer: %1").arg(ToQString(indexBuffer.error())));
-    }
-    m_indexBuffer = std::move(*indexBuffer);
-    if (auto uploaded = m_device->UploadBuffer(m_indexBuffer, renderer::kCubeIndices, sizeof(renderer::kCubeIndices));
-        !uploaded) {
-        return std::unexpected(QStringLiteral("index buffer upload: %1").arg(ToQString(uploaded.error())));
-    }
-
-    // Built-in shader only for now: the editor has no project (and so no VFS) when it starts.
-    // Once it does, pass renderer_vfs::MakeVfsShaderReader() to the loader so a colored_mesh.spv in
-    // the project's Assets/shaders takes precedence. One module holds both stages; the pipeline
-    // copies what it needs, so the module may go out of scope after CreateGraphicsPipeline().
-    const renderer::ShaderLoader shaderLoader(*m_device);
-    auto shader = shaderLoader.Load(renderer::kColoredMeshShaderName);
-    if (!shader) {
-        return std::unexpected(QStringLiteral("shader: %1").arg(ToQString(shader.error())));
-    }
-
-    renderer::GraphicsPipelineDesc pipelineDesc{};
-    pipelineDesc.vertex = {&shader->module, renderer::kColoredMeshVertexEntry};
-    pipelineDesc.fragment = {&shader->module, renderer::kColoredMeshFragmentEntry};
-    pipelineDesc.vertexStride = sizeof(renderer::ColoredVertex);
-    pipelineDesc.vertexAttributes = renderer::kColoredVertexAttributes;
-    pipelineDesc.pushConstantSize = renderer::kColoredMeshPushConstantSize;
-    pipelineDesc.cullMode = renderer::CullMode::Back;
-    pipelineDesc.depthTest = true;
-    pipelineDesc.depthWrite = true;
-    auto pipeline = m_device->CreateGraphicsPipeline(m_swapchain, pipelineDesc);
-    if (!pipeline) {
-        if (pipeline.error().code == renderer::RenderErrorCode::Unsupported) {
+    auto pass = renderer::TexturedMeshPass::Create(*m_device, m_swapchain, desc);
+    if (!pass) {
+        if (pass.error().code == renderer::RenderErrorCode::Unsupported) {
+            // No Vulkan 1.3 dynamic rendering (Create() has already retried without bindless): not an
+            // error, the viewport just animates the clear color.
             qWarning().noquote() << "editor: graphics pass unavailable, drawing the clear color only:"
-                                 << ToQString(pipeline.error());
+                                 << ToQString(pass.error());
             return {};
         }
-        return std::unexpected(QStringLiteral("graphics pipeline: %1").arg(ToQString(pipeline.error())));
+        return std::unexpected(QStringLiteral("scene: %1").arg(ToQString(pass.error())));
     }
-    m_pipeline = std::move(*pipeline);
+    m_pass = std::move(*pass);
+
+    for (const std::string& reason : m_pass.GetFallbackReasons()) {
+        qWarning().noquote() << "editor: scene asset fell back to the built-in one:" << QString::fromStdString(reason);
+    }
+    qInfo().noquote() << "editor: scene:" << sceneDescription();
     return {};
 }
 
-std::expected<void, QString> ViewportRenderer::recordFrame(renderer::Frame& frame)
+std::expected<void, renderer::RenderError> ViewportRenderer::recordFrame(renderer::Frame& frame)
 {
     renderer::CommandBuffer& cb = frame.commandBuffer;
-    const auto fail = [](const char* what, const renderer::RenderError& error) {
-        return std::unexpected(QStringLiteral("record %1: %2").arg(QString::fromUtf8(what), ToQString(error)));
+    const auto fail = [](const char* what, renderer::RenderError error) {
+        error.detail = std::string("record ") + what + ": " + error.detail;
+        return std::unexpected(std::move(error));
     };
 
     if (auto r = cb.Begin(); !r) {
-        return fail("begin", r.error());
+        return fail("begin", std::move(r.error()));
     }
 
-    if (!m_pipeline.IsValid()) {
+    if (!m_pass.IsValid()) {
         if (auto r = cb.ClearColor(frame.imageHandle, ClearColorAt(m_clock.elapsed())); !r) {
-            return fail("clear", r.error());
+            return fail("clear", std::move(r.error()));
         }
         if (auto r = cb.End(); !r) {
-            return fail("end", r.error());
+            return fail("end", std::move(r.error()));
         }
         return {};
     }
@@ -460,7 +452,11 @@ std::expected<void, QString> ViewportRenderer::recordFrame(renderer::Frame& fram
                           m::Mat4::fromRotationX(seconds * kCubeSpinRadiansPerSecond * 0.66F);
     const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
     const m::Mat4 proj = m::Mat4::perspectiveRh(kFovYRadians, aspect, 0.1F, 100.0F);
-    const m::Mat4 mvp = proj * view * model;
+    const m::Mat4 viewProjection = proj * view;
+
+    renderer::TexturedMeshDraw draw;
+    std::copy_n(model.data(), 16, draw.model);
+    std::copy_n(viewProjection.data(), 16, draw.viewProjection);
 
     // Keep the animated background, darker than before so the cube stands out.
     renderer::RenderingDesc rendering{};
@@ -471,28 +467,16 @@ std::expected<void, QString> ViewportRenderer::recordFrame(renderer::Frame& fram
     rendering.clearDepth = 1.0F;
 
     if (auto r = cb.BeginRendering(m_swapchain, frame.imageIndex, rendering); !r) {
-        return fail("begin rendering.md", r.error());
+        return fail("begin rendering", std::move(r.error()));
     }
-    if (auto r = cb.BindPipeline(m_pipeline); !r) {
-        return fail("bind pipeline", r.error());
-    }
-    if (auto r = cb.BindVertexBuffer(m_vertexBuffer); !r) {
-        return fail("bind vertex buffer", r.error());
-    }
-    if (auto r = cb.BindIndexBuffer(m_indexBuffer, renderer::IndexType::U16); !r) {
-        return fail("bind index buffer", r.error());
-    }
-    if (auto r = cb.PushConstants(m_pipeline, mvp.data(), renderer::kColoredMeshPushConstantSize); !r) {
-        return fail("push constants", r.error());
-    }
-    if (auto r = cb.DrawIndexed(static_cast<std::uint32_t>(std::size(renderer::kCubeIndices))); !r) {
-        return fail("draw", r.error());
+    if (auto r = m_pass.Record(m_frameSync, frame, draw); !r) {
+        return fail("scene", std::move(r.error()));
     }
     if (auto r = cb.EndRendering(m_swapchain, frame.imageIndex); !r) {
-        return fail("end rendering.md", r.error());
+        return fail("end rendering", std::move(r.error()));
     }
     if (auto r = cb.End(); !r) {
-        return fail("end", r.error());
+        return fail("end", std::move(r.error()));
     }
     return {};
 }
@@ -565,7 +549,12 @@ void ViewportRenderer::renderFrame()
     renderer::Frame& frame = begin->frame;
 
     if (auto recorded = recordFrame(frame); !recorded) {
-        failRendering(recorded.error());
+        // A device lost while recording is recovered from like one lost at submit time.
+        if (isRecoverable(recorded.error().code)) {
+            recoverFromDeviceLoss(ToQString(recorded.error()));
+            return;
+        }
+        failRendering(ToQString(recorded.error()));
         return;
     }
 

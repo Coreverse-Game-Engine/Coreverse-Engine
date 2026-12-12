@@ -1,10 +1,10 @@
 #include "renderer/ShaderLoader.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <utility>
 
+#include "AssetName.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/RenderDevice.hpp"
 
@@ -18,23 +18,7 @@ constexpr std::size_t kMinSpirvBytes =
 
 bool IsValidName(std::string_view name) noexcept
 {
-    if (name.empty() || name.front() == '/' || name.back() == '/') {
-        return false;
-    }
-    if (name.find_first_of("\\:") != std::string_view::npos) {
-        return false;
-    }
-    // No empty, "." or ".." path segment.
-    std::size_t begin = 0;
-    while (begin <= name.size()) {
-        const std::size_t end = std::min(name.find('/', begin), name.size());
-        const std::string_view segment = name.substr(begin, end - begin);
-        if (segment.empty() || segment == "." || segment == "..") {
-            return false;
-        }
-        begin = end + 1;
-    }
-    return true;
+    return detail::IsValidAssetName(name);
 }
 
 /// SPIR-V is a stream of 32-bit words in the producer's byte order; every platform the engine
