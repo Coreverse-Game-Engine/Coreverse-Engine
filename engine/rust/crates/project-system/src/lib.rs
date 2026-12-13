@@ -1,8 +1,9 @@
 //! `project-system` — what a Coreverse project is, and how to open one.
 //!
-//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P5**: the manifest model (P1),
+//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P6**: the manifest model (P1),
 //! the `.coreproject` file with versions and migrations (P2), opening a project folder (P3), creating a project (P4)
-//! and the project settings and per-platform build configurations (P5).
+//! the project settings and per-platform build configurations (P5) and, with the `vfs` feature, starting the virtual
+//! file system for a project (P6).
 //!
 //! # What is here today
 //!
@@ -28,7 +29,11 @@
 //!   manifest (startup scene, default platform, packages); `Project::load_settings` and `save_settings`. A project
 //!   without the file has the defaults.
 //!
-//! The crate contains no `unsafe` code. It does not start the virtual file system yet; that is a later milestone.
+//! * `Project::start_vfs` (module `start`, **feature `vfs`**): starts the process-wide `vfs::VfsContext`
+//!   for the project (development: every root loose; release: packed roots from an archive). It can run once per
+//!   process, and the crate remembers for which project (`started_project`).
+//!
+//! The crate contains no `unsafe` code.
 //!
 //! # Example
 //!
@@ -61,6 +66,8 @@ pub mod manifest;
 pub mod platform;
 pub mod project;
 pub mod settings;
+#[cfg(feature = "vfs")]
+pub mod start;
 mod textio;
 
 pub use build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig, OptimizationLevel};
@@ -85,4 +92,6 @@ pub use settings::{
     SETTINGS_FILE_NAME, SettingsRead, read_settings, settings_from_str, settings_to_string,
     write_settings,
 };
+#[cfg(feature = "vfs")]
+pub use start::{StartVfsOptions, VfsMode, VfsStart, started_project};
 pub use textio::MAX_CONFIG_FILE_BYTES;

@@ -169,6 +169,29 @@ pub enum ProjectError {
     #[error("`{0}` exists and is not a directory")]
     NotADirectory(Utf8PathBuf),
 
+    /// The virtual file system refused to start (feature `vfs`): a packed root without an archive, an archive that
+    /// cannot be read, ...
+    #[cfg(feature = "vfs")]
+    #[error("the virtual file system: {0}")]
+    Vfs(#[source] vfs::VfsError),
+
+    /// The virtual file system of this process was already started by someone else, not through
+    /// [`Project::start_vfs`](crate::Project::start_vfs) (feature `vfs`).
+    #[cfg(feature = "vfs")]
+    #[error("the virtual file system of this process is already started")]
+    VfsAlreadyInitialized,
+
+    /// The virtual file system of this process is already running for another project, or for the same one in
+    /// another mode: it can be started once per process (feature `vfs`).
+    #[cfg(feature = "vfs")]
+    #[error("the virtual file system is already running for project {project} (`{root_dir}`)")]
+    VfsAlreadyStarted {
+        /// The project it runs for.
+        project: crate::ProjectId,
+        /// Its folder.
+        root_dir: Utf8PathBuf,
+    },
+
     /// A file system operation failed.
     #[error("{action} `{path}`: {source}")]
     Io {

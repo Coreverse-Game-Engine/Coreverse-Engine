@@ -1,10 +1,14 @@
 [package]
 name = "project-system"
-description = "Coreverse's project system (milestones P1-P5): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations; no unsafe code"
+description = "Coreverse's project system (milestones P1-P6): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations, and (feature `vfs`) starting the virtual file system for a project; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[features]
+# Starting the virtual file system for a project (`Project::start_vfs`); needs the `vfs` crate.
+vfs = ["dep:vfs"]
 
 [dependencies]
 camino.workspace = true
@@ -18,6 +22,7 @@ thiserror.workspace = true
 time.workspace = true
 toml.workspace = true
 uuid.workspace = true
+vfs = { path = "../vfs", optional = true }
 
 [dev-dependencies]
 # `tests/layout_matches_vfs.rs` compares the folder names of this crate with the root registry of `vfs`.

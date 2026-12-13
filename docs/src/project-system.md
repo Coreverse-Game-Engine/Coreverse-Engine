@@ -1,14 +1,15 @@
 # Project system
 
 `engine/rust/crates/project-system` says what a Coreverse project is and opens one. It is built in milestones
-(**P1 to P8**); this page describes the first five: the manifest model (**P1**), the `.coreproject` file with
-versions and migrations (**P2**), opening a project folder (**P3**), creating a project (**P4**) and the project
-settings and per-platform build configurations (**P5**). Starting the VFS, the list of recent projects and an FFI
-surface are **P6 to P8** and are not there yet.
+(**P1 to P8**); this page describes the first six: the manifest model (**P1**), the `.coreproject` file with
+versions and migrations (**P2**), opening a project folder (**P3**), creating a project (**P4**), the project
+settings and per-platform build configurations (**P5**) and starting the virtual file system for a project (**P6**,
+feature `vfs`). The list of recent projects and an FFI surface are **P7 and P8** and are not there yet.
 
 The crate uses `fs` (all file access goes through `fs::FileSystem`, so tests run in memory), `serialization` and
 `reflection` (the file formats), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid`, `thiserror`, and for
-P4/P5 `serde` and `toml` (the `Build.toml` files) and `time` (the creation time), and contains no `unsafe` code.
+P4/P5 `serde` and `toml` (the `Build.toml` files) and `time` (the creation time), and contains no `unsafe` code. The
+`vfs` crate is an optional dependency behind the feature `vfs` (P6); without the feature nothing of `vfs` is linked.
 
 ## What a project is
 
@@ -189,6 +190,42 @@ versions refused, unknown fields reported, 1 MiB limit). A project without the f
 These are the settings that belong to **the project** and are the same for everyone who works on it. Settings of a
 system (graphics, key bindings) and per-user settings are not in this file.
 
+## P6: starting the virtual file system (feature `vfs`)
+
+```rust
+let project = Project::open(&OsFileSystem, Utf8Path::new("games/MyGame"), &OpenOptions::default())?;
+project.start_vfs(Arc::new(OsFileSystem), &StartVfsOptions::development())?;
+// now vfs::file_manager::read_to_string(&VfsPath::new(Root::Assets, "hello.txt")?) reads games/MyGame/Assets/hello.txt
+```
+
+`cargo test -p project-system --features vfs` (and `--all-features`) runs the tests of this part; without the feature
+`vfs` is not linked at all and the code is not compiled.
+
+`Project::start_vfs(fs, &StartVfsOptions)` calls `vfs::VfsContext::init_with_fs` with the folder of the project, so
+every root of the VFS is `<project folder>/<folder of the root>` (the folders are the ones both crates agree on,
+checked by `tests/layout_matches_vfs.rs`).
+
+* **Modes.** `StartVfsOptions::development()`: every root is the loose folder of the project.
+  `StartVfsOptions::release(archive)`: the packed roots (`Assets`, `Packages`, `Source`) come from the archive with the
+  loose folder as an overlay; the other roots (`Config`, `Mods`, `Build`, `Cache`, `Logs`, `Temp`) stay loose, so the
+  settings file `Config/Project.json` is read from the project folder even in a release.
+* **Once per process.** `VfsContext` can be initialised once per process, so a project is served by the VFS for the life
+  of the process (D8). The crate records what it started (`started_project()` returns a `VfsStart` with the project id,
+  folder, mode and archive), and:
+  * the same project started again in the same way **succeeds and does nothing** (an editor may call it twice);
+  * another project, or the same one in another mode or with another archive, fails with
+    `ProjectError::VfsAlreadyStarted { project, root_dir }` (who is running), not with the bare `AlreadyInitialized`
+    of the VFS;
+  * a VFS started by something else (not through this function) is `ProjectError::VfsAlreadyInitialized`.
+  A start that fails (release mode without an archive, an archive that is missing or broken) records nothing and may be
+  retried. Two threads starting at the same time are serialised by a lock.
+* **What is checked first.** The project folder must still be a folder on the file system that is given
+  (`Io` / `NotADirectory`). `create_missing_roots` creates the missing folders of the layout before the VFS starts;
+  by default nothing is written.
+* **What it does not do.** It does not export an archive (the build tools do), does not pick the archive path (the caller
+  does; the archive and the manifest both being called `.coreproject` in the documentation of `vfs` is still the open
+  question of D3), and does not make the VFS restartable.
+
 ## Decisions
 
 | | Decision |
@@ -206,6 +243,9 @@ system (graphics, key bindings) and per-user settings are not in this file.
 | D11 | `Build.toml` stays TOML with `serde` (people edit it by hand and `serialization` has no TOML format); the JSON files use `serialization`. Both are validated at the boundary of the file. |
 | D12 | The settings are a small, fixed set of fields (startup scene, default platform, packages), not a generic key-value store; a field is added with a migration-free optional default, a change of meaning with a format version. The fields are a proposal and can change before anything depends on them. |
 | D13 | Per-user settings (a gitignored file next to `Project.json`) are **not** implemented; they are an open question for P7. |
+| D14 | `vfs` is an optional dependency behind the feature `vfs` (default off): the VFS does not depend on the project system, and a program that only reads manifests does not link it. Programs that serve a project (the FFI in P8, the runtime, the editor) turn it on. |
+| D15 | `start_vfs` takes the `FileSystem` as an `Arc` (the VFS keeps it) and never opens the project itself: a `Project` is plain data, as before. |
+| D16 | The VFS keeps its once-per-process rule; the project system makes it visible (`started_project`, `VfsAlreadyStarted`) and idempotent for the same start instead of changing it. Making the VFS restartable stays a decision for the `vfs` crate. |
 
 ## Tests
 
@@ -224,16 +264,22 @@ system (graphics, key bindings) and per-user settings are not in this file.
   way, a failing manifest write leaves a folder that is not a project, build configs and settings through a
   `Project`, and a creation on the real disk. `tools/project-generator` has its own tests (`tests/tests.rs`,
   `tests/cli.rs`: the command is run for real).
+* `tests/vfs_dev.rs` (1), `tests/vfs_release.rs` (1), `tests/vfs_errors.rs` (5), only with `--features vfs`: development
+  mode (reading through the VFS, the settings file, a write, creating missing folders, the same start twice, another
+  project and another mode refused), release mode (a packed root from the archive, a loose overlay, `Config` loose, a
+  packed file read-only), and the refusals (no archive, a missing or broken archive, a project folder that is gone or
+  became a file; nothing is recorded). The successful starts each have their **own test binary** because the VFS starts
+  once per process.
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
-* Doc tests (5).
+* Doc tests (5; 6 with the feature).
 
 Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk or the real clock are ignored, because
 Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
 
-Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-targets -- -D warnings`,
+Commands: `cargo test -p project-system` (add `--features vfs` for P6), `cargo clippy -p project-system --all-targets -- -D warnings`,
 `cargo doc -p project-system --no-deps`.
 
 ## What is not here yet
 
-P6 starting the VFS for a project, P7 recent projects, per-user settings and events, P8 the FFI surface
-(`ffi_project_*`) for the editor, `CV-PROJ-*` diagnostics and the closing documentation.
+P7 recent projects, per-user settings and events, P8 the FFI surface (`ffi_project_*`) for the editor with the
+`vfs` feature on, `CV-PROJ-*` diagnostics and the closing documentation.
