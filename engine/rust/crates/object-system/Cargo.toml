@@ -1,0 +1,29 @@
+[package]
+name = "object-system"
+description = "Coreverse's object-model surface (milestone O1): the small, model-independent contract that the ECS and the classic OOP object model both implement - object identity, the object-safe `Scene` trait, the `Transform` component, scene events, the neutral `SceneData` form and a conformance suite; no unsafe code"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# The `reference` module (a deliberately simple `Scene` that serves as the oracle for the other models) and the
+# `conformance` module (the contract tests every model has to pass). Both are also compiled for this crate's own tests.
+testing = []
+
+[dependencies]
+ccore = { path = "../ccore" }
+event = { path = "../event" }
+math = { path = "../math" }
+reflection = { path = "../reflection", features = ["math"] }
+serialization = { path = "../serialization", features = ["math"] }
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "reference_conformance"
+required-features = ["testing"]

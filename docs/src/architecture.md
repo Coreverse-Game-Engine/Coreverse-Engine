@@ -4,7 +4,7 @@
 engine/
 ├── rust/            Rust 2024 workspace
 │   ├── common/      small structures shared by several crates (today: `root`, the file system root enum)
-│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, and placeholder crates for future systems
+│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, object-system, and placeholder crates for future systems
 │   └── macros/      proc macros (vfs-macros, math-macros, reflection-macros)
 └── cpp/             C++23
     ├── math/        cv-math: header-only mirror of the Rust math crate
@@ -38,6 +38,11 @@ engine/
   (plain JSON with a `format_version`, read with the migrations of `serialization`), `Project::open` and
   `Project::create` (the nine folders of the layout, checked against the running engine), the project settings and
   the per-platform `Build.toml` files. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
+* **`object-system`** is the minimal surface that the two object models, ECS and classic OOP (chosen per project),
+  have in common: `ObjectId` / `ObjectUuid`, the object-safe `Scene` trait, the `Transform` component, scene
+  events, and the model-neutral `SceneData` (`capture` / `apply`), plus a conformance suite and a reference scene
+  behind the `testing` feature. `ecs` (and later `oop`) implement it and never depend on each other; see
+  [Object system](object-system.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.

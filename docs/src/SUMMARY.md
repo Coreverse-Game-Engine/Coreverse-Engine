@@ -16,5 +16,6 @@
 - [Reflection](reflection.md)
 - [Serialization](serialization.md)
 - [Project system](project-system.md)
+- [Object system](object-system.md)
 - [Editor](editor.md)
 - [Continuous integration](ci.md)
