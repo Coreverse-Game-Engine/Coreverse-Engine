@@ -1,5 +1,6 @@
 //! Starts of the VFS that are refused. None of them may succeed, because this binary shares one process (and so
-//! one VFS) between its tests: that is why the successful starts have their own test binaries.
+//! one VFS) between its tests: that is why the successful starts have their own test binaries. (If one of these
+//! tests ever does succeed in starting, the others fail with `VfsAlreadyStarted`; look for the first failure.)
 #![cfg(feature = "vfs")]
 
 use std::sync::Arc;
@@ -57,11 +58,11 @@ fn release_with_a_broken_archive_is_refused() {
 
 #[test]
 fn a_project_folder_that_is_gone_is_refused() {
-    let memory = Arc::new(MemoryFileSystem::new());
+    let memory = MemoryFileSystem::new();
     let project = project(&memory);
-    memory.remove_dir_all(Utf8Path::new("games/Game")).unwrap();
-    let fs: Arc<dyn FileSystem> = memory;
-    match project.start_vfs(fs, &StartVfsOptions::development()) {
+    // The VFS is asked to start on a file system where the project folder does not exist.
+    let elsewhere: Arc<dyn FileSystem> = Arc::new(MemoryFileSystem::new());
+    match project.start_vfs(elsewhere, &StartVfsOptions::development()) {
         Err(ProjectError::Io { source, .. }) => {
             assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
         }
@@ -72,11 +73,12 @@ fn a_project_folder_that_is_gone_is_refused() {
 
 #[test]
 fn a_project_folder_that_became_a_file_is_refused() {
-    let memory = Arc::new(MemoryFileSystem::new());
+    let memory = MemoryFileSystem::new();
     let project = project(&memory);
-    memory.remove_dir_all(Utf8Path::new("games/Game")).unwrap();
-    memory.seed("games/Game", "now a file");
-    let fs: Arc<dyn FileSystem> = memory;
+    // ... and where the same path is a file.
+    let other = MemoryFileSystem::new();
+    other.seed(project.root_dir().to_path_buf(), "now a file");
+    let fs: Arc<dyn FileSystem> = Arc::new(other);
     assert!(matches!(
         project.start_vfs(fs, &StartVfsOptions::development()),
         Err(ProjectError::NotADirectory(_))
