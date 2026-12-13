@@ -143,6 +143,7 @@ fn two_projects_get_different_ids() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "reads the real clock, which Miri's isolation forbids")]
 fn the_creation_time_defaults_to_now() {
     let fs = MemoryFileSystem::new();
     let project = Project::create(
@@ -158,7 +159,13 @@ fn the_creation_time_defaults_to_now() {
 #[test]
 fn a_new_project_is_for_this_engine_by_default() {
     let fs = MemoryFileSystem::new();
-    let project = Project::create(&fs, Utf8Path::new("p"), &CreateOptions::new("Dflt")).unwrap();
+    let project = Project::create(
+        &fs,
+        Utf8Path::new("p"),
+        // A fixed time, so the test does not read the clock.
+        &CreateOptions::new("Dflt").with_created_at(WHEN),
+    )
+    .unwrap();
     assert_eq!(
         project.manifest().engine_version(),
         project_system::engine_version()

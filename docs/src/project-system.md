@@ -227,7 +227,7 @@ system (graphics, key bindings) and per-user settings are not in this file.
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
 * Doc tests (5).
 
-Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk are ignored, because
+Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk or the real clock are ignored, because
 Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
 
 Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-targets -- -D warnings`,
