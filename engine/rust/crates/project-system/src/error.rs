@@ -21,13 +21,11 @@ pub enum ProjectError {
     },
 
     /// The manifest file has no `format_version`, or one that is not a positive number.
-    #[error("the manifest has no valid `format_version`: {0}")]
+    #[error("the file has no valid `format_version`: {0}")]
     MissingFormatVersion(String),
 
-    /// The manifest was written by a newer engine than this one: it cannot be read safely.
-    #[error(
-        "the manifest has format version {found}, but this engine reads up to version {supported}"
-    )]
+    /// The file was written by a newer engine than this one: it cannot be read safely.
+    #[error("the file has format version {found}, but this engine reads up to version {supported}")]
     UnsupportedFormatVersion {
         /// The version the file says.
         found: u32,
@@ -35,8 +33,9 @@ pub enum ProjectError {
         supported: u32,
     },
 
-    /// The manifest file is not a valid manifest (broken JSON, a field of the wrong type, a missing field, ...).
-    #[error("cannot read the manifest `{path}`: {source}")]
+    /// A versioned JSON file (the manifest, the project settings) is not valid (broken JSON, a field of the wrong
+    /// type, a missing field, ...).
+    #[error("cannot read `{path}`: {source}")]
     Read {
         /// The file.
         path: Utf8PathBuf,
@@ -45,8 +44,8 @@ pub enum ProjectError {
         source: DeserializeError,
     },
 
-    /// A manifest could not be turned into data.
-    #[error("cannot write the manifest `{path}`: {source}")]
+    /// A versioned JSON file could not be turned into data.
+    #[error("cannot write `{path}`: {source}")]
     Write {
         /// The file.
         path: Utf8PathBuf,
@@ -126,6 +125,49 @@ pub enum ProjectError {
         /// Where it should be.
         path: Utf8PathBuf,
     },
+
+    /// A TOML file (a `Build.toml`) is not valid.
+    #[error("cannot read `{path}`: {source}")]
+    Toml {
+        /// The file.
+        path: Utf8PathBuf,
+        /// What the TOML reader says.
+        #[source]
+        source: toml::de::Error,
+    },
+
+    /// A TOML file could not be written.
+    #[error("cannot write `{path}`: {source}")]
+    TomlWrite {
+        /// The file.
+        path: Utf8PathBuf,
+        /// What the TOML writer says.
+        #[source]
+        source: toml::ser::Error,
+    },
+
+    /// A settings or build file is bigger than any real one can be; it is not read.
+    #[error("`{path}` is {len} bytes, more than the limit of {max} bytes")]
+    FileTooLarge {
+        /// The file.
+        path: Utf8PathBuf,
+        /// Its size.
+        len: u64,
+        /// The limit.
+        max: u64,
+    },
+
+    /// A settings or build file is not UTF-8 text.
+    #[error("`{0}` is not valid UTF-8 text")]
+    FileNotUtf8(Utf8PathBuf),
+
+    /// The folder of a new project exists, is not empty, and replacing was not asked for.
+    #[error("the project folder `{0}` already exists and is not empty")]
+    DirectoryNotEmpty(Utf8PathBuf),
+
+    /// The place of a new project's folder exists and is not a folder.
+    #[error("`{0}` exists and is not a directory")]
+    NotADirectory(Utf8PathBuf),
 
     /// A file system operation failed.
     #[error("{action} `{path}`: {source}")]

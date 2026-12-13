@@ -1,6 +1,6 @@
 [package]
 name = "project-system"
-description = "Coreverse's project system (milestones P1-P3): the project manifest model, the `.coreproject` file with versions and migrations, and opening a project directory; no unsafe code"
+description = "Coreverse's project system (milestones P1-P5): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,11 @@ ccore = { path = "../ccore" }
 fs = { path = "../fs" }
 reflection = { path = "../reflection" }
 root = { path = "../../common/root" }
+serde.workspace = true
 serialization = { path = "../serialization" }
 thiserror.workspace = true
+time.workspace = true
+toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

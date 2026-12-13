@@ -1,7 +1,8 @@
 //! `project-system` — what a Coreverse project is, and how to open one.
 //!
-//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P3**: the manifest model (P1),
-//! the `.coreproject` file with versions and migrations (P2) and opening a project folder (P3).
+//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P5**: the manifest model (P1),
+//! the `.coreproject` file with versions and migrations (P2), opening a project folder (P3), creating a project (P4)
+//! and the project settings and per-platform build configurations (P5).
 //!
 //! # What is here today
 //!
@@ -17,8 +18,17 @@
 //!   the running engine ([`OpenOptions`]), inspects the nine folders of the layout ([`ROOT_LAYOUT`], one per
 //!   `root::Root`), optionally creates the missing ones and returns a [`Project`] with an [`OpenReport`].
 //!
-//! The crate contains no `unsafe` code. It does not start the virtual file system, create projects or read
-//! settings yet; those are later milestones.
+//! * [`Project::create`] ([`create`](mod@crate::create)): scaffolds a new project folder (folders, a `Build.toml` per
+//!   platform, `.gitignore`, `README.md`, default settings, and the manifest last) and returns it opened;
+//!   [`CreateOptions`] says what to make. `tools/project-generator` is a thin command on top of it.
+//! * [`BuildConfig`] ([`build_config`](mod@crate::build_config)): `Build/<Platform>/Build.toml` (TOML, the shape
+//!   `project-generator` always wrote), validated when read and written, with [`Platform`] and
+//!   [`OptimizationLevel`]; `Project::load_build_config`, `save_build_config` and `build_platforms`.
+//! * [`ProjectSettings`] ([`settings`](mod@crate::settings)): `Config/Project.json`, plain versioned JSON like the
+//!   manifest (startup scene, default platform, packages); `Project::load_settings` and `save_settings`. A project
+//!   without the file has the defaults.
+//!
+//! The crate contains no `unsafe` code. It does not start the virtual file system yet; that is a later milestone.
 //!
 //! # Example
 //!
@@ -41,12 +51,21 @@
 //! assert!(fs.exists(&project.root_path(root::Root::Assets)));
 //! ```
 
+pub mod build_config;
+pub mod create;
+mod document;
 pub mod error;
 pub mod file;
 pub mod layout;
 pub mod manifest;
+pub mod platform;
 pub mod project;
+pub mod settings;
+mod textio;
 
+pub use build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig, OptimizationLevel};
+pub use create::CreateOptions;
+pub use document::{FORMAT_VERSION_FIELD, FileWarning};
 pub use error::{ProjectError, ProjectResult};
 pub use file::{
     CURRENT_FORMAT_VERSION, MAX_MANIFEST_BYTES, ManifestRead, ManifestWarning, manifest_from_str,
@@ -57,6 +76,13 @@ pub use manifest::{
     MANIFEST_EXTENSION, MAX_AUTHOR_LEN, MAX_DESCRIPTION_LEN, MAX_NAME_LEN, ProjectId,
     ProjectManifest, engine_version, validate_name,
 };
+pub use platform::Platform;
 pub use project::{
     OpenOptions, OpenReport, OpenWarning, Project, RootState, RootStatus, find_manifest,
 };
+pub use settings::{
+    CURRENT_SETTINGS_VERSION, MAX_PACKAGES, MAX_SCENE_PATH_LEN, ProjectSettings,
+    SETTINGS_FILE_NAME, SettingsRead, read_settings, settings_from_str, settings_to_string,
+    write_settings,
+};
+pub use textio::MAX_CONFIG_FILE_BYTES;

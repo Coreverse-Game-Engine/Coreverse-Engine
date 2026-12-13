@@ -38,10 +38,13 @@
 use camino::Utf8Path;
 use fs::FileSystem;
 use reflection::{Reflect, TypeRegistry};
-use serialization::json::{self, JsonOptions};
-use serialization::migrate::{self, Migrations};
-use serialization::{Limits, LoadWarning, ReadOptions, Value, WriteOptions, to_value_with};
+use serialization::migrate::Migrations;
+#[cfg(test)]
+use serialization::{Value, migrate};
 
+#[cfg(test)]
+use crate::document::FORMAT_VERSION_FIELD;
+use crate::document::{self, FileWarning};
 use crate::error::{ProjectError, ProjectResult};
 use crate::manifest::ProjectManifest;
 
@@ -51,18 +54,8 @@ pub const CURRENT_FORMAT_VERSION: u32 = 1;
 /// The biggest manifest file that is read, in bytes. A real manifest is a few hundred bytes.
 pub const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
-/// The name of the field that holds the version of the format.
-pub const FORMAT_VERSION_FIELD: &str = "format_version";
-
 /// The stable path of the type of the file in the migrations and the versioned envelope.
 const TYPE_PATH: &str = "project_system::ManifestFile";
-
-/// What the JSON reader and writer may build for a manifest: a flat object of a few small fields.
-const LIMITS: Limits = Limits::DEFAULT
-    .with_max_depth(8)
-    .with_max_collection_len(256)
-    .with_max_blob_len(64 * 1024)
-    .with_max_total_nodes(1024);
 
 /// The shape of the file, field for field. Everything is plain text and numbers; checking that they make a valid
 /// project is [`ProjectManifest::from_raw`]'s job.
@@ -119,38 +112,8 @@ fn registry() -> TypeRegistry {
     registry
 }
 
-/// Something the reader worked around while it read a manifest. The manifest was still read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ManifestWarning {
-    /// The file has a field this program does not know (written by a newer engine, or by hand); it was ignored.
-    UnknownField {
-        /// The name of the field.
-        field: String,
-    },
-    /// Any other workaround, in words.
-    Other(String),
-}
-
-impl std::fmt::Display for ManifestWarning {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::UnknownField { field } => write!(f, "unknown field `{field}` was ignored"),
-            Self::Other(text) => f.write_str(text),
-        }
-    }
-}
-
-impl From<&LoadWarning> for ManifestWarning {
-    fn from(warning: &LoadWarning) -> Self {
-        match warning {
-            LoadWarning::UnknownField { path, field } if path.is_empty() => Self::UnknownField {
-                field: field.clone(),
-            },
-            other => Self::Other(other.to_string()),
-        }
-    }
-}
+/// Something the reader worked around while it read a manifest (the same type as for every versioned file).
+pub type ManifestWarning = FileWarning;
 
 /// A manifest that was read, with what the reader had to do for it.
 #[derive(Debug, Clone, PartialEq)]
@@ -276,19 +239,11 @@ fn write_with(
     path: Path<'_>,
 ) -> ProjectResult<String> {
     let file = ManifestFile::from_manifest(manifest, format_version);
-    let options = JsonOptions::default().with_limits(LIMITS);
-    let write_options = WriteOptions::default().with_limits(LIMITS);
-    let to_error = |source| ProjectError::Write {
-        path: match path {
-            Path::Known(path) => path.to_path_buf(),
-            Path::Unknown => "<memory>".into(),
-        },
-        source,
+    let path = match path {
+        Path::Known(path) => Some(path),
+        Path::Unknown => None,
     };
-    let value = to_value_with(registry, &file, &write_options).map_err(to_error)?;
-    let mut text = json::to_string(&value, &options).map_err(to_error)?;
-    text.push('\n');
-    Ok(text)
+    document::write_versioned(&file, registry, path)
 }
 
 fn read_with(
@@ -297,62 +252,14 @@ fn read_with(
     migrations: &Migrations,
     registry: &TypeRegistry,
 ) -> ProjectResult<ManifestRead> {
-    let read_error = |source| ProjectError::Read {
-        path: origin.to_path_buf(),
-        source,
-    };
-    // A byte order mark is what some Windows editors put in front of UTF-8 text.
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let options = JsonOptions::default().with_limits(LIMITS);
-    let value = json::from_str(text, &options).map_err(read_error)?;
-
-    let stored = format_version_of(&value)?;
-    let current = migrations.current_version(TYPE_PATH);
-    if stored > current {
-        return Err(ProjectError::UnsupportedFormatVersion {
-            found: stored,
-            supported: current,
-        });
-    }
-
-    let enveloped = migrate::tag_versioned(TYPE_PATH, stored, value);
-    let read_options = ReadOptions::default().with_limits(LIMITS);
-    let versioned = migrate::from_versioned_value_as_with::<ManifestFile>(
-        registry,
-        migrations,
-        &enveloped,
-        &read_options,
-    )
-    .map_err(read_error)?;
-
-    let warnings = versioned.report.warnings.iter().map(Into::into).collect();
+    let read =
+        document::read_versioned::<ManifestFile>(text, origin, TYPE_PATH, migrations, registry)?;
     Ok(ManifestRead {
-        manifest: versioned.value.into_manifest()?,
-        stored_version: versioned.stored_version,
-        current_version: versioned.current_version,
-        warnings,
+        manifest: read.value.into_manifest()?,
+        stored_version: read.stored_version,
+        current_version: read.current_version,
+        warnings: read.warnings,
     })
-}
-
-/// The `format_version` of the data of a file, before anything else is read.
-fn format_version_of(value: &Value) -> ProjectResult<u32> {
-    if value.as_struct().is_none() {
-        return Err(ProjectError::MissingFormatVersion(
-            "the file is not a JSON object".into(),
-        ));
-    }
-    let field = value.get(FORMAT_VERSION_FIELD).ok_or_else(|| {
-        ProjectError::MissingFormatVersion(format!("there is no `{FORMAT_VERSION_FIELD}` field"))
-    })?;
-    field
-        .as_u64()
-        .and_then(|number| u32::try_from(number).ok())
-        .filter(|number| *number >= 1)
-        .ok_or_else(|| {
-            ProjectError::MissingFormatVersion(format!(
-                "`{FORMAT_VERSION_FIELD}` is not a positive whole number"
-            ))
-        })
 }
 
 #[cfg(test)]

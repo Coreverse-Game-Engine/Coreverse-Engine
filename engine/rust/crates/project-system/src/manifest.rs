@@ -101,9 +101,14 @@ impl FromStr for ProjectId {
 ///
 /// [`ProjectError::InvalidField`] with the reason.
 pub fn validate_name(name: &str) -> ProjectResult<()> {
-    let bad = |reason: String| Err(ProjectError::field("name", reason));
+    check_file_name("name", name)
+}
+
+/// [`validate_name`] for any field whose value becomes a file name; `field` is the name of the field in errors.
+pub(crate) fn check_file_name(field: &'static str, name: &str) -> ProjectResult<()> {
+    let bad = |reason: String| Err(ProjectError::field(field, reason));
     if name.is_empty() {
-        return bad("the name is empty".into());
+        return bad("the value is empty".into());
     }
     if name != name.trim() {
         return bad(format!("`{name}` starts or ends with whitespace"));
@@ -111,7 +116,7 @@ pub fn validate_name(name: &str) -> ProjectResult<()> {
     let chars = name.chars().count();
     if chars > MAX_NAME_LEN {
         return bad(format!(
-            "the name has {chars} characters, the limit is {MAX_NAME_LEN}"
+            "it has {chars} characters, the limit is {MAX_NAME_LEN}"
         ));
     }
     if let Some(c) = name

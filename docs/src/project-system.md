@@ -1,14 +1,14 @@
 # Project system
 
 `engine/rust/crates/project-system` says what a Coreverse project is and opens one. It is built in milestones
-(**P1 to P8**); this page describes the first three: the manifest model (**P1**), the `.coreproject` file with
-versions and migrations (**P2**) and opening a project folder (**P3**). Creating projects (the logic of
-`tools/project-generator` moves here), project settings, starting the VFS, the list of recent projects and an FFI
-surface are **P4 to P8** and are not there yet.
+(**P1 to P8**); this page describes the first five: the manifest model (**P1**), the `.coreproject` file with
+versions and migrations (**P2**), opening a project folder (**P3**), creating a project (**P4**) and the project
+settings and per-platform build configurations (**P5**). Starting the VFS, the list of recent projects and an FFI
+surface are **P6 to P8** and are not there yet.
 
 The crate uses `fs` (all file access goes through `fs::FileSystem`, so tests run in memory), `serialization` and
-`reflection` (the file format), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid` and `thiserror`, and
-contains no `unsafe` code.
+`reflection` (the file formats), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid`, `thiserror`, and for
+P4/P5 `serde` and `toml` (the `Build.toml` files) and `time` (the creation time), and contains no `unsafe` code.
 
 ## What a project is
 
@@ -107,6 +107,88 @@ Opening does not start the VFS. The manifest lives in the project folder, outsid
 knows root-relative paths; and `VfsContext` can be initialised once per process, so starting it is a decision
 for the milestone that connects the two (P6).
 
+## P4: creating a project
+
+```rust
+let options = CreateOptions::new("My Game").with_author("Ada").with_platforms(vec![Platform::Linux]);
+let project = Project::create(&OsFileSystem, Utf8Path::new("games"), &options)?;   // games/My Game/
+```
+
+`Project::create` is what `tools/project-generator` used to do by itself, now on any `FileSystem` and with every
+step checked.
+
+* **Everything is checked before anything is written.** The manifest (name, description, author, timestamp), the
+  settings and every `Build.toml` are built and validated first; the place is inspected (`DirectoryNotEmpty` for a
+  folder that exists, is not empty and `overwrite` is off; `NotADirectory` for a file in the way). A refusal leaves
+  the file system untouched.
+* **The order of writing** is: the nine folders, `Build/<Platform>/dist/` and `Build.toml` per platform, `.gitkeep`
+  in the tracked folders, `.gitignore`, `README.md`, `Config/Project.json`, and **the manifest last**. The manifest
+  is what makes a folder a project, so a creation that fails half way leaves a folder that is not a project, never
+  a broken one (a test makes the manifest write fail and checks exactly that).
+* **`overwrite`** allows a non-empty folder. Nothing is deleted; the files the scaffold writes are replaced (as the
+  generator always did).
+* **The result is opened** with `Project::open` (strict layout, no engine check, so a project may be made for any
+  engine version), so a created project goes through the same code as every other.
+* **The `description` of the options is now saved** in the manifest (the old generator only put it in the README),
+  and the README is filled in one pass, so a description that contains `{{project_name}}` stays as written.
+* The templates (`.gitignore`, `README.md`) moved to `project-system/src/templates/`.
+
+### `tools/project-generator`
+
+A thin crate now. It keeps `ProjectOptions` and `generate` (the engine version is still a string there) and adds the
+command `project-generator new <NAME> [--parent DIR] [--description T] [--author A] [--engine-version V]
+[--platform P]... [--overwrite]` (`clap`, `anyhow`). **Removed:** `CProjectManifest` (use `ProjectManifest`),
+`BuildConfig::write` / `read` taking a path (they take a `FileSystem` now), and the `Json`, `Toml`, `TomlDe`,
+`ManifestNotFound`, `DirectoryNotEmpty`, `InvalidName` and `Io` variants of `ProjectGeneratorError` (it is
+`InvalidEngineVersion` and `Project(ProjectError)` now). Nothing else in the repository used them.
+
+## P5: build configurations and settings
+
+### `Build/<Platform>/Build.toml`
+
+```toml
+platform = "Windows"
+target_triple = "x86_64-pc-windows-msvc"
+optimization = "debug"        # debug | release | dist
+output_dir = "dist"
+# output_name = "MyGame"
+```
+
+* The shape is the one the generator always wrote; existing files read unchanged. TOML, because people edit these by
+  hand. `Platform` is written as `Windows`, `Linux`, `MacOS`, `Android`, `IOS`; `macOS` and `iOS` are accepted too.
+* **Validated when read and when written** (`BuildConfig::validate`): the target triple is 1 to 64 letters, digits,
+  `_`, `-` or `.`; `output_dir` is relative, written with `/`, without empty parts, `.` or `..` (it cannot leave the
+  `Build/<Platform>/` folder); `output_name` is a legal file name. The triple is **not** compared with the
+  platform (a cross-compile is legitimate).
+* Unknown fields are ignored and there is no `format_version` (the file did not have one). If the file ever changes
+  shape, a version field is added the way the other files have it.
+* `Project::build_platforms` lists the platforms that have a file, `load_build_config` reads one (and refuses a file
+  that says another platform than its folder), `save_build_config` writes one and creates the folder.
+
+### `Config/Project.json`
+
+```json
+{
+  "format_version": 1,
+  "startup_scene": "Scenes/Main.scene",
+  "default_platform": "Linux",
+  "packages": ["core-ui"]
+}
+```
+
+Plain versioned JSON, read exactly like the manifest (the code is shared: version first, migrations, newer
+versions refused, unknown fields reported, 1 MiB limit). A project without the file has the defaults
+(`SettingsRead::exists` tells which); a new project gets the file with the defaults.
+
+| Field | Rules |
+|:------|:------|
+| `startup_scene` | A path inside `Assets/` written with `/`: no empty parts, `.`, `..`, `\` or `:`, at most 512 characters. The project system does not check that the scene exists (the assets are not its business). |
+| `default_platform` | The platform the editor builds and runs for when none is asked for. Written as the folder name, read without regard to case. |
+| `packages` | Names of packages in `Packages/`; each a legal file name, none twice, at most 256. |
+
+These are the settings that belong to **the project** and are the same for everyone who works on it. Settings of a
+system (graphics, key bindings) and per-user settings are not in this file.
+
 ## Decisions
 
 | | Decision |
@@ -119,10 +201,15 @@ for the milestone that connects the two (P6).
 | D6 | The project system covers identity, layout, settings and life cycle only. Scenes, prefabs and asset records belong to `ecs` and `asset`. |
 | D7 | All file access goes through `fs::FileSystem`, not through the VFS. |
 | D8 | A project is open for the life of the process (the VFS cannot be re-initialised); the API does not forbid reopening a `Project` value, only the VFS step later does. |
+| D9 | The generator logic moved into the crate (`Project::create`); `tools/project-generator` is a thin command over it. It stays a separate crate (its public interface is kept; the removed items are listed above). |
+| D10 | Creation checks everything first and writes the manifest last (see P4). |
+| D11 | `Build.toml` stays TOML with `serde` (people edit it by hand and `serialization` has no TOML format); the JSON files use `serialization`. Both are validated at the boundary of the file. |
+| D12 | The settings are a small, fixed set of fields (startup scene, default platform, packages), not a generic key-value store; a field is added with a migration-free optional default, a change of meaning with a format version. The fields are a proposal and can change before anything depends on them. |
+| D13 | Per-user settings (a gitignored file next to `Project.json`) are **not** implemented; they are an open question for P7. |
 
 ## Tests
 
-* Unit tests in the modules (40): names (accepted and refused), ids, timestamps, engine versions, the builder; the
+* Unit tests in the modules (66, of which 40 are the P1/P2 ones): names (accepted and refused), ids, timestamps, engine versions, the builder; the
   file: a file as `project-generator` writes it, the exact text written, round trips, defaults, unknown fields, bad
   versions, wrong types, invalid projects, duplicate keys, a deeply nested file, migrations (a step that renames a
   field, current data, a failing step), the file system (missing file, a file over the limit, a binary file).
@@ -131,10 +218,16 @@ for the milestone that connects the two (P6).
   warnings, the engine version (older, newer, other major, check off), the layout (generated folders missing,
   tracked folder missing, strict, creating, a file where a folder belongs), and on the real disk: open, change, save,
   reopen, no temporary files left, a relative path kept as given, a symbolic link to a project folder.
+* `tests/create.rs` (25): the whole layout, what the manifest carries, ids, the time, platforms (subset, twice,
+  none), the exact `Build.toml`, the templates and `.gitkeep`, settings written at creation, a missing parent, bad
+  input writes nothing, a non-empty folder is refused and left alone, `overwrite` deletes nothing, a file in the
+  way, a failing manifest write leaves a folder that is not a project, build configs and settings through a
+  `Project`, and a creation on the real disk. `tools/project-generator` has its own tests (`tests/tests.rs`,
+  `tests/cli.rs`: the command is run for real).
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
-* Doc tests (3).
+* Doc tests (5).
 
-Under Miri (`cargo +nightly miri test -p project-system`) the three tests that use the real disk are ignored, because
+Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk are ignored, because
 Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
 
 Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-targets -- -D warnings`,
@@ -142,6 +235,5 @@ Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-
 
 ## What is not here yet
 
-P4 creating a project (the scaffold of `project-generator`, which becomes a thin command-line tool), P5 settings and
-per-platform build configurations, P6 starting the VFS for a project, P7 recent projects and events, P8 the FFI
-surface (`ffi_project_*`) for the editor, `CV-PROJ-*` diagnostics and the closing documentation.
+P6 starting the VFS for a project, P7 recent projects, per-user settings and events, P8 the FFI surface
+(`ffi_project_*`) for the editor, `CV-PROJ-*` diagnostics and the closing documentation.

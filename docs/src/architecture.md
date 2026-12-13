@@ -35,9 +35,9 @@ engine/
   `vfs` and diagnostics; see [Serialization](serialization.md)). Reflection knows no format and the formats know no
   reflection; `Value` is the hub between them. Neither has an FFI surface yet.
 * **`project-system`** is what a project is: the validated manifest (`ProjectManifest`), the `.coreproject` file
-  (plain JSON with a `format_version`, read with the migrations of `serialization`) and `Project::open`, which finds
-  the manifest, checks the project against the running engine and looks at the nine folders of the layout. It works on
-  any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
+  (plain JSON with a `format_version`, read with the migrations of `serialization`), `Project::open` and
+  `Project::create` (the nine folders of the layout, checked against the running engine), the project settings and
+  the per-platform `Build.toml` files. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.
