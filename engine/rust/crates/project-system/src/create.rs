@@ -145,14 +145,24 @@ fn render(template: &str, values: &[(&str, &str)]) -> String {
     out
 }
 
+/// Line breaks as `\n`. The templates are text files in the repository, and a checkout on Windows may have turned
+/// their line breaks into `\r\n`; a project must get the same files wherever the engine was checked out.
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 fn render_readme(manifest: &ProjectManifest) -> String {
+    render_readme_from(README_TEMPLATE, manifest)
+}
+
+fn render_readme_from(template: &str, manifest: &ProjectManifest) -> String {
     let description = if manifest.description().trim().is_empty() {
         "_No description yet._"
     } else {
         manifest.description()
     };
     render(
-        README_TEMPLATE,
+        &lf(template),
         &[
             ("project_name", manifest.name()),
             ("description", description),
@@ -254,7 +264,7 @@ impl Project {
         for layout in ROOT_LAYOUT.iter().filter(|layout| layout.tracked) {
             write(fs, &root_dir.join(layout.dir_name).join(".gitkeep"), b"")?;
         }
-        write(fs, &root_dir.join(".gitignore"), GITIGNORE.as_bytes())?;
+        write(fs, &root_dir.join(".gitignore"), lf(GITIGNORE).as_bytes())?;
         write(
             fs,
             &root_dir.join("README.md"),
@@ -297,6 +307,17 @@ mod tests {
     fn render_keeps_text_without_keys() {
         assert_eq!(render("plain {text}", &[]), "plain {text}");
         assert_eq!(render("", &[]), "");
+    }
+
+    #[test]
+    fn templates_get_unix_line_breaks_even_if_they_were_checked_out_with_windows_ones() {
+        assert_eq!(lf("a\r\nb\nc\r\n"), "a\nb\nc\n");
+        let manifest = ProjectManifest::new("Game", Version::new(0, 1, 0)).unwrap();
+        let crlf = README_TEMPLATE.replace("\r\n", "\n").replace('\n', "\r\n");
+        let readme = render_readme_from(&crlf, &manifest);
+        assert!(!readme.contains('\r'), "{readme:?}");
+        assert!(readme.starts_with("# Game\n"));
+        assert!(!lf(GITIGNORE).contains('\r'));
     }
 
     #[test]

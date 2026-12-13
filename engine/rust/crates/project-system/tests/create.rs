@@ -29,7 +29,14 @@ fn text(fs: &MemoryFileSystem, path: &str) -> String {
 fn tree(fs: &dyn FileSystem, dir: &Utf8Path) -> Vec<String> {
     fn walk(fs: &dyn FileSystem, base: &Utf8Path, dir: &Utf8Path, out: &mut Vec<String>) {
         for entry in fs.read_dir(dir).unwrap() {
-            out.push(entry.strip_prefix(base).unwrap().to_string());
+            // `/` on every platform, so the lists below read the same on Windows.
+            out.push(
+                entry
+                    .strip_prefix(base)
+                    .unwrap()
+                    .as_str()
+                    .replace('\\', "/"),
+            );
             if fs.metadata(&entry).unwrap().is_dir {
                 walk(fs, base, &entry, out);
             }
