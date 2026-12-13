@@ -4,7 +4,7 @@
 engine/
 ├── rust/            Rust 2024 workspace
 │   ├── common/      small structures shared by several crates (today: `root`, the file system root enum)
-│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, and placeholder crates for future systems
+│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, and placeholder crates for future systems
 │   └── macros/      proc macros (vfs-macros, math-macros, reflection-macros)
 └── cpp/             C++23
     ├── math/        cv-math: header-only mirror of the Rust math crate
@@ -34,6 +34,10 @@ engine/
   and from there to JSON text or a compact checksummed binary format, with versions and migrations, files through the
   `vfs` and diagnostics; see [Serialization](serialization.md)). Reflection knows no format and the formats know no
   reflection; `Value` is the hub between them. Neither has an FFI surface yet.
+* **`project-system`** is what a project is: the validated manifest (`ProjectManifest`), the `.coreproject` file
+  (plain JSON with a `format_version`, read with the migrations of `serialization`) and `Project::open`, which finds
+  the manifest, checks the project against the running engine and looks at the nine folders of the layout. It works on
+  any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.

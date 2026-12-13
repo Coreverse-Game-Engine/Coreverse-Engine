@@ -1352,6 +1352,19 @@ dependencies = [
 [[package]]
 name = "project-system"
 version = "0.1.0"
+dependencies = [
+ "camino",
+ "ccore",
+ "fs",
+ "inventory",
+ "reflection",
+ "root",
+ "serialization",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "vfs",
+]
 
 [[package]]
 name = "quick-xml"

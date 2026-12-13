@@ -1,11 +1,26 @@
 [package]
 name = "project-system"
+description = "Coreverse's project system (milestones P1-P3): the project manifest model, the `.coreproject` file with versions and migrations, and opening a project directory; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+camino.workspace = true
+ccore = { path = "../ccore" }
+fs = { path = "../fs" }
+reflection = { path = "../reflection" }
+root = { path = "../../common/root" }
+serialization = { path = "../serialization" }
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# `tests/layout_matches_vfs.rs` compares the folder names of this crate with the root registry of `vfs`.
+inventory.workspace = true
+tempfile.workspace = true
+vfs = { path = "../vfs" }
 
 [lints]
 workspace = true

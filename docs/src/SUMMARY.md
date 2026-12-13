@@ -15,5 +15,6 @@
 - [Events](event.md)
 - [Reflection](reflection.md)
 - [Serialization](serialization.md)
+- [Project system](project-system.md)
 - [Editor](editor.md)
 - [Continuous integration](ci.md)

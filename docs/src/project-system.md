@@ -1,0 +1,144 @@
+# Project system
+
+`engine/rust/crates/project-system` says what a Coreverse project is and opens one. It is built in milestones
+(**P1 to P8**); this page describes the first three: the manifest model (**P1**), the `.coreproject` file with
+versions and migrations (**P2**) and opening a project folder (**P3**). Creating projects (the logic of
+`tools/project-generator` moves here), project settings, starting the VFS, the list of recent projects and an FFI
+surface are **P4 to P8** and are not there yet.
+
+The crate uses `fs` (all file access goes through `fs::FileSystem`, so tests run in memory), `serialization` and
+`reflection` (the file format), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid` and `thiserror`, and
+contains no `unsafe` code.
+
+## What a project is
+
+A project is a folder with a manifest and nine sub-folders, one per `root::Root`:
+
+```text
+MyGame/
+├── MyGame.coreproject     the manifest (JSON)
+├── Assets/  Config/  Mods/  Packages/  Source/     kept in version control
+└── Build/   Cache/   Logs/  Temp/                  generated, ignored by git
+```
+
+The folder names are the ones `project-generator` creates and `vfs` registers (`RootDescriptor::dev_path`).
+`ROOT_LAYOUT` holds them with a flag `tracked`; `tests/layout_matches_vfs.rs` fails if the table and the registry of
+`vfs` differ.
+
+## P1: the manifest model
+
+`ProjectManifest` is the *validated* identity of a project. Its fields are private, so a value of the type is always
+valid; the `with_*` methods check what they are given.
+
+| Field | Rules |
+|:------|:------|
+| `id` (`ProjectId`) | A UUID, written as lowercase hyphenated text. It stays the same when the project is renamed or moved. The nil UUID is refused. |
+| `name` | Also the folder name and the stem of the manifest file, so it has to be a legal file name everywhere: not empty, at most 128 characters, no leading or trailing whitespace, no control characters, none of `/ \ : * ? " < > \|`, no leading or trailing dot, not a Windows device name (`CON`, `NUL`, `COM1`, ... with or without an extension). |
+| `description` | At most 4096 characters, no control characters except line breaks and tabs. Empty by default. |
+| `engine_version` | `ccore::Version`: `major.minor.patch`, numbers only (no pre-release suffix). |
+| `author` | Optional, trimmed, at most 256 characters, no control characters. Only whitespace means no author. |
+| `created_at` | Optional RFC 3339 timestamp (`2026-12-12T09:30:00Z`, fraction and offset allowed). |
+
+## P2: the `.coreproject` file
+
+```json
+{
+  "format_version": 1,
+  "id": "67e55044-10b1-426f-9247-bb680e5fe0c8",
+  "name": "My Game",
+  "description": "",
+  "engine_version": "0.1.0",
+  "author": "Ada",
+  "created_at": "2026-12-12T09:30:00Z"
+}
+```
+
+Plain, pretty JSON, so it stays readable and diff-friendly and other tools (the launcher) can read it without the
+engine. The files `project-generator` writes today are valid format version 1 (they have no `description`, which then
+is empty).
+
+* **Not an envelope.** The file is *not* wrapped in the versioned envelope of `serialization`. Its own
+  `format_version` is the version, and the reader puts the envelope around the data in memory, so the migrations of
+  `serialization` (functions from version *n* to *n + 1* on the `Value`) work for it. Today there are none, so the
+  current version is 1; the crate has a test that migrates a made-up older shape to show how a step is added.
+* **Newer files are refused** (`ProjectError::UnsupportedFormatVersion`), older ones migrated
+  (`ManifestRead::was_migrated`), fields this program does not know are ignored and reported
+  (`ManifestWarning::UnknownField`). A missing or malformed `format_version` is its own error.
+* **Hostile files.** A file over 1 MiB (`MAX_MANIFEST_BYTES`) is not read; the JSON reader refuses duplicate keys and
+  checks depth, lengths and the number of values (`Limits`, tightened for a manifest) before it builds anything.
+  A UTF-8 byte order mark is accepted.
+* **Wire type and domain type are separate.** A private struct (`ManifestFile`, `#[derive(Reflect)]`) is the shape
+  of the file; `ProjectManifest::from_raw` turns it into the validated model. A file that is well formed but not a
+  valid project fails with `ProjectError::InvalidField { field, reason }`.
+* **Writing** is deterministic (fields in a fixed order, a line break at the end) and goes through
+  `FileSystem::write_bytes`, which on the real disk is a temporary file renamed over the old one: a crash leaves the old
+  manifest or the new one.
+
+Functions: `manifest_to_string` / `manifest_from_str` (text), `read_manifest` / `write_manifest` (a `FileSystem`).
+
+## P3: opening a project
+
+```rust
+let project = Project::open(&OsFileSystem, Utf8Path::new("games/MyGame"), &OpenOptions::default())?;
+```
+
+`Project::open` takes the project folder **or** its `.coreproject` file (what an "open project" dialog returns).
+
+1. **Find the manifest** (`find_manifest`): the one `*.coreproject` file in the folder. None, or more than one, is an
+   error. Names that start with a dot (macOS `._Game.coreproject`) and folders called `x.coreproject` do not count;
+   the extension is compared without regard to case.
+2. **Read it** (P2).
+3. **Check the engine version.** A project made for an *older* engine of the same major version opens and
+   `OpenReport::engine_older` says so (an upgrade is possible). A *newer* project (`ProjectNewerThanEngine`) or one of
+   another *major* version (`EngineMajorMismatch`) is refused. `OpenOptions::check_engine_version = false` turns
+   the refusals off; `OpenOptions::engine_version` sets the running engine (the version of the crate by default).
+4. **Look at the nine folders** (`OpenReport::roots`: `Present`, `Missing` or `Created`). A folder that is a file is an
+   error. A missing *tracked* folder is a warning (`OpenWarning::MissingRoot`), or an error with `strict_layout`. A
+   missing generated folder (`Build`, `Cache`, `Logs`, `Temp`) is normal in a fresh clone and says nothing.
+   `create_missing_roots` creates every missing folder.
+5. **Collect warnings** (`OpenReport::warnings`): what the manifest reader worked around, and a manifest file whose
+   name differs from the name in the manifest (`NameDiffersFromFile`; the name in the manifest wins).
+
+The path is used **as given**: it is not made absolute and no symbolic link is resolved, so what a caller later gives
+to the VFS is the same folder. `Project` is plain data (no file system inside). `manifest_mut` and `save_manifest`
+change and write the manifest back.
+
+Opening does not start the VFS. The manifest lives in the project folder, outside every root, and the VFS only
+knows root-relative paths; and `VfsContext` can be initialised once per process, so starting it is a decision
+for the milestone that connects the two (P6).
+
+## Decisions
+
+| | Decision |
+|:--|:--|
+| D1 | The manifest is read and written with the machinery of `serialization` (reflection, `Migrations`, the JSON reader and writer with limits) instead of a second JSON library, but stays plain JSON without an envelope. |
+| D2 | Wire type and domain type are separate: the file is read tolerantly into plain text and numbers, then validated once. |
+| D3 | The manifest keeps the extension `.coreproject`, as `project-generator` writes it. The packed archive of `vfs` uses the same extension in its documentation; **that clash is not resolved here** and is an open question (rename one of them). |
+| D4 | `description` is new in the manifest, optional with an empty default, so format version 1 is unchanged and old files stay valid. `platforms` and the build settings are left to P5 (they live in `Build/<Platform>/Build.toml` today). |
+| D5 | Engine compatibility: older opens and is reported, newer and another major are refused, with a switch. |
+| D6 | The project system covers identity, layout, settings and life cycle only. Scenes, prefabs and asset records belong to `ecs` and `asset`. |
+| D7 | All file access goes through `fs::FileSystem`, not through the VFS. |
+| D8 | A project is open for the life of the process (the VFS cannot be re-initialised); the API does not forbid reopening a `Project` value, only the VFS step later does. |
+
+## Tests
+
+* Unit tests in the modules (40): names (accepted and refused), ids, timestamps, engine versions, the builder; the
+  file: a file as `project-generator` writes it, the exact text written, round trips, defaults, unknown fields, bad
+  versions, wrong types, invalid projects, duplicate keys, a deeply nested file, migrations (a step that renames a
+  field, current data, a failing step), the file system (missing file, a file over the limit, a binary file).
+* `tests/open.rs` (26): opening by folder and by file, a bare file name, a case-insensitive extension, no manifest,
+  two manifests, hidden entries, a file that is not a manifest, a path that does not exist, a broken manifest,
+  warnings, the engine version (older, newer, other major, check off), the layout (generated folders missing,
+  tracked folder missing, strict, creating, a file where a folder belongs), and on the real disk: open, change, save,
+  reopen, no temporary files left, a relative path kept as given, a symbolic link to a project folder.
+* `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
+* Doc tests (3).
+
+Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-targets -- -D warnings`,
+`cargo doc -p project-system --no-deps`.
+
+## What is not here yet
+
+P4 creating a project (the scaffold of `project-generator`, which becomes a thin command-line tool), P5 settings and
+per-platform build configurations, P6 starting the VFS for a project, P7 recent projects and events, P8 the FFI
+surface (`ffi_project_*`) for the editor, `CV-PROJ-*` diagnostics and the closing documentation.
