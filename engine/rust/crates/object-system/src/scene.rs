@@ -77,6 +77,9 @@ impl Default for ObjectDesc {
 /// object-safe [`Scene`] trait.
 ///
 /// A scene stores only the components whose types it has been told about. Registering is idempotent.
+///
+/// Registering is generic, so it is not available through a `dyn Scene`: the host registers on the concrete
+/// scene (one routine generic over `R: ComponentRegistrar` serves every model) and boxes the scene afterwards.
 pub trait ComponentRegistrar {
     /// Teaches the scene the component type `T`.
     ///

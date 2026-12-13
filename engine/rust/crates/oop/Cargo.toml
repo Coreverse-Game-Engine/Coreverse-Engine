@@ -1,0 +1,21 @@
+[package]
+name = "oop"
+description = "Coreverse's classic object model (milestone O2, a spike): objects that own components, where a behaviour is a component with an update method; implements the object-system `Scene` and passes its conformance suite; no unsafe code"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+event = { path = "../event" }
+object-system = { path = "../object-system" }
+reflection = { path = "../reflection" }
+
+[dev-dependencies]
+math = { path = "../math" }
+# The conformance suite, the reference scene and the fixture components.
+object-system = { path = "../object-system", features = ["testing"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

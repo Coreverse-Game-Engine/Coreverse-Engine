@@ -104,3 +104,5 @@ cargo test -p object-system --all-features
 | D4 | Components are reached through `reflection`, so the inspector and the scene files need no model-specific code. |
 | D5 | Scene data is neutral and carries the model only as information, which makes it the bridge between the models (and for `aose`). |
 | D6 | `capture` and `validate` never recurse, so hostile or very deep data cannot overflow the stack. |
+| D7 | Registering a component type is generic and stays off the object-safe trait: the host registers on the concrete scene, then boxes it. One routine generic over `R: ComponentRegistrar` serves both models (found by the `oop` spike, O2). |
+| D8 | Behaviours are not part of the surface. The classic model makes a behaviour a reflected component with an update method, so scene data carries it like any component (O2). |
