@@ -134,6 +134,9 @@ for the milestone that connects the two (P6).
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
 * Doc tests (3).
 
+Under Miri (`cargo +nightly miri test -p project-system`) the three tests that use the real disk are ignored, because
+Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
+
 Commands: `cargo test -p project-system`, `cargo clippy -p project-system --all-targets -- -D warnings`,
 `cargo doc -p project-system --no-deps`.
 

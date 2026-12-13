@@ -391,8 +391,12 @@ fn a_file_where_a_folder_belongs_is_an_error() {
 }
 
 // -- the real disk ----------------------------------------------------------------------------------------
+//
+// These tests are ignored under Miri: its isolation does not allow the real file system (`tempfile` already fails
+// in `GetTempPathW`). Everything else in this file runs on the in-memory file system and is checked by Miri.
 
 #[test]
+#[cfg_attr(miri, ignore = "uses the real disk, which Miri's isolation forbids")]
 fn opens_and_saves_on_the_real_disk() {
     let tmp = tempfile::tempdir().unwrap();
     let base = utf8(tmp.path());
@@ -435,6 +439,7 @@ fn opens_and_saves_on_the_real_disk() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "uses the real disk, which Miri's isolation forbids")]
 fn a_relative_path_is_kept_as_given() {
     let tmp = tempfile::tempdir().unwrap();
     let base = utf8(tmp.path());
@@ -449,6 +454,7 @@ fn a_relative_path_is_kept_as_given() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "uses the real disk, which Miri's isolation forbids")]
 fn a_symlink_that_is_a_folder_still_opens() {
     // Where the platform allows symbolic links at all.
     let tmp = tempfile::tempdir().unwrap();
