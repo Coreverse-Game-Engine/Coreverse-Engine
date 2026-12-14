@@ -13,7 +13,7 @@
 //!   a parent/child hierarchy, components reached through reflection, one `update` per frame, events on an
 //!   [`event::EventBus`]. [`SceneExt`] adds typed shortcuts, [`ComponentRegistrar`] the compile-time part
 //!   (teaching a scene a component type). The rules every model must follow are written on [`Scene`] and
-//!   tested by the [`conformance`] suite.
+//!   tested by the `conformance` suite (feature `testing`).
 //! * [`Transform`]: the one component both models agree on, plain data.
 //! * [`events`]: what a scene announces.
 //! * [`SceneData`] with [`capture`] and [`apply`]: the model-neutral form of a scene (also as a

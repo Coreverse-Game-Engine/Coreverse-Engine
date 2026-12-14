@@ -1,0 +1,627 @@
+//! The world: entities, their components, and the structure around them.
+
+use std::collections::HashMap;
+
+use event::EventBus;
+use object_system::events::{
+    ComponentAdded, ComponentRemoved, ObjectCreated, ObjectDestroyed, ObjectEnabledChanged,
+    ObjectRenamed, ObjectReparented,
+};
+use object_system::{Component, ObjectDesc, ObjectUuid, SceneError, SceneResult};
+use reflection::{Reflect, TypeKey};
+
+use crate::archetype::{ArchetypeId, Archetypes, EMPTY};
+use crate::column::TypedColumn;
+use crate::component::{ComponentId, Components};
+use crate::entity::Entity;
+
+/// What the world keeps about one entity besides its components.
+///
+/// The name, the persistent id, the enabled flag and the hierarchy are the part of the object-model contract
+/// that is not a component; they live in the entity table, next to the entity's place in its archetype.
+pub(crate) struct Record {
+    pub(crate) uuid: ObjectUuid,
+    pub(crate) name: String,
+    pub(crate) enabled: bool,
+    pub(crate) parent: Option<Entity>,
+    pub(crate) children: Vec<Entity>,
+    pub(crate) archetype: ArchetypeId,
+    pub(crate) row: usize,
+}
+
+struct Slot {
+    generation: u32,
+    record: Option<Record>,
+}
+
+/// A world of entities with components, stored in archetypes.
+///
+/// An entity is an id; its components are values of registered types; all entities with the same set of component
+/// types are stored together, one column per type (an *archetype*), so that adding or removing a component moves
+/// the entity to another archetype. This milestone (E1) is the storage core and the object-model contract:
+///
+/// * the typed API of this type: [`spawn`](Self::spawn), [`despawn`](Self::despawn), [`insert`](Self::insert),
+///   [`get`](Self::get), [`get_mut`](Self::get_mut), [`remove`](Self::remove), [`has`](Self::has);
+/// * the `object-system` contract: `World` implements [`Scene`](object_system::Scene) and
+///   [`ComponentRegistrar`](object_system::ComponentRegistrar), so the editor and the scene files can use it
+///   without knowing it is an ECS.
+///
+/// Queries, deferred commands, systems and scheduling follow in later milestones, and `Scene::update` does
+/// nothing until the systems exist.
+///
+/// # Registering component types
+///
+/// A component type is registered once per world. The typed [`insert`](Self::insert) registers the type if it is
+/// new, the way ECS users expect; the [`Scene`](object_system::Scene) side
+/// ([`add_component`](object_system::Scene::add_component)) accepts only types that were registered before, as the
+/// contract of `object-system` says (a scene loaded from a file must not invent types).
+///
+/// # Name clashes with `SceneExt`
+///
+/// `get`, `get_mut`, `has` and `remove` also exist as methods of [`SceneExt`](object_system::SceneExt), which
+/// take an [`ObjectId`](object_system::ObjectId). On a `World` the methods of this type take an [`Entity`] and
+/// win; passing an `ObjectId` to them is a compile error, not a silent mix-up.
+pub struct World {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
+    pub(crate) roots: Vec<Entity>,
+    pub(crate) by_uuid: HashMap<ObjectUuid, Entity>,
+    pub(crate) components: Components,
+    pub(crate) archetypes: Archetypes,
+    pub(crate) bus: Option<EventBus>,
+    live: usize,
+}
+
+impl World {
+    /// An empty world that knows no component types.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: Vec::new(),
+            roots: Vec::new(),
+            by_uuid: HashMap::new(),
+            components: Components::default(),
+            archetypes: Archetypes::new(),
+            bus: None,
+            live: 0,
+        }
+    }
+
+    /// The number of entities.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.live
+    }
+
+    /// Whether the world has no entities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
+    /// Whether `entity` is alive.
+    #[must_use]
+    pub fn contains(&self, entity: Entity) -> bool {
+        self.record(entity).is_ok()
+    }
+
+    /// Every entity, in the order of their slots (so the same sequence of operations always gives the same
+    /// order).
+    #[must_use]
+    pub fn entities(&self) -> Vec<Entity> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.record.is_some())
+            .map(|(index, slot)| Entity::new(index as u32, slot.generation))
+            .collect()
+    }
+
+    /// The number of component types registered in this world.
+    #[must_use]
+    pub fn component_type_count(&self) -> usize {
+        self.components.len()
+    }
+
+    /// The number of archetypes: one for each distinct set of component types an entity had (the empty set
+    /// included), whether or not entities are in it now.
+    #[must_use]
+    pub fn archetype_count(&self) -> usize {
+        self.archetypes.len()
+    }
+
+    /// Registers `T` (or finds it) and returns its id in this world.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::Unsupported`] if another type is already registered under the same type key.
+    pub fn register<T: Component>(&mut self) -> SceneResult<ComponentId> {
+        self.components.register::<T>()
+    }
+
+    /// The id of `T` in this world, if it is registered.
+    #[must_use]
+    pub fn component_id<T: Component>(&self) -> Option<ComponentId> {
+        self.components.id_of(T::static_type_info().key())
+    }
+
+    /// Spawns an entity with no components: an enabled root with an empty name and a new persistent id.
+    pub fn spawn(&mut self) -> Entity {
+        self.spawn_desc(ObjectDesc::default())
+            .expect("a default description is always valid")
+    }
+
+    /// Spawns an entity from an object description (name, parent, persistent id, enabled flag).
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`] if the parent does not exist, [`SceneError::NilUuid`] or
+    /// [`SceneError::DuplicateUuid`] for a persistent id that is not usable.
+    pub fn spawn_desc(&mut self, desc: ObjectDesc) -> SceneResult<Entity> {
+        let uuid = match desc.uuid {
+            Some(uuid) if uuid == ObjectUuid::nil() => return Err(SceneError::NilUuid),
+            Some(uuid) if self.by_uuid.contains_key(&uuid) => {
+                return Err(SceneError::DuplicateUuid { uuid });
+            }
+            Some(uuid) => uuid,
+            None => ObjectUuid::new(),
+        };
+        let parent = match desc.parent {
+            Some(parent) => {
+                let parent = Entity::from(parent);
+                self.record(parent)?;
+                Some(parent)
+            }
+            None => None,
+        };
+        let row = self.archetypes.get(EMPTY).entities.len();
+        let record = Record {
+            uuid,
+            name: desc.name,
+            enabled: desc.enabled,
+            parent,
+            children: Vec::new(),
+            archetype: EMPTY,
+            row,
+        };
+        let entity = if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index as usize];
+            slot.record = Some(record);
+            Entity::new(index, slot.generation)
+        } else {
+            let index = self.slots.len() as u32;
+            self.slots.push(Slot {
+                generation: 0,
+                record: Some(record),
+            });
+            Entity::new(index, 0)
+        };
+        self.archetypes.get_mut(EMPTY).entities.push(entity);
+        self.siblings_mut(parent).push(entity);
+        self.by_uuid.insert(uuid, entity);
+        self.live += 1;
+        self.announce(&ObjectCreated {
+            object: entity.into(),
+            uuid,
+            parent: parent.map(Into::into),
+        });
+        Ok(entity)
+    }
+
+    /// Despawns `entity` and all its descendants (descendants first), dropping their components.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`] if `entity` is not alive.
+    pub fn despawn(&mut self, entity: Entity) -> SceneResult<()> {
+        let parent = self.record(entity)?.parent;
+        // Preorder with an explicit stack; reversed, every entity comes after its descendants.
+        let mut order = Vec::new();
+        let mut stack = vec![entity];
+        while let Some(current) = stack.pop() {
+            order.push(current);
+            stack.extend(self.record(current)?.children.iter().copied());
+        }
+        self.siblings_mut(parent).retain(|&other| other != entity);
+        for &current in order.iter().rev() {
+            let slot = &mut self.slots[current.index() as usize];
+            let record = slot.record.take().expect("collected as alive");
+            // A slot whose generation cannot grow any more is retired instead of reused.
+            if let Some(next) = slot.generation.checked_add(1) {
+                slot.generation = next;
+                self.free.push(current.index());
+            }
+            if let Some(moved) = self
+                .archetypes
+                .get_mut(record.archetype)
+                .remove_row(record.row)
+            {
+                self.record_mut(moved)
+                    .expect("an entity in an archetype is alive")
+                    .row = record.row;
+            }
+            self.by_uuid.remove(&record.uuid);
+            self.live -= 1;
+            self.announce(&ObjectDestroyed {
+                object: current.into(),
+                uuid: record.uuid,
+            });
+        }
+        Ok(())
+    }
+
+    /// Adds a component to `entity`, registering its type if it is new.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`], [`SceneError::ComponentExists`] if the entity already has one of this
+    /// type, [`SceneError::Unsupported`] if the type clashes with another registered one.
+    pub fn insert<T: Component>(&mut self, entity: Entity, value: T) -> SceneResult<()> {
+        let id = self.register::<T>()?;
+        self.insert_value(entity, id, Box::new(value))
+    }
+
+    /// Removes the `T` component of `entity`.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`], [`SceneError::ComponentMissing`].
+    pub fn remove<T: Component>(&mut self, entity: Entity) -> SceneResult<()> {
+        self.remove_by_key(entity, T::static_type_info().key())
+    }
+
+    /// Whether `entity` has a `T` component.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`].
+    pub fn has<T: Component>(&self, entity: Entity) -> SceneResult<bool> {
+        self.has_by_key(entity, T::static_type_info().key())
+    }
+
+    /// The `T` component of `entity`.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`], [`SceneError::ComponentMissing`].
+    pub fn get<T: Component>(&self, entity: Entity) -> SceneResult<&T> {
+        let key = T::static_type_info().key();
+        let (archetype, row, column) = self.locate(entity, key)?;
+        self.archetypes.get(archetype).columns[column]
+            .as_any()
+            .downcast_ref::<TypedColumn<T>>()
+            .map(|column| &column.0[row])
+            .ok_or_else(|| missing(entity, key))
+    }
+
+    /// The `T` component of `entity`, for changing.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`], [`SceneError::ComponentMissing`].
+    pub fn get_mut<T: Component>(&mut self, entity: Entity) -> SceneResult<&mut T> {
+        let key = T::static_type_info().key();
+        let (archetype, row, column) = self.locate(entity, key)?;
+        self.archetypes.get_mut(archetype).columns[column]
+            .as_any_mut()
+            .downcast_mut::<TypedColumn<T>>()
+            .map(|column| &mut column.0[row])
+            .ok_or_else(|| missing(entity, key))
+    }
+
+    /// Checks that the world's bookkeeping agrees with itself: every column is as long as its archetype has
+    /// entities, every live entity sits in the row its record names, every archetype row holds a live entity
+    /// that points back, parents and children agree, the roots and the persistent ids are complete, and the
+    /// counts add up. It is meant for tests and diagnostics, and takes time proportional to the world.
+    ///
+    /// # Errors
+    ///
+    /// A description of the first inconsistency found.
+    pub fn check_integrity(&self) -> Result<(), String> {
+        let mut seen = 0;
+        for index in 0..self.archetypes.len() {
+            let archetype = self.archetypes.get(index);
+            if archetype
+                .components
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            {
+                return Err(format!(
+                    "archetype {index}: components are not sorted and distinct"
+                ));
+            }
+            if archetype.columns.len() != archetype.components.len() {
+                return Err(format!("archetype {index}: a column is missing"));
+            }
+            for (column, component) in archetype.columns.iter().zip(&archetype.components) {
+                if column.len() != archetype.entities.len() {
+                    return Err(format!(
+                        "archetype {index}: the column of component {} has {} values for {} entities",
+                        component.index(),
+                        column.len(),
+                        archetype.entities.len()
+                    ));
+                }
+            }
+            for (row, &entity) in archetype.entities.iter().enumerate() {
+                let record = self
+                    .record(entity)
+                    .map_err(|_| format!("archetype {index}, row {row}: {entity} is not alive"))?;
+                if (record.archetype, record.row) != (index, row) {
+                    return Err(format!(
+                        "{entity} is in archetype {index} row {row} but its record says {} row {}",
+                        record.archetype, record.row
+                    ));
+                }
+                seen += 1;
+            }
+        }
+        if seen != self.live {
+            return Err(format!(
+                "archetypes hold {seen} entities, the world counts {}",
+                self.live
+            ));
+        }
+        if self.by_uuid.len() != self.live {
+            return Err("the persistent ids do not cover every entity".to_owned());
+        }
+        let mut listed = self.roots.len();
+        for entity in self.entities() {
+            let record = self.record(entity).expect("listed as alive");
+            if self.by_uuid.get(&record.uuid) != Some(&entity) {
+                return Err(format!("{entity}: its persistent id does not find it"));
+            }
+            let siblings = match record.parent {
+                Some(parent) => {
+                    &self
+                        .record(parent)
+                        .map_err(|_| format!("{entity}: its parent {parent} is not alive"))?
+                        .children
+                }
+                None => &self.roots,
+            };
+            if siblings.iter().filter(|&&other| other == entity).count() != 1 {
+                return Err(format!("{entity} is not listed exactly once by its parent"));
+            }
+            listed += record.children.len();
+        }
+        if listed != self.live {
+            return Err(format!(
+                "the roots and children list {listed} entities, the world counts {}",
+                self.live
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record(&self, entity: Entity) -> SceneResult<&Record> {
+        self.slots
+            .get(entity.index() as usize)
+            .filter(|slot| slot.generation == entity.generation())
+            .and_then(|slot| slot.record.as_ref())
+            .ok_or(SceneError::UnknownObject {
+                object: entity.into(),
+            })
+    }
+
+    pub(crate) fn record_mut(&mut self, entity: Entity) -> SceneResult<&mut Record> {
+        self.slots
+            .get_mut(entity.index() as usize)
+            .filter(|slot| slot.generation == entity.generation())
+            .and_then(|slot| slot.record.as_mut())
+            .ok_or(SceneError::UnknownObject {
+                object: entity.into(),
+            })
+    }
+
+    pub(crate) fn announce<E: 'static>(&self, event: &E) {
+        if let Some(bus) = &self.bus {
+            bus.publish(event);
+        }
+    }
+
+    /// The list `parent` keeps its children in, or the roots for `None`.
+    pub(crate) fn siblings_mut(&mut self, parent: Option<Entity>) -> &mut Vec<Entity> {
+        match parent {
+            Some(parent) => {
+                &mut self
+                    .record_mut(parent)
+                    .expect("the parent of a live entity is alive")
+                    .children
+            }
+            None => &mut self.roots,
+        }
+    }
+
+    /// The archetype, row and column of the component of type `key` of `entity`.
+    fn locate(&self, entity: Entity, key: TypeKey) -> SceneResult<(ArchetypeId, usize, usize)> {
+        let record = self.record(entity)?;
+        let column = self
+            .components
+            .id_of(key)
+            .and_then(|id| self.archetypes.get(record.archetype).column_index(id))
+            .ok_or_else(|| missing(entity, key))?;
+        Ok((record.archetype, record.row, column))
+    }
+
+    pub(crate) fn has_by_key(&self, entity: Entity, key: TypeKey) -> SceneResult<bool> {
+        let record = self.record(entity)?;
+        Ok(self
+            .components
+            .id_of(key)
+            .and_then(|id| self.archetypes.get(record.archetype).column_index(id))
+            .is_some())
+    }
+
+    pub(crate) fn reflect_by_key(&self, entity: Entity, key: TypeKey) -> SceneResult<&dyn Reflect> {
+        let (archetype, row, column) = self.locate(entity, key)?;
+        Ok(self.archetypes.get(archetype).columns[column].reflect(row))
+    }
+
+    pub(crate) fn reflect_mut_by_key(
+        &mut self,
+        entity: Entity,
+        key: TypeKey,
+    ) -> SceneResult<&mut dyn Reflect> {
+        let (archetype, row, column) = self.locate(entity, key)?;
+        Ok(self.archetypes.get_mut(archetype).columns[column].reflect_mut(row))
+    }
+
+    pub(crate) fn component_keys(&self, entity: Entity) -> SceneResult<Vec<TypeKey>> {
+        let record = self.record(entity)?;
+        Ok(self
+            .archetypes
+            .get(record.archetype)
+            .components
+            .iter()
+            .map(|&id| self.components.info(id).key)
+            .collect())
+    }
+
+    /// Adds a component whose type is registered as `id`. `value` is a value of the type or a dynamic value of
+    /// its shape; nothing changes if it cannot be built.
+    pub(crate) fn insert_value(
+        &mut self,
+        entity: Entity,
+        id: ComponentId,
+        value: Box<dyn Reflect>,
+    ) -> SceneResult<()> {
+        let (archetype, row) = {
+            let record = self.record(entity)?;
+            (record.archetype, record.row)
+        };
+        let (key, build, new_column) = {
+            let info = self.components.info(id);
+            (info.key, info.build, info.new_column)
+        };
+        if self.archetypes.get(archetype).column_index(id).is_some() {
+            return Err(SceneError::ComponentExists {
+                object: entity.into(),
+                type_path: key.path().to_owned(),
+            });
+        }
+        let built = build(value).map_err(|error| SceneError::InvalidComponent {
+            type_path: key.path().to_owned(),
+            reason: error.to_string(),
+        })?;
+        // Nothing below can fail.
+        let target = self.archetypes.with(archetype, id, new_column);
+        let (new_row, moved) = self.archetypes.move_entity(entity, archetype, row, target);
+        let destination = self.archetypes.get_mut(target);
+        let column = destination
+            .column_index(id)
+            .expect("the target archetype has the new component");
+        destination.columns[column].push(built);
+        self.relocate(entity, moved, target, new_row, row);
+        self.announce(&ComponentAdded {
+            object: entity.into(),
+            component: key,
+        });
+        Ok(())
+    }
+
+    /// Removes the component of type `key`.
+    pub(crate) fn remove_by_key(&mut self, entity: Entity, key: TypeKey) -> SceneResult<()> {
+        let (archetype, row, _) = self.locate(entity, key)?;
+        let id = self
+            .components
+            .id_of(key)
+            .expect("locate found the component, so its type is registered");
+        let target = self.archetypes.without(archetype, id);
+        let (new_row, moved) = self.archetypes.move_entity(entity, archetype, row, target);
+        self.relocate(entity, moved, target, new_row, row);
+        self.announce(&ComponentRemoved {
+            object: entity.into(),
+            component: key,
+        });
+        Ok(())
+    }
+
+    /// Records the new place of a moved entity, and the new row of the entity that filled its old place.
+    fn relocate(
+        &mut self,
+        entity: Entity,
+        filler: Option<Entity>,
+        archetype: ArchetypeId,
+        row: usize,
+        old_row: usize,
+    ) {
+        let record = self.record_mut(entity).expect("the entity is alive");
+        record.archetype = archetype;
+        record.row = row;
+        if let Some(filler) = filler {
+            self.record_mut(filler)
+                .expect("an entity in an archetype is alive")
+                .row = old_row;
+        }
+    }
+
+    pub(crate) fn rename(&mut self, entity: Entity, name: &str) -> SceneResult<()> {
+        let record = self.record_mut(entity)?;
+        if record.name == name {
+            return Ok(());
+        }
+        name.clone_into(&mut record.name);
+        self.announce(&ObjectRenamed {
+            object: entity.into(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn set_enabled_flag(&mut self, entity: Entity, enabled: bool) -> SceneResult<()> {
+        let record = self.record_mut(entity)?;
+        if record.enabled == enabled {
+            return Ok(());
+        }
+        record.enabled = enabled;
+        self.announce(&ObjectEnabledChanged {
+            object: entity.into(),
+            enabled,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn reparent(&mut self, entity: Entity, parent: Option<Entity>) -> SceneResult<()> {
+        let old_parent = self.record(entity)?.parent;
+        if let Some(parent) = parent {
+            self.record(parent)?;
+            let mut ancestor = Some(parent);
+            while let Some(current) = ancestor {
+                if current == entity {
+                    return Err(SceneError::HierarchyCycle {
+                        object: entity.into(),
+                        parent: parent.into(),
+                    });
+                }
+                ancestor = self.record(current)?.parent;
+            }
+        }
+        if old_parent == parent {
+            return Ok(());
+        }
+        self.siblings_mut(old_parent)
+            .retain(|&other| other != entity);
+        self.siblings_mut(parent).push(entity);
+        self.record_mut(entity)?.parent = parent;
+        self.announce(&ObjectReparented {
+            object: entity.into(),
+            old_parent: old_parent.map(Into::into),
+            new_parent: parent.map(Into::into),
+        });
+        Ok(())
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn missing(entity: Entity, key: TypeKey) -> SceneError {
+    SceneError::ComponentMissing {
+        object: entity.into(),
+        type_path: key.path().to_owned(),
+    }
+}

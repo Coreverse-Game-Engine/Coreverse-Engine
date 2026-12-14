@@ -18,5 +18,6 @@
 - [Project system](project-system.md)
 - [Object system](object-system.md)
 - [Classic object model](oop.md)
+- [ECS world](ecs.md)
 - [Editor](editor.md)
 - [Continuous integration](ci.md)

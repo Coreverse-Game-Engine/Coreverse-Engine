@@ -4,7 +4,7 @@
 engine/
 ├── rust/            Rust 2024 workspace
 │   ├── common/      small structures shared by several crates (today: `root`, the file system root enum)
-│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, object-system, oop, and placeholder crates for future systems
+│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, object-system, oop, ecs, and placeholder crates for future systems
 │   └── macros/      proc macros (vfs-macros, math-macros, reflection-macros)
 └── cpp/             C++23
     ├── math/        cv-math: header-only mirror of the Rust math crate
@@ -46,6 +46,10 @@ engine/
 * **`oop`** is the classic object model: a tree of objects with components, where a component that implements
   `Behaviour` is updated every frame. At milestone O2 it is a spike that implements `object-system`'s `Scene` and
   passes its conformance suite, to test the surface before it is frozen; see [Classic object model](oop.md).
+* **`ecs`** is the entity-component-system world: entities, components stored in archetypes (one column per type),
+  and the component registry. At milestone E1 it is the storage core, and `World` implements `object-system`'s `Scene`
+  and passes its conformance suite and a differential test against the reference scene; queries, commands and systems
+  follow. See [ECS world](ecs.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.

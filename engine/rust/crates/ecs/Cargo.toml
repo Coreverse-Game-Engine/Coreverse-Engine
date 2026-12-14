@@ -1,12 +1,22 @@
 [package]
 name = "ecs"
-description = "Placeholder for the engine's entity-component-system world, queries and scheduling; not yet implemented"
+description = "Coreverse's entity-component-system world (milestone E1: archetype storage, entities, the component registry, and the object-system `Scene` implementation); queries, commands, systems and scheduling follow in later milestones; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+ccore = { path = "../ccore" }
+event = { path = "../event" }
+object-system = { path = "../object-system" }
+reflection = { path = "../reflection" }
+
+[dev-dependencies]
+math = { path = "../math" }
+# The conformance suite, the reference scene and the fixture components.
+object-system = { path = "../object-system", features = ["testing"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

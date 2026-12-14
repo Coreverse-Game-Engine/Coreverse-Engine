@@ -109,7 +109,7 @@ pub fn register_standard_components<R: ComponentRegistrar + ?Sized>(
 ///
 /// # Contract
 ///
-/// Every model has to follow these rules; [`conformance`](crate::conformance) tests them.
+/// Every model has to follow these rules; the `conformance` suite (feature `testing`) tests them.
 ///
 /// * **Ids.** [`create_object`](Self::create_object) returns an [`ObjectId`]. It stays valid until the
 ///   object is destroyed; after that every operation with it fails with [`SceneError::UnknownObject`], even

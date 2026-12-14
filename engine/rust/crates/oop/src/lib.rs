@@ -7,7 +7,7 @@
 //!
 //! [`OopScene`] implements the [`Scene`](object_system::Scene) and
 //! [`ComponentRegistrar`](object_system::ComponentRegistrar) traits of `object-system` and passes its
-//! [`conformance`](object_system::conformance) suite, which is what the spike set out to show: the common
+//! `object_system::conformance` suite, which is what the spike set out to show: the common
 //! surface fits a model that is not the ECS. It deliberately does **not** depend on the `ecs` crate.
 //!
 //! This is a spike: it is small and simple (a table of slots, components in a `Vec`), written to test the
