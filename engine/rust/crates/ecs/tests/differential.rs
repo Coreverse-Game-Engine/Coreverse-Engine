@@ -3,14 +3,18 @@
 
 use std::mem::discriminant;
 
-use ecs::World;
+use std::collections::BTreeMap;
+
+use ecs::{Entity, With, Without, World};
 use math::Vec3;
 use object_system::conformance::{
     Health, Label, Marker, Scratch, Unregistered, fixture_registry, register_fixtures,
 };
 use object_system::data::capture;
 use object_system::reference::ReferenceScene;
-use object_system::{ObjectDesc, ObjectId, ObjectUuid, Scene, SceneError, SceneResult, Transform};
+use object_system::{
+    ObjectDesc, ObjectId, ObjectUuid, Scene, SceneError, SceneExt, SceneResult, Transform,
+};
 use reflection::{Reflect, TypeKey, Typed};
 
 /// A small deterministic generator (xorshift64*), so a failing seed can be replayed.
@@ -80,6 +84,65 @@ fn find(scene: &dyn Scene, uuid: ObjectUuid) -> ObjectId {
     scene
         .find_by_uuid(uuid)
         .expect("both scenes hold the object")
+}
+
+/// What a scan of the scene through the `Scene` trait says a query must visit, keyed by persistent id.
+fn scan_health(scene: &dyn Scene) -> BTreeMap<String, (i32, i32)> {
+    scene
+        .objects()
+        .into_iter()
+        .filter(|&id| scene.has::<Health>(id).unwrap())
+        .map(|id| {
+            let health = scene.get::<Health>(id).unwrap();
+            (
+                scene.uuid(id).unwrap().to_string(),
+                (health.current, health.max),
+            )
+        })
+        .collect()
+}
+
+fn uuid_of(world: &World, entity: Entity) -> String {
+    world.uuid(ObjectId::from(entity)).unwrap().to_string()
+}
+
+/// Queries of the world give what a scan of the scene gives.
+fn check_queries(world: &World, what: &str) {
+    let healths: BTreeMap<String, (i32, i32)> = world
+        .query::<(Entity, &Health)>()
+        .map(|(e, h)| (uuid_of(world, e), (h.current, h.max)))
+        .collect();
+    assert_eq!(healths, scan_health(world), "{what}: query of Health");
+
+    let mut filtered: Vec<String> = world
+        .query_filtered::<Entity, (With<Label>, Without<Marker>)>()
+        .map(|e| uuid_of(world, e))
+        .collect();
+    let mut expected: Vec<String> = Scene::objects(world)
+        .into_iter()
+        .filter(|&id| {
+            world.has_component(id, key::<Label>()).unwrap()
+                && !world.has_component(id, key::<Marker>()).unwrap()
+        })
+        .map(|id| world.uuid(id).unwrap().to_string())
+        .collect();
+    filtered.sort();
+    expected.sort();
+    assert_eq!(filtered, expected, "{what}: filtered query");
+
+    let mut seen = 0;
+    for (entity, transform) in world.query::<(Entity, Option<&Transform>)>() {
+        let has = world
+            .has_component(entity.into(), key::<Transform>())
+            .unwrap();
+        assert_eq!(transform.is_some(), has, "{what}: optional Transform");
+        seen += 1;
+    }
+    assert_eq!(
+        seen,
+        world.object_count(),
+        "{what}: every object exactly once"
+    );
 }
 
 fn run(seed: u64, steps: usize) {
@@ -153,6 +216,23 @@ fn run(seed: u64, steps: usize) {
         world
             .check_integrity()
             .unwrap_or_else(|error| panic!("{what}: {error}"));
+        check_queries(&world, &what);
+        if step % 7 == 0 {
+            // A change made through a query and the same change made through the scene must agree.
+            for health in world.query_mut::<&mut Health>().unwrap() {
+                health.current = health.current.wrapping_add(1);
+            }
+            for id in reference.objects() {
+                if reference.has_component(id, key::<Health>()).unwrap() {
+                    let health = reference
+                        .component_mut(id, key::<Health>())
+                        .unwrap()
+                        .downcast_mut::<Health>()
+                        .unwrap();
+                    health.current = health.current.wrapping_add(1);
+                }
+            }
+        }
         assert_eq!(world.object_count(), reference.object_count(), "{what}");
         assert_eq!(
             capture(&world, &registry).unwrap(),

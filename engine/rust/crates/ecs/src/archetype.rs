@@ -60,6 +60,14 @@ impl Archetypes {
         self.list.len()
     }
 
+    pub(crate) fn as_slice(&self) -> &[Archetype] {
+        &self.list
+    }
+
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [Archetype] {
+        &mut self.list
+    }
+
     pub(crate) fn get(&self, id: ArchetypeId) -> &Archetype {
         &self.list[id]
     }

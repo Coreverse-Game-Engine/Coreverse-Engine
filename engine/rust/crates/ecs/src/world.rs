@@ -10,10 +10,14 @@ use object_system::events::{
 use object_system::{Component, ObjectDesc, ObjectUuid, SceneError, SceneResult};
 use reflection::{Reflect, TypeKey};
 
+use crate::access::{Access, QueryError};
 use crate::archetype::{ArchetypeId, Archetypes, EMPTY};
 use crate::column::TypedColumn;
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
+use crate::query::{
+    ArchetypeView, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter, ReadOnlyQueryData,
+};
 
 /// What the world keeps about one entity besides its components.
 ///
@@ -308,6 +312,94 @@ impl World {
             .downcast_mut::<TypedColumn<T>>()
             .map(|column| &mut column.0[row])
             .ok_or_else(|| missing(entity, key))
+    }
+
+    /// Visits every entity that has the components `D` needs, yielding what `D` hands out, in the order of the
+    /// archetypes and their rows. `D` may only read (`&T`, [`Entity`], `Option<&T>`, tuples of these); use
+    /// [`query_mut`](Self::query_mut) to change components. A type the world has not registered matches no
+    /// entity.
+    ///
+    /// ```ignore
+    /// for (entity, position, velocity) in world.query::<(Entity, &Position, &Velocity)>() { /* ... */ }
+    /// ```
+    #[must_use]
+    pub fn query<D: ReadOnlyQueryData>(&self) -> QueryIter<'_, D> {
+        self.query_filtered::<D, ()>()
+    }
+
+    /// Like [`query`](Self::query), narrowed by a filter ([`With`](crate::With), [`Without`](crate::Without),
+    /// or a tuple of them).
+    #[must_use]
+    pub fn query_filtered<D: ReadOnlyQueryData, F: QueryFilter>(&self) -> QueryIter<'_, D, F> {
+        QueryIter::shared(self.archetypes.as_slice(), &self.components)
+    }
+
+    /// Like [`query`](Self::query) for data that may change components (`&mut T`, `Option<&mut T>`).
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::ConflictingAccess`] if the data accesses one type twice and one access is a write.
+    pub fn query_mut<D: QueryData>(&mut self) -> Result<QueryIter<'_, D>, QueryError> {
+        self.query_filtered_mut::<D, ()>()
+    }
+
+    /// Like [`query_mut`](Self::query_mut), narrowed by a filter.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::ConflictingAccess`], as for [`query_mut`](Self::query_mut).
+    pub fn query_filtered_mut<D: QueryData, F: QueryFilter>(
+        &mut self,
+    ) -> Result<QueryIter<'_, D, F>, QueryError> {
+        Access::of::<D, F>()?;
+        Ok(QueryIter::unique(
+            self.archetypes.as_mut_slice(),
+            &self.components,
+        ))
+    }
+
+    /// What `D` hands out for one entity, or `None` if the entity does not have what `D` needs.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::UnknownEntity`] if the entity is not alive.
+    pub fn entity_query<D: ReadOnlyQueryData>(
+        &self,
+        entity: Entity,
+    ) -> Result<Option<D::Item<'_>>, QueryError> {
+        let record = self
+            .record(entity)
+            .map_err(|_| QueryError::UnknownEntity { entity })?;
+        let archetype = self.archetypes.get(record.archetype);
+        let data = D::prepare(&Prepare(&self.components));
+        if !D::matches(&data, &ArchetypeView(&archetype.components)) {
+            return Ok(None);
+        }
+        Ok(D::iter(&data, &mut ColumnSet::shared(archetype)).nth(record.row))
+    }
+
+    /// Like [`entity_query`](Self::entity_query) for data that may change components.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::UnknownEntity`], [`QueryError::ConflictingAccess`].
+    pub fn entity_query_mut<D: QueryData>(
+        &mut self,
+        entity: Entity,
+    ) -> Result<Option<D::Item<'_>>, QueryError> {
+        Access::of::<D, ()>()?;
+        let (archetype_id, row) = {
+            let record = self
+                .record(entity)
+                .map_err(|_| QueryError::UnknownEntity { entity })?;
+            (record.archetype, record.row)
+        };
+        let data = D::prepare(&Prepare(&self.components));
+        let archetype = self.archetypes.get_mut(archetype_id);
+        if !D::matches(&data, &ArchetypeView(&archetype.components)) {
+            return Ok(None);
+        }
+        Ok(D::iter(&data, &mut ColumnSet::unique(archetype)).nth(row))
     }
 
     /// Checks that the world's bookkeeping agrees with itself: every column is as long as its archetype has
