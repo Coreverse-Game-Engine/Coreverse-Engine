@@ -1,6 +1,6 @@
 [package]
 name = "ecs"
-description = "Coreverse's entity-component-system world (milestones E1-E2: archetype storage, entities, the component registry, the object-system `Scene` implementation, and queries with filters and access sets); commands, systems and scheduling follow in later milestones; no unsafe code"
+description = "Coreverse's entity-component-system world (milestones E1-E3: archetype storage, entities, the component registry, the object-system `Scene` implementation, queries with filters and access sets, and deferred commands); systems and scheduling follow in later milestones; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true

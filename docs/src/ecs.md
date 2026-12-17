@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, and **E2**, queries. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, and **E3**, deferred commands. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -15,7 +15,7 @@ the entity to another archetype.
 |:-----|:--------|
 | `Entity` | A slot index and a generation (a wrapper of `ccore::GenerationId`). Valid until the entity is despawned; stale afterwards even if the slot is reused. Converts to and from `object_system::ObjectId` without loss. |
 | `ComponentId` | A component type of one world: a small number in the order of registration; archetypes sort their components by it. |
-| `World` | Entities, the component registry and the archetypes. `spawn`, `spawn_desc`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`, `register`, `component_id`, `entities`, `len`, `archetype_count`, `component_type_count`, `check_integrity`, and the queries below. |
+| `World` | Entities, the component registry and the archetypes. `spawn`, `spawn_desc`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`, `register`, `component_id`, `entities`, `len`, `archetype_count`, `component_type_count`, `check_integrity`, the queries below, and `apply_commands`. |
 | `impl Scene for World` | The `object-system` contract: the editor and the scene files use a world through `dyn Scene`. Reports `ObjectModel::Ecs`. |
 | `impl ComponentRegistrar for World` | `register_component::<T>()` (idempotent). |
 
@@ -99,9 +99,59 @@ away from `&World`.
 | D9 | Filters are `With` and `Without` (and tuples) only; `Or`, `Changed` and `Added` need change detection (E8). Tuple size is limited to eight, by macro. |
 | D10 | Queries scan all archetypes each time and resolve component ids per call; a cached query state (the list of matching archetypes) is deferred until benchmarks (E9) show it matters. |
 
+## Deferred commands (E3)
+
+While a query runs, the world is borrowed, so the entities it visits cannot be spawned, despawned or given other
+components on the spot. A `Commands` queue records such changes and `World::apply_commands` (or `Commands::apply`) carries
+them out afterwards, one by one, in the order they were recorded.
+
+```rust
+let mut commands = Commands::new();
+for (entity, health) in world.query::<(Entity, &Health)>() {
+    if health.current <= 0 {
+        commands.entity(entity).despawn();
+    }
+}
+let report = world.apply_commands(&mut commands);
+```
+
+| Item | Purpose |
+|:-----|:--------|
+| `Commands` | The queue. `Send`, made without a world, so a system can fill its own. `spawn`, `spawn_desc(ObjectDesc)`, `entity(target)`, `custom(closure)`, `apply(&mut World)`, `len`, `is_empty`. Applying empties the queue; it can be reused. |
+| `EntityCommands` | Commands for one entity, chained: `insert(value)`, `remove::<T>()`, `despawn()`, `set_parent(target)`, `clear_parent()`, `set_name(..)`, `set_enabled(..)`, and `id()` / `pending()` for the entity. |
+| `EntityTarget`, `PendingEntity` | What a command acts on: an `Entity` that exists (`From<Entity>`), or one that an earlier command of the same queue spawns (`From<PendingEntity>`). |
+| `CommandReport` | What happened: `is_ok`, `errors()`, `command_count()`, `spawned()`, and `entity(pending)` to find the real `Entity` of a spawn. Must be used (`#[must_use]`): a failed command is recorded nowhere else. |
+| `CommandError`, `CommandFailure` | A failed command and its position in the queue; the world refused it (`Scene(SceneError)`) or it acts on an entity that was never spawned (`TargetNotSpawned`). |
+
+**Entities that do not exist yet.** `commands.spawn()` cannot return an `Entity`, because the world is not there to
+make it. It returns the commands of the entity to be; `.id()` is a target that later commands of the same queue can use
+(`commands.entity(child).set_parent(parent)`, also when parent and child are both new, in either order of spawning).
+After the apply, `report.entity(pending)` gives the real entity. A handle is good for one queue and one apply: after
+`apply` the queue gets a new identity, and a handle from before (or from another queue) names nothing
+(`TargetNotSpawned`).
+
+**When a command fails.** The batch is not all-or-nothing. A command that fails (the entity was despawned by an earlier
+command, a persistent id is taken, the component is already there, a parent loop) is recorded in the report with its
+index, and the remaining commands still run, since every change the world accepts is complete by itself. A command
+that depends on a failed spawn fails with `TargetNotSpawned`.
+
+**Order.** Commands run in the order they were recorded, and the world announces each accepted change on its event bus
+when it is applied (recording announces nothing). Queues from several systems are applied one after the other where it is
+safe to change the world, in an order the caller chooses, so the result does not depend on which thread filled which
+queue.
+
+### Decisions of E3
+
+| # | Decision |
+|:--|:---------|
+| D11 | A spawn returns a handle, not an `Entity`: reserving real ids while the world is borrowed would need interior mutability or `unsafe`. The ids of the spawned entities are the same as if the spawns were done directly, in order. |
+| D12 | A failing command is reported and does not stop the queue; the caller reads the `CommandReport`. |
+| D13 | Handles carry the identity of their queue (a number from a global counter, used only to recognise misuse); applying gives the queue a new one. Queues are not merged: each is applied by itself. |
+| D14 | The commands are the ones the world's typed API has: spawn (with an `ObjectDesc`), despawn, insert, remove, parent, name, enabled, plus `custom` for anything else. `insert` registers a new component type, like `World::insert`. |
+
 ## Not yet
 
-Deferred commands (E3), systems and the scheduler on `threading` (E4), resources and events (E5),
+Systems and the scheduler on `threading` (E4), resources and events (E5),
 hierarchy and transforms as part of the storage (E6), a faster scene save/load path (E7), change detection (E8),
 benchmarks, Miri runs and the FFI decision (E9).
 
@@ -125,4 +175,9 @@ cargo test -p ecs
   their compatibility, large archetypes and tuples of eight. The differential test also compares, after every step,
   `query::<(Entity, &Health)>`, a filtered query and an optional query with a scan through the `Scene` trait, and a
   change made with `query_mut` with the same change made through the scene.
+* `tests/commands.rs` covers changes recorded during a query, handles to spawned entities, the order of commands, parents
+  among new entities, failed spawns and the commands that depend on them, stale and foreign handles, custom commands,
+  queues filled on other threads, the order of the announced events, and a randomised test that does the same operations
+  directly on one world and as commands (applied in chunks) on another and requires equal worlds, the same entity
+  ids, the same order of a query, and the same number of failures.
 * Unit tests cover the columns, the registry and the entity id.

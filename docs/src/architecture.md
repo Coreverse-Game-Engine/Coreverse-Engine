@@ -48,10 +48,11 @@ engine/
   `Behaviour` is updated every frame. At milestone O2 it is a spike that implements `object-system`'s `Scene` and
   passes its conformance suite, to test the surface before it is frozen; see [Classic object model](oop.md).
 * **`ecs`** is the entity-component-system world: entities, components stored in archetypes (one column per type),
-  and the component registry. At milestones E1-E2 it has the storage core and queries (`&T`, `&mut T`, `Entity`,
-  `Option`, tuples, `With`/`Without` filters, and the access sets a scheduler will compare), and `World` implements
-  `object-system`'s `Scene` and passes its conformance suite and a differential test against the reference scene;
-  commands and systems follow. See [ECS world](ecs.md).
+  and the component registry. At milestones E1-E3 it has the storage core, queries (`&T`, `&mut T`, `Entity`,
+  `Option`, tuples, `With`/`Without` filters, and the access sets a scheduler will compare) and deferred commands
+  (`Commands`: spawn, despawn, insert, remove recorded during a query and applied in order, with a report of what
+  failed), and `World` implements `object-system`'s `Scene` and passes its conformance suite and a differential test
+  against the reference scene; systems follow. See [ECS world](ecs.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.
