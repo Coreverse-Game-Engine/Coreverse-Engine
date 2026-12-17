@@ -246,7 +246,7 @@ fn is_rfc3339(text: &str) -> bool {
     }
 }
 
-fn normalize_created_at(text: &str) -> ProjectResult<Option<String>> {
+pub(crate) fn normalize_created_at(text: &str) -> ProjectResult<Option<String>> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);

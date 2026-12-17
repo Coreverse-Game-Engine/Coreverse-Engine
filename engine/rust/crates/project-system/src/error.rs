@@ -192,6 +192,15 @@ pub enum ProjectError {
         root_dir: Utf8PathBuf,
     },
 
+    /// The operation needs a project to be open and none is ([`ProjectManager`](crate::ProjectManager)).
+    #[error("no project is open")]
+    NoProjectOpen,
+
+    /// The folders of the current user cannot be found (feature `user-dirs`).
+    #[cfg(feature = "user-dirs")]
+    #[error("the folder of the user: {0}")]
+    UserDirs(#[source] platform::PlatformError),
+
     /// A file system operation failed.
     #[error("{action} `{path}`: {source}")]
     Io {

@@ -36,8 +36,9 @@ engine/
   reflection; `Value` is the hub between them. Neither has an FFI surface yet.
 * **`project-system`** is what a project is: the validated manifest (`ProjectManifest`), the `.coreproject` file
   (plain JSON with a `format_version`, read with the migrations of `serialization`), `Project::open` and
-  `Project::create` (the nine folders of the layout, checked against the running engine), the project settings and
-  the per-platform `Build.toml` files. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
+  `Project::create` (the nine folders of the layout, checked against the running engine), the project settings, per-user
+  settings, the per-platform `Build.toml` files, the recent projects list and a `ProjectManager` that announces its
+  changes as events. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
 * **`object-system`** is the minimal surface that the two object models, ECS and classic OOP (chosen per project),
   have in common: `ObjectId` / `ObjectUuid`, the object-safe `Scene` trait, the `Transform` component, scene
   events, and the model-neutral `SceneData` (`capture` / `apply`), plus a conformance suite and a reference scene

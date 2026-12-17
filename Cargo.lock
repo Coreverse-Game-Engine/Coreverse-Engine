@@ -1476,8 +1476,10 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "ccore",
+ "event",
  "fs",
  "inventory",
+ "platform",
  "reflection",
  "root",
  "serde",

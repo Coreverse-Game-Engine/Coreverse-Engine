@@ -1,15 +1,17 @@
 # Project system
 
 `engine/rust/crates/project-system` says what a Coreverse project is and opens one. It is built in milestones
-(**P1 to P8**); this page describes the first six: the manifest model (**P1**), the `.coreproject` file with
+(**P1 to P8**); this page describes the first seven: the manifest model (**P1**), the `.coreproject` file with
 versions and migrations (**P2**), opening a project folder (**P3**), creating a project (**P4**), the project
-settings and per-platform build configurations (**P5**) and starting the virtual file system for a project (**P6**,
-feature `vfs`). The list of recent projects and an FFI surface are **P7 and P8** and are not there yet.
+settings and per-platform build configurations (**P5**), starting the virtual file system for a project (**P6**, feature
+`vfs`) and per-user settings, the list of recent projects and the project manager with its events (**P7**). The FFI
+surface is **P8** and is not there yet.
 
 The crate uses `fs` (all file access goes through `fs::FileSystem`, so tests run in memory), `serialization` and
 `reflection` (the file formats), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid`, `thiserror`, and for
 P4/P5 `serde` and `toml` (the `Build.toml` files) and `time` (the creation time), and contains no `unsafe` code. The
-`vfs` crate is an optional dependency behind the feature `vfs` (P6); without the feature nothing of `vfs` is linked.
+`vfs`, `event` and `platform` crates are optional dependencies behind the features `vfs` (P6), `events` and `user-dirs` (P7); without a
+feature nothing of its crate is linked.
 
 ## What a project is
 
@@ -226,6 +228,91 @@ checked by `tests/layout_matches_vfs.rs`).
   does; the archive and the manifest both being called `.coreproject` in the documentation of `vfs` is still the open
   question of D3), and does not make the VFS restartable.
 
+## P7: user settings, recent projects, the project manager and events
+
+### Per-user settings: `Config/User.json`
+
+```json
+{
+  "format_version": 1,
+  "startup_scene": "Scenes/Sandbox.scene",
+  "default_platform": "macOS"
+}
+```
+
+One person's settings on one project, **not in version control**: the `.gitignore` of a new project has the line
+`/Config/User.json` (a project made before P7 needs it added by hand). Same file rules as `Project.json` (plain versioned
+JSON, migrations, unknown fields reported, 1 MiB limit; no file means nothing set). Today it can hold the two values
+a person may reasonably want different from the team: the startup scene and the default platform.
+`ProjectSettings::with_user(&UserSettings)` puts them together (a value the user set wins; `packages` stay the
+project's), and `Project::load_effective_settings` does it from the two files.
+
+### The list of recent projects
+
+```json
+{
+  "format_version": 1,
+  "projects": [
+    { "id": "67e55044-...", "name": "My Game", "path": "/home/ada/games/My Game", "last_opened": "2026-12-12T09:30:00Z" }
+  ]
+}
+```
+
+* `RecentProjects` keeps the entries newest first, at most `max` (20 by default, 1 to 200). Recording a project
+  that is already there (same id **or** same folder) moves it to the front and refreshes the name and the time.
+  `remove`, `clear` and `prune_missing(fs)` (drops the entries whose folder is gone) change it.
+* The file is the **contract with other programs**: the launcher can read and write the same JSON. Reading is
+  forgiving: an entry that is not valid (bad id, an illegal name, an empty path, a bad time) is **skipped and
+  reported** in `RecentRead::warnings`; only an unreadable file, broken JSON, a missing `format_version` or a newer one
+  is an error. A missing file is an empty list.
+* The path is stored as the project was opened. Open projects by an **absolute path** if another program with another
+  working directory is to read the list.
+* With the feature `user-dirs`, `default_recent_projects_path()` is `<user config folder of Coreverse>/projects/recent-projects.json`
+  (through `platform::paths::AppDirs`; nothing is created). The app name `projects` is shared on purpose: the
+  editor, the launcher and the tools of one user then use one file. It is a proposal; the launcher is not changed here.
+
+### `ProjectManager`
+
+The current project plus everything around it, for an editor or a launcher:
+
+```rust
+let mut manager = ProjectManager::new(Arc::new(OsFileSystem))
+    .with_recents_file(default_recent_projects_path()?)?     // feature user-dirs
+    .with_event_bus(bus);                                       // feature events
+let opened = manager.open(Utf8Path::new("games/MyGame"), &OpenOptions::default())?;
+if let Some(err) = &opened.recents_error { /* the list could not be written; the project is open anyway */ }
+manager.save_user_settings(&UserSettings { default_platform: Some(Platform::Linux), ..Default::default() })?;
+```
+
+* `open` and `create` read the new project **first**; on an error the old one stays open, the list and the events are
+  untouched. Then the old project is closed, the new one becomes current and goes to the front of the list.
+* **Writing the list is best effort.** If it fails, the project is open and `Opened::recents_error` says why; the
+  entry is in the list in memory. `with_recents_file` itself fails on a file that cannot be read (the caller decides:
+  tell the user, move it away); a *missing* file is normal.
+* `save_manifest`, `save_settings`, `save_user_settings` and `save_build_config` write into the current project
+  (`NoProjectOpen` without one) and announce it. `forget_recent`, `clear_recents` and `prune_recents` change the list and
+  the file. The files can still be written with the functions of the other modules; the manager is the way to
+  *announce* a change.
+* `with_clock(fn() -> String)` sets where the time of an entry comes from (the system clock by default); tests give a
+  fixed one.
+* The manager does not start the VFS; that stays `Project::start_vfs`, once per process, for whichever project is
+  current at that moment.
+
+### Events
+
+Plain data types (always compiled), published on an `event::EventBus` when the manager has one (feature `events`;
+each event is its own type, so a handler subscribes to the ones it cares about). Published **after** the change, on the
+calling thread; a failed operation publishes nothing.
+
+| Operation | Events, in order |
+|:--|:--|
+| `open` | `ProjectClosed` (the old one, if any), `ProjectOpened`, `RecentProjectsChanged` |
+| `create` | `ProjectClosed` (if any), `ProjectCreated`, `ProjectOpened`, `RecentProjectsChanged` |
+| `close` | `ProjectClosed` |
+| a save | `ManifestSaved`, `SettingsSaved`, `UserSettingsSaved` or `BuildConfigSaved { platform }` |
+| `forget_recent`, `clear_recents`, `prune_recents` | `RecentProjectsChanged` (only if something changed) |
+| a list that could not be written | no `RecentProjectsChanged` |
+
 ## Decisions
 
 | | Decision |
@@ -246,10 +333,15 @@ checked by `tests/layout_matches_vfs.rs`).
 | D14 | `vfs` is an optional dependency behind the feature `vfs` (default off): the VFS does not depend on the project system, and a program that only reads manifests does not link it. Programs that serve a project (the FFI in P8, the runtime, the editor) turn it on. |
 | D15 | `start_vfs` takes the `FileSystem` as an `Arc` (the VFS keeps it) and never opens the project itself: a `Project` is plain data, as before. |
 | D16 | The VFS keeps its once-per-process rule; the project system makes it visible (`started_project`, `VfsAlreadyStarted`) and idempotent for the same start instead of changing it. Making the VFS restartable stays a decision for the `vfs` crate. |
+| D17 | The list of recent projects lives **in the engine** (this crate) as a documented JSON file that the launcher may share; the launcher is a separate repository and is not changed. If the launcher wants to own it, the file format stays the contract and only `ProjectManager::with_recents_file` is dropped by the editor. |
+| D18 | Per-user settings are a second file next to `Project.json` (`Config/User.json`, gitignored), with the same rules and an overlay (`with_user`) instead of a merged format; today only the startup scene and the default platform can be overridden. |
+| D19 | Events are plain data types published on the engine's `event::EventBus` behind the feature `events`, one type per event, not one enum, so a handler subscribes to exactly what it needs; they are published after the change and never for a failed operation. |
+| D20 | Opening is atomic from the outside (read the new project first), and writing the recent list is best effort and reported, not fatal. |
+| D21 | `user-dirs` (feature) is the only place that asks the operating system for a folder; everything else takes a path, so the crate stays testable in memory. |
 
 ## Tests
 
-* Unit tests in the modules (66, of which 40 are the P1/P2 ones): names (accepted and refused), ids, timestamps, engine versions, the builder; the
+* Unit tests in the modules (84, 85 with `user-dirs`; 40 are the P1/P2 ones): names (accepted and refused), ids, timestamps, engine versions, the builder; the
   file: a file as `project-generator` writes it, the exact text written, round trips, defaults, unknown fields, bad
   versions, wrong types, invalid projects, duplicate keys, a deeply nested file, migrations (a step that renames a
   field, current data, a failing step), the file system (missing file, a file over the limit, a binary file).
@@ -270,16 +362,20 @@ checked by `tests/layout_matches_vfs.rs`).
   packed file read-only), and the refusals (no archive, a missing or broken archive, a project folder that is gone or
   became a file; nothing is recorded). The successful starts each have their **own test binary** because the VFS starts
   once per process.
+* `tests/manager.rs` (14) and, with `--features events`, `tests/events.rs` (6): create/open/close/replace, a failed open or
+  create changes nothing, the list written and read by the next manager, a broken file, skipped entries, forget/clear/prune
+  through the file, a list that cannot be written, every save into the current project, the effective settings, the
+  `.gitignore` line, and the events in order (none for a failed operation).
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
-* Doc tests (5; 6 with the feature).
+* Doc tests (7 with all features).
 
-Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk or the real clock are ignored, because
+Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk, the real clock or the user folders are ignored, because
 Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
 
-Commands: `cargo test -p project-system` (add `--features vfs` for P6), `cargo clippy -p project-system --all-targets -- -D warnings`,
+Commands: `cargo test -p project-system` (add `--features vfs,events,user-dirs`, or `--all-features`, for P6 and P7), `cargo clippy -p project-system --all-targets -- -D warnings`,
 `cargo doc -p project-system --no-deps`.
 
 ## What is not here yet
 
-P7 recent projects, per-user settings and events, P8 the FFI surface (`ffi_project_*`) for the editor with the
+P8 the FFI surface (`ffi_project_*`) for the editor with the
 `vfs` feature on, `CV-PROJ-*` diagnostics and the closing documentation.

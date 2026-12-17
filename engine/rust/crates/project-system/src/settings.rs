@@ -117,6 +117,20 @@ impl ProjectSettings {
         Ok(())
     }
 
+    /// The settings with the user's own settings on top: a value the user set wins, the rest stays. See
+    /// [`UserSettings`](crate::UserSettings).
+    #[must_use]
+    pub fn with_user(&self, user: &crate::user_settings::UserSettings) -> ProjectSettings {
+        ProjectSettings {
+            startup_scene: user
+                .startup_scene
+                .clone()
+                .or_else(|| self.startup_scene.clone()),
+            default_platform: user.default_platform.or(self.default_platform),
+            packages: self.packages.clone(),
+        }
+    }
+
     fn to_file(&self) -> SettingsFile {
         SettingsFile {
             format_version: CURRENT_SETTINGS_VERSION,
@@ -129,15 +143,7 @@ impl ProjectSettings {
     fn from_file(file: SettingsFile) -> ProjectResult<Self> {
         let settings = Self {
             startup_scene: file.startup_scene.filter(|scene| !scene.trim().is_empty()),
-            default_platform: match file.default_platform.as_deref().map(str::trim) {
-                None | Some("") => None,
-                Some(text) => Some(text.parse::<Platform>().map_err(|err| match err {
-                    ProjectError::InvalidField { reason, .. } => {
-                        ProjectError::field("default_platform", reason)
-                    }
-                    other => other,
-                })?),
-            },
+            default_platform: parse_default_platform(file.default_platform.as_deref())?,
             packages: file.packages,
         };
         settings.validate()?;
@@ -145,7 +151,20 @@ impl ProjectSettings {
     }
 }
 
-fn validate_scene_path(scene: &str) -> ProjectResult<()> {
+/// The `default_platform` of a file: empty means unset.
+pub(crate) fn parse_default_platform(text: Option<&str>) -> ProjectResult<Option<Platform>> {
+    match text.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => text.parse::<Platform>().map(Some).map_err(|err| match err {
+            ProjectError::InvalidField { reason, .. } => {
+                ProjectError::field("default_platform", reason)
+            }
+            other => other,
+        }),
+    }
+}
+
+pub(crate) fn validate_scene_path(scene: &str) -> ProjectResult<()> {
     let bad = |reason: &str| {
         Err(ProjectError::field(
             "startup_scene",

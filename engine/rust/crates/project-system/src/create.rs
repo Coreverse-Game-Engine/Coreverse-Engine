@@ -4,12 +4,6 @@
 //! `.gitkeep` files, a `.gitignore`, a `README.md`, a default `Config/Project.json` and the manifest. It is what
 //! `tools/project-generator` used to do by itself; the tool is now a thin command on top of this function.
 
-use camino::{Utf8Path, Utf8PathBuf};
-use ccore::Version;
-use fs::FileSystem;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
-
 use crate::build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig};
 use crate::error::{ProjectError, ProjectResult};
 use crate::layout::ROOT_LAYOUT;
@@ -17,6 +11,9 @@ use crate::manifest::{ProjectManifest, engine_version};
 use crate::platform::Platform;
 use crate::project::{OpenOptions, Project};
 use crate::settings::{ProjectSettings, SETTINGS_FILE_NAME, settings_to_string};
+use camino::{Utf8Path, Utf8PathBuf};
+use ccore::Version;
+use fs::FileSystem;
 
 const GITIGNORE: &str = include_str!("templates/gitignore.tmpl");
 const README_TEMPLATE: &str = include_str!("templates/readme.md.tmpl");
@@ -107,12 +104,6 @@ impl CreateOptions {
         self.created_at = Some(created_at.into());
         self
     }
-}
-
-fn now() -> String {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_default()
 }
 
 /// Fills `{{key}}` places of a template in one pass, so a value that contains `{{...}}` is not expanded again.
@@ -211,7 +202,10 @@ impl Project {
         if let Some(author) = &options.author {
             manifest = manifest.with_author(author)?;
         }
-        let created_at = options.created_at.clone().unwrap_or_else(now);
+        let created_at = options
+            .created_at
+            .clone()
+            .unwrap_or_else(crate::clock::now_rfc3339);
         manifest = manifest.with_created_at(created_at)?;
         let settings = ProjectSettings::default();
         let settings_text = settings_to_string(&settings)?;
