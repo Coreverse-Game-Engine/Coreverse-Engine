@@ -8,6 +8,7 @@ Corrosion links the static library. The C++ side never calls the raw functions d
 |:----------------------------------------------|:-------------------------------|:---------------------------------------------------------------------------|
 | Logging                                       | `log-core`, `log-sinks`        | `cv_ffi::Logger`, `cv_ffi::DiagnosticBuilder`, `cv_ffi::RegisterProducer`  |
 | Virtual file system                           | `vfs`                          | `cv_ffi::vfs::*`                                                           |
+| Projects (open, create, settings, builds, recents) | `project-system`          | *none yet*: the raw `ffi_project_*` functions, see [Project functions](#project-functions) |
 | Platform information and standard directories | `platform`                     | `cv_ffi::platform::Info()`, `cv_ffi::platform::StandardDir()`              |
 | Window event loop and input                   | `platform` (`window`, `input`) | `cv_ffi::window::Run()`, `Context`, `Event` (see [Runtime](runtime.md))    |
 | Memory counters, budgets and leak report      | `memory`                       | `cv_ffi::memory::*`, `TrackedAllocation`, `TrackingResource`               |
@@ -79,6 +80,35 @@ event data matter more than the signatures. They follow the same conventions as 
 failure and the reason is read from the thread-local last error, which has two more codes for this area,
 `FFI_PLATFORM_ERROR_WINDOW` (`7`, a window operation failed or the window system could not start) and
 `FFI_PLATFORM_ERROR_PANIC` (`8`, a Rust panic was caught at the boundary).
+
+## Project functions
+
+`ffi_project_*` (module `ffi::project`, backed by `project-system`) opens, creates and closes a project and reads and writes
+what belongs to it. **There is no C++ wrapper yet**: the header is generated, the functions are tested from Rust (the
+whole surface in `ffi::project::tests`), and a `cv_ffi::project` wrapper in the style of `cv_ffi::vfs` is the next step
+for the editor.
+
+* **One manager per process, no handle.** `ffi_project_init(recents_path, use_default_recents)` creates it on the real file
+  system (the list of recent projects goes to `recents_path`, to the standard place of the user, or stays in memory);
+  `ffi_project_shutdown()` closes the project and drops it. Everything else fails with
+  `FFI_PROJECT_ERROR_NOT_INITIALIZED` before `init`.
+* **Errors** use the same thread-local last-error convention as the VFS and platform functions:
+  `ffi_project_last_error_code()` is an `FFI_PROJECT_ERROR_*` kind (`255` = none),
+  `ffi_project_last_error_message()` the text, and `ffi_project_last_error_diagnostic()` the stable `CV-PROJ-<CATEGORY>-<number>`
+  code of the error (the table is in the documentation of `project_system::error`). The last two are freed with `ffi_free_string`.
+* **Functions:** `ffi_project_open` / `_create` / `_close` / `_is_open` / `_info` / `_warnings` / `_save_manifest`;
+  `ffi_project_settings_load` / `_save` (project, user, effective); `ffi_project_build_platforms`,
+  `ffi_project_build_config_load` / `_save`; `ffi_project_recent_count` / `_get` / `_forget` / `_clear` / `_prune`;
+  `ffi_project_start_vfs`; `ffi_project_set_event_callback`.
+* **Ownership.** Whatever a call returns is the caller's and has a free function (`ffi_project_info_free`,
+  `_recent_info_free`, `_settings_free`, `_build_config_free`, `_free_strings`); the free functions null the pointers and may
+  be called twice. Optional text is null when unset. Platforms are `u8` (`FFI_PROJECT_PLATFORM_*`, `255` = none) and sets of
+  platforms are bit masks.
+* **Events** arrive through one callback, **after** the call that caused them has finished and released its lock, on the
+  calling thread, so the callback may call `ffi_project_*` again.
+* `ffi_project_start_vfs` starts the VFS *through the project system*, so the process remembers which project it serves
+  (a second project or mode is refused with `CV-PROJ-VFS-0003`). `ffi_vfs_init` still exists and does not tell the project
+  system; use one or the other.
 
 ## Renderer and logging
 

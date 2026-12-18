@@ -1,6 +1,6 @@
 [package]
 name = "project-system"
-description = "Coreverse's project system (milestones P1-P7): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations, per-user settings, the recent projects list, a project manager with events, and (feature `vfs`) starting the virtual file system for a project; no unsafe code"
+description = "Coreverse's project system (milestones P1-P8): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations, per-user settings, the recent projects list, a project manager with events, and (feature `vfs`) starting the virtual file system for a project; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -13,12 +13,15 @@ vfs = ["dep:vfs"]
 events = ["dep:event"]
 # `default_recent_projects_path`: where the list of recent projects of the current user lives (P7).
 user-dirs = ["dep:platform"]
+# `to_diagnostic` of the errors and warnings: the `CV-PROJ-*` diagnostics of the logging core (P8).
+logging = ["dep:log-core"]
 
 [dependencies]
 camino.workspace = true
 ccore = { path = "../ccore" }
 event = { path = "../event", optional = true }
 fs = { path = "../fs" }
+log-core = { path = "../log-core", optional = true }
 platform = { path = "../platform", optional = true }
 reflection = { path = "../reflection" }
 root = { path = "../../common/root" }

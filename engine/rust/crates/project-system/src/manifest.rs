@@ -270,8 +270,13 @@ pub fn engine_version() -> Version {
     )
 }
 
-/// Parses the engine version of a manifest (`major.minor.patch`, numbers only).
-pub(crate) fn parse_engine_version(text: &str) -> ProjectResult<Version> {
+/// Parses the engine version of a manifest or of the options of a new project: `major.minor.patch`, numbers only (no
+/// pre-release suffix).
+///
+/// # Errors
+///
+/// [`ProjectError::InvalidField`] (field `engine_version`).
+pub fn parse_engine_version(text: &str) -> ProjectResult<Version> {
     let text = text.trim();
     if text.split('.').count() != 3 {
         return Err(ProjectError::field(

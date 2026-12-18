@@ -583,10 +583,14 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "ccore",
+ "event",
+ "fs",
  "log-core",
  "log-sinks",
  "memory",
  "platform",
+ "project-system",
+ "tempfile",
  "vfs",
 ]
 
@@ -1479,6 +1483,7 @@ dependencies = [
  "event",
  "fs",
  "inventory",
+ "log-core",
  "platform",
  "reflection",
  "root",

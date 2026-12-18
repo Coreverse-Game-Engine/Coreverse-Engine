@@ -84,6 +84,12 @@ pub mod platform;
 /// last-error slot; see the module docs.
 pub mod memory;
 
+/// Project FFI surface: open, create and close a project, its manifest, settings, build configurations, the list of
+/// recent projects, starting the VFS for it, and the project events, on one process-wide
+/// `project_system::ProjectManager` (no handle). Same thread-local last-error convention as `vfs` and `platform`, plus
+/// the stable `CV-PROJ-*` code of the error; see the module docs for ownership and the event callback.
+pub mod project;
+
 /// The window event loop for C++: `ffi_platform_run`, the callback table
 /// ([`platform_run::PlatformCallbacks`]), the window events and the
 /// `ffi_platform_ctx_*` functions a callback uses to create windows, redraw,

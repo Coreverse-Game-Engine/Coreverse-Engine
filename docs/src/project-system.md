@@ -1,11 +1,11 @@
 # Project system
 
 `engine/rust/crates/project-system` says what a Coreverse project is and opens one. It is built in milestones
-(**P1 to P8**); this page describes the first seven: the manifest model (**P1**), the `.coreproject` file with
+(**P1 to P8**); this page describes all eight: the manifest model (**P1**), the `.coreproject` file with
 versions and migrations (**P2**), opening a project folder (**P3**), creating a project (**P4**), the project
 settings and per-platform build configurations (**P5**), starting the virtual file system for a project (**P6**, feature
 `vfs`) and per-user settings, the list of recent projects and the project manager with its events (**P7**). The FFI
-surface is **P8** and is not there yet.
+stable error codes with diagnostics, the FFI surface and the hardening tests (**P8**).
 
 The crate uses `fs` (all file access goes through `fs::FileSystem`, so tests run in memory), `serialization` and
 `reflection` (the file formats), `ccore` (`Version`), `root` (the `Root` enum), `camino`, `uuid`, `thiserror`, and for
@@ -313,6 +313,35 @@ calling thread; a failed operation publishes nothing.
 | `forget_recent`, `clear_recents`, `prune_recents` | `RecentProjectsChanged` (only if something changed) |
 | a list that could not be written | no `RecentProjectsChanged` |
 
+## P8: error codes, diagnostics, the FFI surface and hardening
+
+### Stable error codes (`CV-PROJ-*`)
+
+Every `ProjectError` has a code, `error.code()`, written `CV-PROJ-<CATEGORY>-<number>` (for example
+`CV-PROJ-LOCATE-0001` for "no `.coreproject` file in this folder"). The codes never change meaning; a new error gets a new number.
+The table is in the documentation of the `error` module. Warnings have codes too (`CV-PROJ-FILE-0001`/`0002` for what a reader
+worked around, `CV-PROJ-OPEN-0001` to `0003` for what opening noticed). With the feature `logging`, `error.to_diagnostic()` and
+`warning.to_diagnostic()` build the diagnostics of the logging core (producer `CV-PROJ`, module `project-system`, the
+values of the error as extra fields, a suggestion where there is a clear one).
+
+### The FFI surface
+
+`ffi::project` (`ffi_project_*`, documented in [Rust and C++ FFI](ffi.md)) is one process-wide `ProjectManager` behind C functions,
+with the features `vfs`, `events`, `user-dirs` and `logging` of this crate turned on: open, create, close, info and warnings,
+manifest, settings (project, user, effective), build configurations, recent projects, starting the VFS, and an event callback.
+Errors use the thread-local last-error convention of the other FFI modules plus the `CV-PROJ-*` code. The C++ wrapper is
+**not** part of P8 (nothing in `engine/cpp` changed).
+
+### Hardening
+
+* `tests/hardening.rs` runs a deterministic mutator (no external fuzzer) over valid manifests, settings, user settings,
+  `Build.toml` files and recent project lists: flipped, inserted, removed and repeated bytes, truncation, a byte order mark,
+  random bytes, several damages at once, 4000 rounds each (12 under Miri). A reader must return `Ok` or `Err`, never panic,
+  and **whatever it accepts must be written and read back to the same value**. Deeply nested and very large inputs are
+  refused before they are built. The data types are checked to be `Send + Sync`.
+* The readers were already bounded (file size, `Limits`, no duplicate keys); this makes it a test.
+* No `cargo-fuzz` targets were added (the `fuzz/` folder of the repository is empty); the mutator is the cheap version of it.
+
 ## Decisions
 
 | | Decision |
@@ -338,6 +367,9 @@ calling thread; a failed operation publishes nothing.
 | D19 | Events are plain data types published on the engine's `event::EventBus` behind the feature `events`, one type per event, not one enum, so a handler subscribes to exactly what it needs; they are published after the change and never for a failed operation. |
 | D20 | Opening is atomic from the outside (read the new project first), and writing the recent list is best effort and reported, not fatal. |
 | D21 | `user-dirs` (feature) is the only place that asks the operating system for a folder; everything else takes a path, so the crate stays testable in memory. |
+| D22 | The error codes are a property of the error (`code()`), always available; the diagnostics are a separate feature (`logging`) so the crate does not need the logging core unless asked. The FFI maps errors to a small set of *kinds* by the category of the code, so a new error variant needs no FFI change. |
+| D23 | The FFI is one process-wide manager, not a handle: the VFS is process-wide too, and the editor has one project open. Events are delivered after the call and its lock, so a callback may call back. |
+| D24 | Hardening is a deterministic in-repo mutator with round-trip checks, not a new fuzzing tool; real `cargo-fuzz` targets can be added on top of the same readers. |
 
 ## Tests
 
@@ -366,16 +398,21 @@ calling thread; a failed operation publishes nothing.
   create changes nothing, the list written and read by the next manager, a broken file, skipped entries, forget/clear/prune
   through the file, a list that cannot be written, every save into the current project, the effective settings, the
   `.gitignore` line, and the events in order (none for a failed operation).
+* `tests/hardening.rs` (7): the mutator over every reader, deep and huge inputs, `Send + Sync`.
+* In the `ffi` crate (`ffi::project::tests`): the error kinds, masks, flags and enum bytes, string ownership, and one test that
+  walks the whole `ffi_project_*` surface in order on the real disk (init, errors before init, create, info, manifest,
+  settings, builds, VFS refusals, recents, events, shutdown).
 * `tests/layout_matches_vfs.rs` (2): the folder names against the root registry of `vfs`.
 * Doc tests (7 with all features).
 
-Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk, the real clock or the user folders are ignored, because
+Under Miri (`cargo +nightly miri test -p project-system`) the tests that use the real disk, the real clock or the user folders are ignored (also the big FFI test), because
 Miri's isolation forbids the real file system; the rest, including everything on the in-memory file system, runs.
 
-Commands: `cargo test -p project-system` (add `--features vfs,events,user-dirs`, or `--all-features`, for P6 and P7), `cargo clippy -p project-system --all-targets -- -D warnings`,
+Commands: `cargo test -p project-system` (add `--all-features` for P6 to P8), `cargo test -p ffi --lib project::`, `cargo clippy -p project-system --all-targets -- -D warnings`,
 `cargo doc -p project-system --no-deps`.
 
 ## What is not here yet
 
-P8 the FFI surface (`ffi_project_*`) for the editor with the
-`vfs` feature on, `CV-PROJ-*` diagnostics and the closing documentation.
+A C++ wrapper (`cv_ffi::project`) and the editor's "open/create project" dialog; `cargo-fuzz` targets; per-user settings beyond the startup
+scene and the default platform; making the VFS restartable (a `vfs` decision); the `.coreproject` name clash between the manifest and the
+packed archive.

@@ -1,4 +1,41 @@
 //! The error type of the project system.
+//!
+//! Every [`ProjectError`] has a stable code ([`ProjectError::code`]), written `CV-PROJ-<CATEGORY>-<number>`; the code
+//! is what logs, the FFI and the tools show, and it never changes meaning. With the feature `logging`
+//! `ProjectError::to_diagnostic` turns an error into a diagnostic of the logging core with that code.
+//!
+//! | code | error |
+//! |:-----|:------|
+//! | `CV-PROJ-FIELD-0001` | [`ProjectError::InvalidField`] |
+//! | `CV-PROJ-FORMAT-0001` | [`ProjectError::MissingFormatVersion`] |
+//! | `CV-PROJ-FORMAT-0002` | [`ProjectError::UnsupportedFormatVersion`] |
+//! | `CV-PROJ-FORMAT-0003` | [`ProjectError::Read`] |
+//! | `CV-PROJ-FORMAT-0004` | [`ProjectError::Write`] |
+//! | `CV-PROJ-FORMAT-0005` | [`ProjectError::Toml`] |
+//! | `CV-PROJ-FORMAT-0006` | [`ProjectError::TomlWrite`] |
+//! | `CV-PROJ-FORMAT-0007` | [`ProjectError::ManifestTooLarge`] |
+//! | `CV-PROJ-FORMAT-0008` | [`ProjectError::ManifestNotUtf8`] |
+//! | `CV-PROJ-FORMAT-0009` | [`ProjectError::FileTooLarge`] |
+//! | `CV-PROJ-FORMAT-0010` | [`ProjectError::FileNotUtf8`] |
+//! | `CV-PROJ-LOCATE-0001` | [`ProjectError::ManifestNotFound`] |
+//! | `CV-PROJ-LOCATE-0002` | [`ProjectError::MultipleManifests`] |
+//! | `CV-PROJ-LOCATE-0003` | [`ProjectError::NotAProject`] |
+//! | `CV-PROJ-ENGINE-0001` | [`ProjectError::ProjectNewerThanEngine`] |
+//! | `CV-PROJ-ENGINE-0002` | [`ProjectError::EngineMajorMismatch`] |
+//! | `CV-PROJ-LAYOUT-0001` | [`ProjectError::RootNotADirectory`] |
+//! | `CV-PROJ-LAYOUT-0002` | [`ProjectError::MissingRoot`] |
+//! | `CV-PROJ-CREATE-0001` | [`ProjectError::DirectoryNotEmpty`] |
+//! | `CV-PROJ-CREATE-0002` | [`ProjectError::NotADirectory`] |
+//! | `CV-PROJ-VFS-0001` | `ProjectError::Vfs` (feature `vfs`) |
+//! | `CV-PROJ-VFS-0002` | `ProjectError::VfsAlreadyInitialized` (feature `vfs`) |
+//! | `CV-PROJ-VFS-0003` | `ProjectError::VfsAlreadyStarted` (feature `vfs`) |
+//! | `CV-PROJ-STATE-0001` | [`ProjectError::NoProjectOpen`] |
+//! | `CV-PROJ-SYSTEM-0001` | [`ProjectError::Io`] |
+//! | `CV-PROJ-SYSTEM-0002` | `ProjectError::UserDirs` (feature `user-dirs`) |
+//!
+//! Warnings have codes too: `CV-PROJ-FILE-0001` (an unknown field), `CV-PROJ-FILE-0002` (any other workaround of a
+//! reader), `CV-PROJ-OPEN-0001` (a warning of the manifest reader while opening), `CV-PROJ-OPEN-0002` (the manifest
+//! file has another name than the project) and `CV-PROJ-OPEN-0003` (a tracked folder is missing).
 
 use camino::Utf8PathBuf;
 use ccore::Version;
@@ -214,7 +251,66 @@ pub enum ProjectError {
     },
 }
 
+/// The stable code of an error or a warning: `CV-PROJ-<category>-<number>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ErrorCode {
+    /// The category: `FIELD`, `FORMAT`, `LOCATE`, `ENGINE`, `LAYOUT`, `CREATE`, `VFS`, `STATE`, `SYSTEM`, `FILE` or
+    /// `OPEN`.
+    pub category: &'static str,
+    /// The number within the category, from 1.
+    pub number: u16,
+}
+
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CV-PROJ-{}-{:04}", self.category, self.number)
+    }
+}
+
+impl ErrorCode {
+    pub(crate) const fn new(category: &'static str, number: u16) -> Self {
+        Self { category, number }
+    }
+}
+
 impl ProjectError {
+    /// The stable code of the error (see the table in the [module](self) documentation).
+    pub fn code(&self) -> ErrorCode {
+        let (category, number) = match self {
+            Self::InvalidField { .. } => ("FIELD", 1),
+            Self::MissingFormatVersion(_) => ("FORMAT", 1),
+            Self::UnsupportedFormatVersion { .. } => ("FORMAT", 2),
+            Self::Read { .. } => ("FORMAT", 3),
+            Self::Write { .. } => ("FORMAT", 4),
+            Self::Toml { .. } => ("FORMAT", 5),
+            Self::TomlWrite { .. } => ("FORMAT", 6),
+            Self::ManifestTooLarge { .. } => ("FORMAT", 7),
+            Self::ManifestNotUtf8(_) => ("FORMAT", 8),
+            Self::FileTooLarge { .. } => ("FORMAT", 9),
+            Self::FileNotUtf8(_) => ("FORMAT", 10),
+            Self::ManifestNotFound(_) => ("LOCATE", 1),
+            Self::MultipleManifests { .. } => ("LOCATE", 2),
+            Self::NotAProject(_) => ("LOCATE", 3),
+            Self::ProjectNewerThanEngine { .. } => ("ENGINE", 1),
+            Self::EngineMajorMismatch { .. } => ("ENGINE", 2),
+            Self::RootNotADirectory { .. } => ("LAYOUT", 1),
+            Self::MissingRoot { .. } => ("LAYOUT", 2),
+            Self::DirectoryNotEmpty(_) => ("CREATE", 1),
+            Self::NotADirectory(_) => ("CREATE", 2),
+            #[cfg(feature = "vfs")]
+            Self::Vfs(_) => ("VFS", 1),
+            #[cfg(feature = "vfs")]
+            Self::VfsAlreadyInitialized => ("VFS", 2),
+            #[cfg(feature = "vfs")]
+            Self::VfsAlreadyStarted { .. } => ("VFS", 3),
+            Self::NoProjectOpen => ("STATE", 1),
+            #[cfg(feature = "user-dirs")]
+            Self::UserDirs(_) => ("SYSTEM", 2),
+            Self::Io { .. } => ("SYSTEM", 1),
+        };
+        ErrorCode::new(category, number)
+    }
+
     pub(crate) fn field(field: &'static str, reason: impl Into<String>) -> Self {
         Self::InvalidField {
             field,

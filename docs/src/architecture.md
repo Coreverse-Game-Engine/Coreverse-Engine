@@ -38,7 +38,8 @@ engine/
   (plain JSON with a `format_version`, read with the migrations of `serialization`), `Project::open` and
   `Project::create` (the nine folders of the layout, checked against the running engine), the project settings, per-user
   settings, the per-platform `Build.toml` files, the recent projects list and a `ProjectManager` that announces its
-  changes as events. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
+  changes as events. Every error has a stable `CV-PROJ-*` code. It works on any `fs::FileSystem`; with the feature `vfs`
+  it also starts the VFS for a project (once per process); see [Project system](project-system.md).
 * **`object-system`** is the minimal surface that the two object models, ECS and classic OOP (chosen per project),
   have in common: `ObjectId` / `ObjectUuid`, the object-safe `Scene` trait, the `Transform` component, scene
   events, and the model-neutral `SceneData` (`capture` / `apply`), plus a conformance suite and a reference scene
@@ -54,8 +55,9 @@ engine/
   failed), and `World` implements `object-system`'s `Scene` and passes its conformance suite and a differential test
   against the reference scene; systems follow. See [ECS world](ecs.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
-  library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
-  Rust crates are not exposed to C++.
+  library from CMake). It exposes logging, the VFS, build info, platform information and directories, and projects
+  (`ffi_project_*`: open, create, settings, build configurations, recent projects, events; no C++ wrapper yet); the
+  other Rust crates are not exposed to C++.
 * **`cv-ffi`** wraps that ABI in C++ RAII types (`Logger`, `DiagnosticBuilder`, `vfs::*`, `platform::*`).
 * **`renderer`** is deliberately independent of Rust and of Qt. It talks to the GPU through the backend-neutral
   `RenderDevice` interface; only a Vulkan backend exists.

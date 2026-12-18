@@ -1,10 +1,10 @@
 //! `project-system` — what a Coreverse project is, and how to open one.
 //!
-//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P7**: the manifest model (P1),
+//! The crate is built in milestones (see `docs/src/project-system.md`). This is **P8** (the FFI is in the `ffi` crate): the manifest model (P1),
 //! the `.coreproject` file with versions and migrations (P2), opening a project folder (P3), creating a project (P4)
 //! the project settings and per-platform build configurations (P5) starting the virtual
 //! file system for a project with the `vfs` feature (P6), and per-user settings, the recent projects and the project
-//! manager with its events (P7).
+//! manager with its events (P7), and stable `CV-PROJ-*` error codes with diagnostics (P8).
 //!
 //! # What is here today
 //!
@@ -66,6 +66,8 @@
 pub mod build_config;
 mod clock;
 pub mod create;
+#[cfg(feature = "logging")]
+pub mod diagnostics;
 mod document;
 pub mod error;
 pub mod events;
@@ -85,7 +87,7 @@ pub mod user_settings;
 pub use build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig, OptimizationLevel};
 pub use create::CreateOptions;
 pub use document::{FORMAT_VERSION_FIELD, FileWarning};
-pub use error::{ProjectError, ProjectResult};
+pub use error::{ErrorCode, ProjectError, ProjectResult};
 pub use events::{
     BuildConfigSaved, ManifestSaved, ProjectClosed, ProjectCreated, ProjectOpened,
     RecentProjectsChanged, SettingsSaved, UserSettingsSaved,
@@ -98,7 +100,7 @@ pub use layout::{ROOT_LAYOUT, RootLayout, root_dir_name};
 pub use manager::{Opened, ProjectManager};
 pub use manifest::{
     MANIFEST_EXTENSION, MAX_AUTHOR_LEN, MAX_DESCRIPTION_LEN, MAX_NAME_LEN, ProjectId,
-    ProjectManifest, engine_version, validate_name,
+    ProjectManifest, engine_version, parse_engine_version, validate_name,
 };
 pub use platform::Platform;
 pub use project::{

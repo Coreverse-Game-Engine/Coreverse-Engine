@@ -26,6 +26,11 @@ platform-crate = { package = "platform", path = "../platform" }
 # own `memory` FFI module (src/memory.rs).
 memory-crate = { package = "memory", path = "../memory" }
 camino.workspace = true
+event = { path = "../event" }
+fs = { path = "../fs" }
+# The project system with everything the editor needs: the VFS start, the event bus, the user folders (the list of
+# recent projects) and the `CV-PROJ-*` diagnostics.
+project-system = { path = "../project-system", features = ["vfs", "events", "user-dirs", "logging"] }
 
 # The window backend (`winit`) for `ffi_platform_run`: desktop windows on
 # Windows, macOS and Linux, and the application loop on iOS.
@@ -36,6 +41,9 @@ platform-crate = { package = "platform", path = "../platform", features = ["wini
 # feature of the platform crate (see src/android.rs for the entry point).
 [target.'cfg(target_os = "android")'.dependencies]
 platform-crate = { package = "platform", path = "../platform", features = ["android-native-activity"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
