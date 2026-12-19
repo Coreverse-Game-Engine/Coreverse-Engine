@@ -17,9 +17,11 @@ use crate::archetype::{ArchetypeId, Archetypes, EMPTY};
 use crate::column::TypedColumn;
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
+use crate::events::BridgeEntry;
 use crate::query::{
     ArchetypeView, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter, ReadOnlyQueryData,
 };
+use crate::resource::Resources;
 use crate::schedule::{Schedule, ScheduleReport};
 
 /// What the world keeps about one entity besides its components.
@@ -76,6 +78,8 @@ pub struct World {
     pub(crate) components: Components,
     pub(crate) archetypes: Archetypes,
     pub(crate) bus: Option<EventBus>,
+    pub(crate) resources: Resources,
+    pub(crate) bridges: Vec<BridgeEntry>,
     live: usize,
     schedule: Schedule,
     pool: Option<Arc<ThreadPool>>,
@@ -94,6 +98,8 @@ impl World {
             components: Components::default(),
             archetypes: Archetypes::new(),
             bus: None,
+            resources: Resources::default(),
+            bridges: Vec::new(),
             live: 0,
             schedule: Schedule::new(),
             pool: None,

@@ -10,24 +10,32 @@
 //!
 //! A system function takes up to eight parameters, each a [`SystemParam`]: [`Query`] (with the same data and
 //! filters as [`World::query`](crate::World::query)), [`SystemCommands`] (this system's own queue of deferred
-//! [`Commands`]), and [`Frame`] (what [`Scene::update`](object_system::Scene::update) was told about the frame).
-//! The parameter types are all a [`Schedule`](crate::Schedule) needs to know what a system touches, so it can run
+//! [`Commands`]), [`Frame`] (what [`Scene::update`](object_system::Scene::update) was told about the frame),
+//! [`Res`] and [`ResMut`] (a resource of the world, or `Option` of them), and [`EventReader`] and [`EventWriter`]
+//! (the events of one type). The parameter types are all a [`Schedule`](crate::Schedule) needs to know what a system touches, so it can run
 //! systems that touch different things at the same time.
 //!
 //! A system never sees the world as a whole. For each run the scheduler gives it only the columns its queries
 //! asked for, taken apart from the world (see [`ColumnSet`]); two systems that run at the same time hold different
 //! columns, or only share ones that both read. That is how this is parallel in safe code.
 
+use std::any::TypeId;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use object_system::FrameContext;
 
 use crate::access::{Access, QueryError};
 use crate::commands::Commands;
+use crate::events::{EventReader, EventWriter, Events};
 use crate::query::{
     ArchetypeView, ColumnNeed, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter,
     ReadOnlyQueryData,
+};
+use crate::resource::{
+    Plain, Res, ResMut, Resource, ResourceAccess, ResourceFeed, ResourceKey, ResourceUse, Resources,
 };
 
 mod sealed {
@@ -134,6 +142,7 @@ pub struct RunContext<'w> {
     feeds: std::vec::IntoIter<Vec<ColumnSet<'w>>>,
     frame: FrameContext,
     commands: Option<&'w mut Commands>,
+    resources: ResourceFeed<'w>,
 }
 
 impl<'w> RunContext<'w> {
@@ -144,16 +153,25 @@ impl<'w> RunContext<'w> {
     }
 }
 
-/// One parameter of a system function. Implemented for [`Query`], [`SystemCommands`] and [`Frame`]; it cannot
-/// be implemented elsewhere.
+/// One parameter of a system function. Implemented for [`Query`], [`SystemCommands`], [`Frame`], [`Res`],
+/// [`ResMut`], `Option` of the last two, [`EventReader`] and [`EventWriter`]; it cannot be implemented elsewhere.
 pub trait SystemParam: sealed::SealedParam {
     /// What the parameter keeps between the scheduler's preparation and the run (resolved component ids).
     type State: Send + 'static;
     /// What the system function receives.
     type Item<'w>;
 
-    /// Resolves the parameter's component types in a world; called before every wave.
+    /// Resolves the parameter's component types in a world; called when the system is made.
     fn init(prepare: &Prepare<'_>) -> Self::State;
+    /// Resolves the parameter's component types again in a world; called before every wave. The default makes
+    /// the state anew; a parameter whose state has to last (the cursor of an event reader) keeps it.
+    fn refresh(state: &mut Self::State, prepare: &Prepare<'_>) {
+        *state = Self::init(prepare);
+    }
+    /// Adds the resources the parameter uses.
+    fn resources(_uses: &mut Vec<ResourceUse>) {}
+    /// Makes what the parameter needs in the world's resources, if it can (an event queue); called before a run.
+    fn ensure(_resources: &mut Resources) {}
     /// Adds the access of the parameter's queries.
     ///
     /// # Errors
@@ -273,6 +291,195 @@ impl SystemParam for Frame {
     }
 }
 
+impl<T: Resource> sealed::SealedParam for Res<'_, T> {}
+
+impl<T: Resource> SystemParam for Res<'_, T> {
+    type State = ();
+    type Item<'w> = Res<'w, T>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::read(ResourceKey::of::<T>(), true));
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Res<'w, T> {
+        let plain = run
+            .resources
+            .shared::<Plain<T>>(TypeId::of::<T>())
+            .expect("the scheduler skips a system whose required resource is missing");
+        Res(&plain.0)
+    }
+}
+
+impl<T: Resource> sealed::SealedParam for ResMut<'_, T> {}
+
+impl<T: Resource> SystemParam for ResMut<'_, T> {
+    type State = ();
+    type Item<'w> = ResMut<'w, T>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::write(ResourceKey::of::<T>(), true));
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> ResMut<'w, T> {
+        let plain = run
+            .resources
+            .unique::<Plain<T>>(TypeId::of::<T>())
+            .expect("the scheduler skips a system whose required resource is missing");
+        ResMut(&mut plain.0)
+    }
+}
+
+impl<T: Resource> sealed::SealedParam for Option<Res<'_, T>> {}
+
+impl<T: Resource> SystemParam for Option<Res<'_, T>> {
+    type State = ();
+    type Item<'w> = Option<Res<'w, T>>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::read(ResourceKey::of::<T>(), false));
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Option<Res<'w, T>> {
+        run.resources
+            .shared::<Plain<T>>(TypeId::of::<T>())
+            .map(|plain| Res(&plain.0))
+    }
+}
+
+impl<T: Resource> sealed::SealedParam for Option<ResMut<'_, T>> {}
+
+impl<T: Resource> SystemParam for Option<ResMut<'_, T>> {
+    type State = ();
+    type Item<'w> = Option<ResMut<'w, T>>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::write(ResourceKey::of::<T>(), false));
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Option<ResMut<'w, T>> {
+        run.resources
+            .unique::<Plain<T>>(TypeId::of::<T>())
+            .map(|plain| ResMut(&mut plain.0))
+    }
+}
+
+impl<E: Send + Sync + 'static> sealed::SealedParam for EventWriter<'_, E> {}
+
+impl<E: Send + Sync + 'static> SystemParam for EventWriter<'_, E> {
+    type State = ();
+    type Item<'w> = EventWriter<'w, E>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::write(ResourceKey::of::<Events<E>>(), true));
+    }
+
+    fn ensure(resources: &mut Resources) {
+        resources.stored_or_insert_with(TypeId::of::<Events<E>>(), Events::<E>::default);
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> EventWriter<'w, E> {
+        EventWriter(
+            run.resources
+                .unique::<Events<E>>(TypeId::of::<Events<E>>())
+                .expect("the scheduler skips a system whose required resource is missing"),
+        )
+    }
+}
+
+impl<E: Send + Sync + 'static> sealed::SealedParam for EventReader<'_, E> {}
+
+impl<E: Send + Sync + 'static> SystemParam for EventReader<'_, E> {
+    /// What the reader has read: the index of the next event it will see.
+    type State = Arc<AtomicU64>;
+    type Item<'w> = EventReader<'w, E>;
+
+    fn init(_: &Prepare<'_>) -> Arc<AtomicU64> {
+        Arc::new(AtomicU64::new(0))
+    }
+
+    fn refresh(_: &mut Arc<AtomicU64>, _: &Prepare<'_>) {}
+
+    fn resources(uses: &mut Vec<ResourceUse>) {
+        uses.push(ResourceUse::read(ResourceKey::of::<Events<E>>(), true));
+    }
+
+    fn ensure(resources: &mut Resources) {
+        resources.stored_or_insert_with(TypeId::of::<Events<E>>(), Events::<E>::default);
+    }
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &Arc<AtomicU64>, _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(
+        state: &Arc<AtomicU64>,
+        _: Vec<ColumnSet<'w>>,
+        run: &mut RunContext<'w>,
+    ) -> EventReader<'w, E> {
+        EventReader {
+            events: run
+                .resources
+                .shared::<Events<E>>(TypeId::of::<Events<E>>())
+                .expect("the scheduler skips a system whose required resource is missing"),
+            cursor: Arc::clone(state),
+        }
+    }
+}
+
 /// The parameters of a system function, as a tuple of up to eight [`SystemParam`]s.
 pub trait SystemParams: sealed::SealedParams {
     /// The states of the parameters.
@@ -282,6 +489,12 @@ pub trait SystemParams: sealed::SealedParams {
 
     /// Resolves the parameters in a world.
     fn init(prepare: &Prepare<'_>) -> Self::State;
+    /// Resolves the parameters in a world again, keeping the state that has to last.
+    fn refresh(state: &mut Self::State, prepare: &Prepare<'_>);
+    /// Every use of a resource among the parameters.
+    fn resources() -> Vec<ResourceUse>;
+    /// Makes what the parameters need in the world's resources.
+    fn ensure(resources: &mut Resources);
     /// The access of every query among the parameters.
     ///
     /// # Errors
@@ -308,6 +521,21 @@ macro_rules! tuple_params {
 
             fn init(prepare: &Prepare<'_>) -> Self::State {
                 ($($p::init(prepare),)+)
+            }
+
+            fn refresh(state: &mut Self::State, prepare: &Prepare<'_>) {
+                let ($($v,)+) = state;
+                $($p::refresh($v, prepare);)+
+            }
+
+            fn resources() -> Vec<ResourceUse> {
+                let mut uses = Vec::new();
+                $($p::resources(&mut uses);)+
+                uses
+            }
+
+            fn ensure(resources: &mut Resources) {
+                $($p::ensure(resources);)+
             }
 
             fn access() -> Result<Vec<Access>, QueryError> {
@@ -421,6 +649,15 @@ pub enum SystemError {
         /// The position of the second.
         second: usize,
     },
+    /// A resource is used twice by one system and one of the uses changes it (`Res<T>` with `ResMut<T>`, two
+    /// `ResMut<T>`, or an event reader with a writer of the same type).
+    #[error("system `{system}`: the resource `{resource}` is used twice and one use changes it")]
+    ConflictingResource {
+        /// The system.
+        system: String,
+        /// The name of the resource type.
+        resource: &'static str,
+    },
     /// A parameter that a system can have only once is there twice.
     #[error("system `{system}`: more than one `{param}` parameter")]
     DuplicateParam {
@@ -435,6 +672,7 @@ pub enum SystemError {
 pub struct System {
     pub(crate) name: String,
     pub(crate) queries: Vec<Access>,
+    pub(crate) resources: ResourceAccess,
     pub(crate) inner: Box<dyn ErasedSystem>,
 }
 
@@ -458,13 +696,25 @@ impl System {
         &self.queries
     }
 
+    /// The resources the system reads, changes and cannot run without.
+    #[must_use]
+    pub fn resources(&self) -> &ResourceAccess {
+        &self.resources
+    }
+
     /// Whether this system and `other` can run at the same time: no query of one conflicts with a query of the
-    /// other (see [`Access::is_compatible`]).
+    /// other (see [`Access::is_compatible`]) and neither changes a resource that the other uses.
     #[must_use]
     pub fn is_compatible(&self, other: &Self) -> bool {
         self.queries
             .iter()
             .all(|a| other.queries.iter().all(|b| a.is_compatible(b)))
+            && self.resources.is_compatible(&other.resources)
+    }
+
+    /// The names of the required resources that `store` lacks.
+    pub(crate) fn missing(&self, store: &Resources) -> Vec<&'static str> {
+        self.resources.missing(store)
     }
 }
 
@@ -472,6 +722,8 @@ impl System {
 pub(crate) trait ErasedSystem: Send {
     /// Resolves the parameters in a world.
     fn refresh(&mut self, prepare: &Prepare<'_>);
+    /// Makes what the parameters need in the world's resources.
+    fn ensure(&self, resources: &mut Resources);
     /// For one archetype: for each parameter, the columns it needs, or `None`.
     fn plan(&self, archetype: &ArchetypeView<'_>) -> Vec<Option<Vec<ColumnNeed>>>;
     /// The number of parameters.
@@ -480,6 +732,7 @@ pub(crate) trait ErasedSystem: Send {
     fn run<'w>(
         &mut self,
         feeds: Vec<Vec<ColumnSet<'w>>>,
+        resources: ResourceFeed<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
     );
@@ -497,7 +750,11 @@ where
     F: SystemParamFunction<Marker>,
 {
     fn refresh(&mut self, prepare: &Prepare<'_>) {
-        self.state = <F::Params as SystemParams>::init(prepare);
+        <F::Params as SystemParams>::refresh(&mut self.state, prepare);
+    }
+
+    fn ensure(&self, resources: &mut Resources) {
+        <F::Params as SystemParams>::ensure(resources);
     }
 
     fn plan(&self, archetype: &ArchetypeView<'_>) -> Vec<Option<Vec<ColumnNeed>>> {
@@ -511,6 +768,7 @@ where
     fn run<'w>(
         &mut self,
         feeds: Vec<Vec<ColumnSet<'w>>>,
+        resources: ResourceFeed<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
     ) {
@@ -518,6 +776,7 @@ where
             feeds: feeds.into_iter(),
             frame,
             commands: Some(commands),
+            resources,
         };
         let items = <F::Params as SystemParams>::fetch(&self.state, &mut run);
         self.function.run(items);
@@ -548,6 +807,11 @@ where
                 });
             }
         }
+        let resources = ResourceAccess::collect(&<F::Params as SystemParams>::resources())
+            .map_err(|key| SystemError::ConflictingResource {
+                system: name.clone(),
+                resource: key.name(),
+            })?;
         let mut seen: Vec<&'static str> = Vec::new();
         for param in <F::Params as SystemParams>::exclusives() {
             if seen.contains(&param) {
@@ -563,6 +827,7 @@ where
         Ok(System {
             name,
             queries,
+            resources,
             inner: Box::new(FunctionSystem::<Marker, F> {
                 function: self,
                 state,

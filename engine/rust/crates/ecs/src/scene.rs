@@ -27,6 +27,7 @@ impl Scene for World {
 
     fn set_event_bus(&mut self, bus: Option<EventBus>) {
         self.bus = bus;
+        self.attach_bridges();
     }
 
     fn object_count(&self) -> usize {

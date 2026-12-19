@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use object_system::{Component, ObjectDesc, SceneError};
 
 use crate::entity::Entity;
+use crate::resource::Resource;
 use crate::world::World;
 
 /// Gives every queue, and every `apply` of it, an id, so that a handle can be recognised as belonging to it.
@@ -234,6 +235,32 @@ impl Commands {
             commands: self,
             target: target.into(),
         }
+    }
+
+    /// Records putting `value` in the world as the resource of its type (a resource of the type that is there
+    /// is replaced).
+    pub fn insert_resource<T: Resource>(&mut self, value: T) {
+        self.push(move |world, _| {
+            world.insert_resource(value);
+            Ok(())
+        });
+    }
+
+    /// Records taking the resource `T` out of the world; nothing happens if there is none.
+    pub fn remove_resource<T: Resource>(&mut self) {
+        self.push(|world, _| {
+            world.remove_resource::<T>();
+            Ok(())
+        });
+    }
+
+    /// Records sending an event to the world's queue of `E`, to be read by the systems of the next stage (or the
+    /// next frame).
+    pub fn send_event<E: Send + Sync + 'static>(&mut self, event: E) {
+        self.push(move |world, _| {
+            world.send_event(event);
+            Ok(())
+        });
     }
 
     /// Records any change to the world as a closure; it runs in its turn, like the other commands.

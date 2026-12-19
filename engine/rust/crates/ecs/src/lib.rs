@@ -1,4 +1,4 @@
-//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule).
+//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events).
 //!
 //! A [`World`] holds **entities** ([`Entity`]: a slot and a generation) with **components** (values of reflected
 //! types). Entities with the same set of component types are stored together in an **archetype**, one column per
@@ -6,7 +6,7 @@
 //! columns are `Vec<T>` behind an object-safe trait.
 //!
 //! The crate is built in milestones. So far it has the storage core and the object-model contract (E1), queries
-//! (E2), deferred commands (E3) and systems (E4):
+//! (E2), deferred commands (E3), systems (E4) and resources and events (E5):
 //!
 //! * the typed API of [`World`] (`spawn`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`), with the
 //!   component registry ([`ComponentId`]) it needs;
@@ -25,9 +25,13 @@
 //!   run in stages, with the systems that cannot interfere running at the same time on a `threading` pool, still in
 //!   safe code, and run by [`Scene::update`](object_system::Scene::update).
 //!
-//! Resources and events, change detection, the hierarchy as part of the storage, and benchmarks come in later
-//! milestones (E5 onwards). It depends on `object-system`, never on
-//! `oop`.
+//! * resources and events ([`Res`], [`ResMut`], [`EventReader`], [`EventWriter`], [`World::insert_resource`],
+//!   [`World::forward_events`], [`World::receive_events`]): values that exist once per world and values that systems
+//!   send to each other, both part of the scheduler's conflict graph, with an opt-in bridge to the `event` crate's
+//!   bus; a system whose required resource is missing is skipped and reported ([`ScheduleReport::skipped`]).
+//!
+//! Change detection, the hierarchy as part of the storage, and benchmarks come in later milestones (E6 onwards). It
+//! depends on `object-system`, never on `oop`.
 
 mod access;
 mod archetype;
@@ -35,7 +39,9 @@ mod column;
 mod commands;
 mod component;
 mod entity;
+mod events;
 mod query;
+mod resource;
 mod scene;
 mod schedule;
 mod system;
@@ -48,11 +54,17 @@ pub use commands::{
 };
 pub use component::ComponentId;
 pub use entity::Entity;
+pub use events::{BridgeError, EventReader, EventWriter, Events};
 pub use query::{
     ArchetypeView, ColumnNeed, ColumnSet, OptionalIter, Prepare, QueryData, QueryFilter, QueryIter,
     ReadOnlyQueryData, With, Without, Zip1, Zip2, Zip3, Zip4, Zip5, Zip6, Zip7, Zip8,
 };
-pub use schedule::{Schedule, ScheduleError, ScheduleReport, StageReport, SystemCommandError};
+pub use resource::{
+    Res, ResMut, Resource, ResourceAccess, ResourceFeed, ResourceKey, ResourceUse, Resources,
+};
+pub use schedule::{
+    Schedule, ScheduleError, ScheduleReport, SkippedSystem, StageReport, SystemCommandError,
+};
 pub use system::{
     Frame, IntoSystem, Query, RunContext, System, SystemCommands, SystemError, SystemParam,
     SystemParamFunction, SystemParams,

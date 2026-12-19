@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, **E3**, deferred commands, and **E4**, systems and the schedule. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, and **E5**, resources and events. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -207,12 +207,88 @@ iterators, so no part of this needs `unsafe`.
 | D17 | A system is a function of one to eight `SystemParam`s (the trick of `for<'a> &'a mut F: FnMut(P..) + FnMut(P::Item<'_>..)`); the access of each `Query` is known from its types, so conflicts are found when a system is added, not when it runs. |
 | D18 | `Scene::update` runs the world's schedule, so the editor can update an ECS project through `dyn Scene`. The pool is optional: `set_thread_pool(Some(Arc<ThreadPool>))`. A schedule can also be run on its own with `Schedule::run`. |
 | D19 | Every system has its own command queue; the queues are applied at the end of the stage in the order of the systems, so the result of the commands does not depend on which thread ran what. |
-| D20 | Not in E4: `Query::get(entity)` (a system's view has no entity locations), resources and events as parameters (E5), exclusive systems that take `&mut World`, change detection (E8). |
+| D20 | Not in E4: `Query::get(entity)` (a system's view has no entity locations), resources and events as parameters (done in E5, see below), exclusive systems that take `&mut World`, change detection (E8). |
+
+## Resources and events (E5)
+
+A **resource** is a value that exists once per world (a clock, an input snapshot, a configuration); an **event** is a
+value one system sends and others read. Both are parameters of system functions, and both take part in the conflict
+graph of E4, so a schedule with resources and events still runs in parallel in safe code and still gives the same world
+with or without a pool.
+
+```rust
+struct Clock { seconds: f32 }
+struct Hit { target: Entity }
+
+fn tick(frame: Frame, mut clock: ResMut<Clock>) { clock.seconds += frame.delta_seconds; }
+fn strike(mut out: EventWriter<Hit>, targets: Query<Entity, With<Target>>) {
+    for target in &targets { out.send(Hit { target }); }
+}
+fn react(mut hits: EventReader<Hit>, clock: Res<Clock>) {
+    for hit in hits.read() { /* ... */ }
+}
+
+world.insert_resource(Clock { seconds: 0.0 });
+world.schedule_mut().add_stage("update")?;
+world.schedule_mut().add_system("update", tick)?;
+world.schedule_mut().add_system("update", strike)?;
+world.schedule_mut().add_system("update", react)?;
+```
+
+| Item | Purpose |
+|:-----|:--------|
+| `Resource` | Any `Send + Sync + 'static` type; nothing to implement. One value per type per world. |
+| `World::insert_resource`, `init_resource`, `remove_resource`, `resource`, `resource_mut`, `contains_resource` | The world's own API (insert returns the value it replaces). |
+| `Res<'w, T>`, `ResMut<'w, T>` | System parameters: shared / unique access to the resource `T` (they deref to it). `Option<Res<T>>` and `Option<ResMut<T>>` run without the resource. |
+| `ResourceAccess`, `ResourceKey`, `ResourceUse` | What a system reads, changes and requires among the resources, from its parameter types alone (`System::resources`); `ResourceAccess::is_compatible` is what the scheduler compares, next to `Access` of the queries. |
+| `SkippedSystem`, `ScheduleReport::skipped` | A system whose required resource was missing when its wave started: it did not run; the report names the stage, the system and the missing types. `ScheduleReport::is_ok` is `false` then. |
+| `Events<E>` | The queue of one event type in the world: the events of the last two frames (`len`, `iter`, `iter_since`, `total`, `send`, `clear`). `World::events`, `events_mut`, `send_event`, `advance_events`. |
+| `EventWriter<'w, E>` | System parameter: `send`, `send_batch`. |
+| `EventReader<'w, E>` | System parameter with a cursor of its own: `read` (what it has not read yet, and marks it read), `len`, `is_empty`, `clear`. |
+| `World::forward_events::<E>()`, `World::receive_events::<E>()`, `BridgeError` | The opt-in bridge between the world's queue of `E` and the `event` crate's bus (see below). |
+| `Commands::insert_resource`, `remove_resource`, `send_event` | The same changes as deferred commands, applied at the end of the stage. |
+
+**What the scheduler does with them.**
+
+* A resource or an event queue is used like a component column: a system that changes it (`ResMut`, `EventWriter`) never
+  runs at the same time as another system that uses it; systems that only read it (`Res`, `EventReader`) may. Between
+  systems that conflict the order of adding is kept, so a reader added after a writer sees what the writer sent in the
+  same frame. A system that uses `Res<T>` and `ResMut<T>` (or two `ResMut<T>`, or a reader and a writer of one event
+  type) is refused when it is made (`SystemError::ConflictingResource`).
+* Before a wave runs, the resources it needs are taken apart like the columns: the store is a map of separate boxed
+  values, one per type, so a resource that one system changes is lent to that system alone and one that several only read
+  is lent to all of them as a shared reference. No `unsafe`.
+* `Schedule::run` makes the queue of every event type a system uses (so `EventReader` never fails for a missing queue)
+  and starts the frame for the events: the events sent two frames ago are dropped, those of the last frame stay.
+
+**Events: lifetime and cursors.** An event is readable in the frame it was sent (by the systems that run after the
+writer) and in the next frame (by all of them), then it is gone. Every `EventReader` parameter keeps what it has read, so
+a reader that runs in both frames sees an event once; a system that is skipped or does not run for two frames misses what
+was dropped in between. Events sent by commands arrive at the end of the stage and are read by the next stage.
+
+**The bridge to the bus.** The `event` bus calls handlers at once, on the thread that publishes, and a handler cannot
+reach the world; a system needs the opposite. So the two are joined on request, per event type:
+`world.forward_events::<E>()` publishes the events of `E` that are sent in the world on the world's bus, once each in
+sending order, at the end of every stage (events that exist when forwarding is switched on are not announced);
+`world.receive_events::<E>()` subscribes to the bus (it follows `set_event_bus`, also a later or a new bus) and turns
+what is published, from any thread, into events of the world at the start of the next frame. The events of
+`object-system` (`ObjectCreated`, ...) can be received this way. One type cannot go both ways (`BridgeError::EchoLoop`).
+
+### Decisions of E5
+
+| # | Decision |
+|:--|:---------|
+| D21 | A resource is any `Send + Sync + 'static` value, stored by `TypeId`, not reflected, and not part of scene files (`SceneData` is about objects and their components). A resource that has to be saved is a component of an entity or a matter for E7. |
+| D22 | Resources and event queues are part of the conflict graph next to the components (`System::resources`, `System::is_compatible`); they are separate lists from `Access`, which stays about component types (`TypeKey`). The wave scheduler of E4 needed no change except that it asks for both. |
+| D23 | A system whose **required** resource is missing is **skipped and reported** (`ScheduleReport::skipped`), not run and not a panic; the next wave of the same run already sees a resource that an earlier stage's commands inserted. `Option<Res<T>>` / `Option<ResMut<T>>` are the ways to run without it. |
+| D24 | Events are queues of the world with two buffers and a frame being one `Schedule::run`; they are stored like resources, so reading and writing them is ordered by the same graph and needs no locks; every reader parameter has its own cursor (an atomic counter in the parameter's state, which `SystemParam::refresh` now keeps instead of making it anew before every wave). |
+| D25 | The bus is joined by opt-in bridges per type, in both directions, never both for one type; forwarding happens at stage ends and receiving at frame starts, so no handler runs inside a wave and the world is the same with or without a pool. |
+| D26 | `Commands` got `insert_resource`, `remove_resource` and `send_event` (E3 had left them for E5). |
+| D27 | Not in E5: `is_changed` / `is_added` on resources (E8), reflecting or saving resources (E7 if wanted), non-`Send` resources, per-type retention other than two frames, delivering events to the bus on the pool (`publish_parallel`), exclusive systems. Behaviour that changed for E4 users: `ScheduleReport::is_ok` is also `false` for a skipped system (none could exist before); `Schedule::run` advances the events, so use `World::advance_events` only when you send and read events without a schedule. |
 
 ## Not yet
 
-Resources and events (E5),
-hierarchy and transforms as part of the storage (E6), a faster scene save/load path (E7), change detection (E8),
+Hierarchy and transforms as part of the storage (E6), a faster scene save/load path (E7), change detection (E8),
 benchmarks, Miri runs and the FFI decision (E9).
 
 ## Tests
@@ -222,6 +298,9 @@ cargo test -p ecs
 ```
 
 * `tests/conformance.rs` runs the suite of `object-system` against `World`.
+* `tests/resources.rs` and `tests/events.rs` cover E5: the world's resource API, `Res`/`ResMut` and their `Option` forms,
+  skipped systems, conflicts and waves, commands for resources and events, event lifetime and cursors, the bridge to the
+  bus, and that a pool gives the same world as no pool.
 * `tests/differential.rs` gives the world and the reference scene the same random operations (create with parents,
   destroy, re-parent including refused loops, rename, enable, add and remove components including unregistered types
   and missing ones; 40 seeds of 250 steps and one run of 3000) and checks after every step that they agree on the

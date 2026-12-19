@@ -28,6 +28,7 @@ use crate::commands::{CommandError, Commands};
 use crate::component::ComponentId;
 use crate::entity::Entity;
 use crate::query::{ArchetypeView, ColumnNeed, ColumnRef, ColumnSet, Prepare};
+use crate::resource::{ResourceAccess, ResourceFeed, split_resources};
 use crate::system::{IntoSystem, System, SystemError};
 use crate::world::World;
 
@@ -55,6 +56,17 @@ pub struct SystemCommandError {
     pub error: CommandError,
 }
 
+/// A system that was not run because a resource it cannot do without is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSystem {
+    /// The name of the stage.
+    pub stage: String,
+    /// The name of the system.
+    pub system: String,
+    /// The names of the missing resource types.
+    pub missing: Vec<&'static str>,
+}
+
 /// What happened in one stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageReport {
@@ -72,6 +84,7 @@ pub struct StageReport {
 pub struct ScheduleReport {
     stages: Vec<StageReport>,
     command_errors: Vec<SystemCommandError>,
+    skipped: Vec<SkippedSystem>,
 }
 
 impl ScheduleReport {
@@ -87,10 +100,17 @@ impl ScheduleReport {
         &self.command_errors
     }
 
-    /// Whether every command of every system succeeded.
+    /// The systems that were skipped because a resource they require did not exist when their wave started, in
+    /// the order they would have run.
+    #[must_use]
+    pub fn skipped(&self) -> &[SkippedSystem] {
+        &self.skipped
+    }
+
+    /// Whether every system ran and every command of every system succeeded.
     #[must_use]
     pub fn is_ok(&self) -> bool {
-        self.command_errors.is_empty()
+        self.command_errors.is_empty() && self.skipped.is_empty()
     }
 }
 
@@ -233,6 +253,10 @@ impl Schedule {
         pool: Option<&ThreadPool>,
     ) -> ScheduleReport {
         let mut report = ScheduleReport::default();
+        for system in self.stages.iter().flat_map(|stage| &stage.systems) {
+            system.inner.ensure(&mut world.resources);
+        }
+        world.begin_frame_events();
         for stage in &mut self.stages {
             let waves = wave_indices(&stage.systems);
             let mut queues: Vec<Commands> = stage.systems.iter().map(|_| Commands::new()).collect();
@@ -245,7 +269,14 @@ impl Schedule {
                     .filter(|(index, _)| wave.contains(index))
                     .map(|(_, (system, commands))| Job { system, commands })
                     .collect();
-                run_wave(world, &mut jobs, frame, pool);
+                run_wave(
+                    world,
+                    &mut jobs,
+                    frame,
+                    pool,
+                    &stage.name,
+                    &mut report.skipped,
+                );
             }
             // The sync point of the stage.
             for (system, queue) in stage.systems.iter().zip(queues.iter_mut()) {
@@ -263,6 +294,7 @@ impl Schedule {
                     });
                 }
             }
+            world.publish_forwarded_events();
             report.stages.push(StageReport {
                 name: stage.name.clone(),
                 systems: stage.systems.len(),
@@ -361,13 +393,28 @@ fn split_archetype<'w>(
 /// Runs the systems of one wave, which are pairwise compatible.
 fn run_wave(
     world: &mut World,
-    jobs: &mut [Job<'_>],
+    all_jobs: &mut [Job<'_>],
     frame: &FrameContext,
     pool: Option<&ThreadPool>,
+    stage: &str,
+    skipped: &mut Vec<SkippedSystem>,
 ) {
+    let mut jobs: Vec<&mut Job<'_>> = Vec::with_capacity(all_jobs.len());
+    for job in all_jobs.iter_mut() {
+        let missing = job.system.missing(&world.resources);
+        if missing.is_empty() {
+            jobs.push(job);
+        } else {
+            skipped.push(SkippedSystem {
+                stage: stage.to_owned(),
+                system: job.system.name().to_owned(),
+                missing,
+            });
+        }
+    }
     {
         let prepare = Prepare(&world.components);
-        for job in jobs.iter_mut() {
+        for job in &mut jobs {
             job.system.inner.refresh(&prepare);
         }
     }
@@ -394,17 +441,26 @@ fn run_wave(
         }
         split_archetype(archetype, &plans, &mut feeds);
     }
+    let accesses: Vec<&ResourceAccess> = jobs.iter().map(|job| &job.system.resources).collect();
+    let resource_feeds = split_resources(&mut world.resources, &accesses);
     let frame = *frame;
-    let runs: Vec<(&mut Job<'_>, Vec<Vec<ColumnSet<'_>>>)> = jobs.iter_mut().zip(feeds).collect();
+    let runs: Vec<(&mut &mut Job<'_>, Vec<Vec<ColumnSet<'_>>>, ResourceFeed<'_>)> = jobs
+        .iter_mut()
+        .zip(feeds)
+        .zip(resource_feeds)
+        .map(|((job, feed), resources)| (job, feed, resources))
+        .collect();
     match pool {
         Some(pool) if runs.len() > 1 => pool.scope(|scope| {
-            for (job, feed) in runs {
-                scope.spawn(move || job.system.inner.run(feed, frame, job.commands));
+            for (job, feed, resources) in runs {
+                scope.spawn(move || {
+                    job.system.inner.run(feed, resources, frame, job.commands);
+                });
             }
         }),
         _ => {
-            for (job, feed) in runs {
-                job.system.inner.run(feed, frame, job.commands);
+            for (job, feed, resources) in runs {
+                job.system.inner.run(feed, resources, frame, job.commands);
             }
         }
     }
