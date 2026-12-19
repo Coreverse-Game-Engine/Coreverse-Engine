@@ -23,7 +23,6 @@
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QFileInfo>
-
 #include <optional>
 #include <string>
 #include <utility>
@@ -48,17 +47,17 @@ int ExitCodeFor(cv_ffi::project::ErrorKind kind) noexcept
 {
     using cv_ffi::project::ErrorKind;
     switch (kind) {
-    case ErrorKind::NotAProject:
-    case ErrorKind::Io:
-    case ErrorKind::Vfs:
-        return exit_code::kNoInput;
-    case ErrorKind::Format:
-    case ErrorKind::Engine:
-    case ErrorKind::Layout:
-    case ErrorKind::InvalidField:
-        return exit_code::kDataError;
-    default:
-        return exit_code::kSoftware;
+        case ErrorKind::NotAProject:
+        case ErrorKind::Io:
+        case ErrorKind::Vfs:
+            return exit_code::kNoInput;
+        case ErrorKind::Format:
+        case ErrorKind::Engine:
+        case ErrorKind::Layout:
+        case ErrorKind::InvalidField:
+            return exit_code::kDataError;
+        default:
+            return exit_code::kSoftware;
     }
 }
 
@@ -233,8 +232,8 @@ int main(int argc, char** argv)
         }
         if (project->engineOlder) {
             qWarning().noquote() << "project:" << QString::fromStdString(project->name)
-                                 << "was made for an older engine version (" << QString::fromStdString(project->engineVersion)
-                                 << ")";
+                                 << "was made for an older engine version ("
+                                 << QString::fromStdString(project->engineVersion) << ")";
         }
         if (const auto recents = proj::RecentsErrorMessage(); recents) {
             qWarning().noquote() << "project: the list of recent projects could not be saved -"
