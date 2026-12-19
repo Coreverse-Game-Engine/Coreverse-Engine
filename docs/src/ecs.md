@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, and **E5**, resources and events. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, and **E6**, the hierarchy view and transforms. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -52,7 +52,7 @@ mix-up.
 |:--|:---------|
 | D1 | Archetype tables with one column per component type. A separate sparse-set storage for seldom-added components stays an option for a later milestone, after measurements. |
 | D2 | Safe code only in E1. `unsafe` may enter later, in one module with Miri, if benchmarks (E9) show that the dynamic call per column per move or the borrow splitting for parallel systems needs it. |
-| D3 | The name, persistent id, enabled flag and hierarchy of an entity live in the entity table, not in components. This is the simplest thing that satisfies the contract; milestone E6 (hierarchy and transforms) decides whether the hierarchy becomes components that systems can query. |
+| D3 | The name, persistent id, enabled flag and hierarchy of an entity live in the entity table, not in components. This is the simplest thing that satisfies the contract; E6 decided that it stays there and that systems read it through a view (D28). |
 | D4 | Persistent ids are never reused while the entity lives and are unique per world; `ObjectUuid` is the only id that is saved. |
 | D5 | `Scene::update` does nothing until the systems of E4 exist. Since E4 it runs the world's schedule (D18). |
 
@@ -286,10 +286,48 @@ what is published, from any thread, into events of the world at the start of the
 | D26 | `Commands` got `insert_resource`, `remove_resource` and `send_event` (E3 had left them for E5). |
 | D27 | Not in E5: `is_changed` / `is_added` on resources (E8), reflecting or saving resources (E7 if wanted), non-`Send` resources, per-type retention other than two frames, delivering events to the bus on the pool (`publish_parallel`), exclusive systems. Behaviour that changed for E4 users: `ScheduleReport::is_ok` is also `false` for a skipped system (none could exist before); `Schedule::run` advances the events, so use `World::advance_events` only when you send and read events without a schedule. |
 
+## Hierarchy and transforms (E6)
+
+**The hierarchy stays in the entity table (D28).** Parent and children are part of the object-model contract, are one
+list edit to change, and a scene file stores them with the object, so they are not components and not columns. E6 makes
+them *readable by systems*: `HierarchyView` is a `Copy` handle that borrows the entity table and nothing else
+(`World::hierarchy()`), and `Hierarchy<'w>` is the system parameter that hands it out. The table changes only between
+waves (commands apply at the end of a stage), so a view never changes under a running system and the parameter never
+conflicts with anything.
+
+| Item | Purpose |
+|:-----|:--------|
+| `HierarchyView` | `contains`, `parent`, `children`, `roots`, `ancestors`, `descendants` (parents before children, siblings in order), `depth`, `root_of`, `is_ancestor_of`, `is_enabled`, `is_active` (the same as `Scene::is_active`). A dead entity has no parent, no children and is in no walk. |
+| `Hierarchy<'w>` | The system parameter; derefs to `HierarchyView`. |
+| `GlobalTransform { matrix: Mat4 }` | The world matrix of an object, `parent_world * local.to_matrix()`, so the shear of a rotated child under an unevenly scaled parent stays in the matrix. `translation()`, `transform_point`, `to_transform()`. |
+| `World::propagate_transforms()` | Computes every `GlobalTransform` in one walk from the roots; adds the component to objects that have a `Transform`, removes it from those that lost theirs; an object without a `Transform` passes its parent's matrix on. Disabled objects are propagated too. Calling it twice changes nothing. |
+| `World::compute_global_transform(entity)` | The world matrix computed now from the transforms of the entity and its ancestors, not read from the (possibly stale) component. |
+| `World::set_parent_keeping_world_transform(entity, parent)`, `EntityCommands::set_parent_keeping_world_transform` | Reparenting that rewrites the entity's local `Transform` so it stays where it is in the world. Fails without changing anything (cycle, a parent with a flattened axis). |
+| `World::register_transient::<T>()` | Registers derived data that the object-model side cannot see (see D29). |
+| `System::exclusive`, `Schedule::add_exclusive_system`, `Schedule::add_transform_propagation` | A system that takes `&mut World` (see D30), and the ready-made one that runs propagation. |
+
+```rust
+let schedule = world.schedule_mut();
+schedule.add_system("update", move_things)?;      // changes Transform
+schedule.add_transform_propagation("update")?;    // barrier: GlobalTransform is up to date after it
+schedule.add_system("update", cull_and_draw)?;    // reads Query<(&Mesh, &GlobalTransform)>
+```
+
+### Decisions of E6
+
+| # | Decision |
+|:--|:---------|
+| D28 | The hierarchy is **not** moved into components or columns (this settles the open question of D3): the entity table already gives O(1) parent/children access, the contract suite and scene capture depend on it, and a `Parent`/`Children` component pair would need keeping in sync with the entity's own record. What was missing was access from systems, which `HierarchyView` provides. |
+| D29 | `GlobalTransform` is a **transient** component: registered with `register_transient`, it is derived data, so it is not listed by `Scene::component_types`, not reachable by key (`component`, `has_component` say no; `add_component` / `remove_component` refuse), never captured into `SceneData`, and adding or removing it announces no event. The typed API, queries and systems see it like any other component. The component is registered the first time propagation runs (so component ids of worlds that never propagate do not change). |
+| D30 | An **exclusive system** conflicts with every other system, so it is alone in its wave and is a barrier inside its stage: everything added before it is finished, everything added after it waits. It takes `&mut World` and has no parameters, no commands and no resources of its own; its changes are immediate, not deferred. It is the first place where a scheduled function sees the whole world, so it is kept to what cannot be split into queries (propagation, rebuilding an index). |
+| D31 | Propagation walks the whole hierarchy on every call. It does not look at what changed; that is E8's work (change flags on `Transform` and on the hierarchy), after which the walk can skip clean subtrees. Until then the cost is linear in the number of objects, with a component lookup per object. |
+| D32 | `Transform::mul_transform` stays the cheap approximation for code that wants a `Transform` back; the stored world data is the matrix, because it is the only form that is exact for every hierarchy. |
+| D33 | Not in E6: dirty flags (E8), a `GlobalTransform` for inverse use (`inverse()` of the matrix when needed), transform interpolation, world-space setters (`set_global_translation`) beyond `set_parent_keeping_world_transform`, hierarchy-aware despawn commands (despawn already removes the whole subtree), `Children`/`Parent` as queryable data. |
+
 ## Not yet
 
-Hierarchy and transforms as part of the storage (E6), a faster scene save/load path (E7), change detection (E8),
-benchmarks, Miri runs and the FFI decision (E9).
+A faster scene save/load path (E7), change detection and incremental transform propagation (E8), benchmarks, Miri runs
+and the FFI decision (E9).
 
 ## Tests
 
@@ -298,6 +336,10 @@ cargo test -p ecs
 ```
 
 * `tests/conformance.rs` runs the suite of `object-system` against `World`.
+* `tests/hierarchy.rs` and `tests/transform.rs` cover E6: the hierarchy view against the `Scene` trait on random forests,
+  the `Hierarchy` parameter, propagation against the recursive definition (exact), the transient `GlobalTransform`
+  (not listed, not saved, no events), reparenting that keeps the world transform, exclusive systems as barriers, and
+  that a pool gives the same matrices as no pool.
 * `tests/resources.rs` and `tests/events.rs` cover E5: the world's resource API, `Res`/`ResMut` and their `Option` forms,
   skipped systems, conflicts and waves, commands for resources and events, event lifetime and cursors, the bridge to the
   bus, and that a pool gives the same world as no pool.

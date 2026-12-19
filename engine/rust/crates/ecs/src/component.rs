@@ -36,6 +36,8 @@ pub(crate) struct ComponentInfo {
     type_id: TypeId,
     pub(crate) build: Builder,
     pub(crate) new_column: fn() -> Box<dyn Column>,
+    /// Derived data that the object-model side of the world cannot see (see [`World::register_transient`]).
+    pub(crate) transient: bool,
 }
 
 #[derive(Default)]
@@ -51,6 +53,23 @@ impl Components {
 
     pub(crate) fn id_of(&self, key: TypeKey) -> Option<ComponentId> {
         self.by_key.get(&key).copied()
+    }
+
+    /// Whether the type registered under `key` is transient. An unknown key is not.
+    pub(crate) fn is_transient(&self, key: TypeKey) -> bool {
+        self.id_of(key).is_some_and(|id| self.info(id).transient)
+    }
+
+    /// The id for `key` as the object-model side sees it: none for a transient type.
+    pub(crate) fn scene_id_of(&self, key: TypeKey) -> Option<ComponentId> {
+        self.id_of(key).filter(|&id| !self.info(id).transient)
+    }
+
+    /// Registers `T` as transient, or turns a registered `T` into a transient one.
+    pub(crate) fn register_transient<T: Component>(&mut self) -> SceneResult<ComponentId> {
+        let id = self.register::<T>()?;
+        self.infos[id.index()].transient = true;
+        Ok(id)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -76,6 +95,7 @@ impl Components {
             type_id: TypeId::of::<T>(),
             build: build::<T>,
             new_column: TypedColumn::<T>::boxed,
+            transient: false,
         });
         self.by_key.insert(key, id);
         Ok(id)

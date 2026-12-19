@@ -30,6 +30,7 @@ use object_system::FrameContext;
 use crate::access::{Access, QueryError};
 use crate::commands::Commands;
 use crate::events::{EventReader, EventWriter, Events};
+use crate::hierarchy::{Hierarchy, HierarchyView};
 use crate::query::{
     ArchetypeView, ColumnNeed, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter,
     ReadOnlyQueryData,
@@ -37,6 +38,7 @@ use crate::query::{
 use crate::resource::{
     Plain, Res, ResMut, Resource, ResourceAccess, ResourceFeed, ResourceKey, ResourceUse, Resources,
 };
+use crate::world::World;
 
 mod sealed {
     pub trait SealedParam {}
@@ -143,6 +145,7 @@ pub struct RunContext<'w> {
     frame: FrameContext,
     commands: Option<&'w mut Commands>,
     resources: ResourceFeed<'w>,
+    hierarchy: HierarchyView<'w>,
 }
 
 impl<'w> RunContext<'w> {
@@ -154,7 +157,8 @@ impl<'w> RunContext<'w> {
 }
 
 /// One parameter of a system function. Implemented for [`Query`], [`SystemCommands`], [`Frame`], [`Res`],
-/// [`ResMut`], `Option` of the last two, [`EventReader`] and [`EventWriter`]; it cannot be implemented elsewhere.
+/// [`ResMut`], `Option` of the last two, [`EventReader`], [`EventWriter`] and [`Hierarchy`]; it cannot be
+/// implemented elsewhere.
 pub trait SystemParam: sealed::SealedParam {
     /// What the parameter keeps between the scheduler's preparation and the run (resolved component ids).
     type State: Send + 'static;
@@ -480,6 +484,27 @@ impl<E: Send + Sync + 'static> SystemParam for EventReader<'_, E> {
     }
 }
 
+impl sealed::SealedParam for Hierarchy<'_> {}
+
+impl SystemParam for Hierarchy<'_> {
+    type State = ();
+    type Item<'w> = Hierarchy<'w>;
+
+    fn init(_: &Prepare<'_>) {}
+
+    fn access(_: &mut Vec<Access>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn select(_: &(), _: &ArchetypeView<'_>, _: &mut Vec<ColumnNeed>) -> bool {
+        false
+    }
+
+    fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Hierarchy<'w> {
+        Hierarchy(run.hierarchy)
+    }
+}
+
 /// The parameters of a system function, as a tuple of up to eight [`SystemParam`]s.
 pub trait SystemParams: sealed::SealedParams {
     /// The states of the parameters.
@@ -668,12 +693,44 @@ pub enum SystemError {
     },
 }
 
+/// The function of an exclusive system.
+pub(crate) type ExclusiveFn = Box<dyn FnMut(&mut World) + Send>;
+
+/// The parameters of an exclusive system: none, it gets the world itself.
+struct ExclusiveSystem;
+
+impl ErasedSystem for ExclusiveSystem {
+    fn refresh(&mut self, _: &Prepare<'_>) {}
+
+    fn ensure(&self, _: &mut Resources) {}
+
+    fn plan(&self, _: &ArchetypeView<'_>) -> Vec<Option<Vec<ColumnNeed>>> {
+        Vec::new()
+    }
+
+    fn param_count(&self) -> usize {
+        0
+    }
+
+    fn run<'w>(
+        &mut self,
+        _: Vec<Vec<ColumnSet<'w>>>,
+        _: ResourceFeed<'w>,
+        _: HierarchyView<'w>,
+        _: FrameContext,
+        _: &'w mut Commands,
+    ) {
+    }
+}
+
 /// A system, ready to be added to a [`Schedule`](crate::Schedule): a function with the state of its parameters.
 pub struct System {
     pub(crate) name: String,
     pub(crate) queries: Vec<Access>,
     pub(crate) resources: ResourceAccess,
     pub(crate) inner: Box<dyn ErasedSystem>,
+    /// For a system that takes `&mut World`: the function; it conflicts with every other system.
+    pub(crate) exclusive: Option<ExclusiveFn>,
 }
 
 impl System {
@@ -696,6 +753,30 @@ impl System {
         &self.queries
     }
 
+    /// A system that takes the whole world, for work that cannot be split into queries (propagating transforms,
+    /// rebuilding an index). It runs alone: every system added before it is finished and every system added after
+    /// it waits, so it is a barrier inside its stage, and it needs no parameters. Its changes take effect at
+    /// once, not at the end of the stage.
+    #[must_use]
+    pub fn exclusive(
+        name: impl Into<String>,
+        function: impl FnMut(&mut World) + Send + 'static,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            queries: Vec::new(),
+            resources: ResourceAccess::default(),
+            inner: Box::new(ExclusiveSystem),
+            exclusive: Some(Box::new(function)),
+        }
+    }
+
+    /// Whether the system takes the whole world (see [`exclusive`](Self::exclusive)).
+    #[must_use]
+    pub fn is_exclusive(&self) -> bool {
+        self.exclusive.is_some()
+    }
+
     /// The resources the system reads, changes and cannot run without.
     #[must_use]
     pub fn resources(&self) -> &ResourceAccess {
@@ -706,6 +787,9 @@ impl System {
     /// other (see [`Access::is_compatible`]) and neither changes a resource that the other uses.
     #[must_use]
     pub fn is_compatible(&self, other: &Self) -> bool {
+        if self.exclusive.is_some() || other.exclusive.is_some() {
+            return false;
+        }
         self.queries
             .iter()
             .all(|a| other.queries.iter().all(|b| a.is_compatible(b)))
@@ -733,6 +817,7 @@ pub(crate) trait ErasedSystem: Send {
         &mut self,
         feeds: Vec<Vec<ColumnSet<'w>>>,
         resources: ResourceFeed<'w>,
+        hierarchy: HierarchyView<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
     );
@@ -769,6 +854,7 @@ where
         &mut self,
         feeds: Vec<Vec<ColumnSet<'w>>>,
         resources: ResourceFeed<'w>,
+        hierarchy: HierarchyView<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
     ) {
@@ -777,6 +863,7 @@ where
             frame,
             commands: Some(commands),
             resources,
+            hierarchy,
         };
         let items = <F::Params as SystemParams>::fetch(&self.state, &mut run);
         self.function.run(items);
@@ -828,6 +915,7 @@ where
             name,
             queries,
             resources,
+            exclusive: None,
             inner: Box::new(FunctionSystem::<Marker, F> {
                 function: self,
                 state,

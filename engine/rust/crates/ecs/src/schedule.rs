@@ -27,6 +27,7 @@ use crate::archetype::Archetype;
 use crate::commands::{CommandError, Commands};
 use crate::component::ComponentId;
 use crate::entity::Entity;
+use crate::hierarchy::HierarchyView;
 use crate::query::{ArchetypeView, ColumnNeed, ColumnRef, ColumnSet, Prepare};
 use crate::resource::{ResourceAccess, ResourceFeed, split_resources};
 use crate::system::{IntoSystem, System, SystemError};
@@ -194,6 +195,35 @@ impl Schedule {
     ) -> Result<&mut Self, ScheduleError> {
         let system = system.into_system()?.named(name);
         self.push(stage, system)
+    }
+
+    /// Adds a system that takes `&mut World` (see [`System::exclusive`]) to the end of `stage`.
+    ///
+    /// # Errors
+    ///
+    /// [`ScheduleError::UnknownStage`].
+    pub fn add_exclusive_system(
+        &mut self,
+        stage: &str,
+        name: impl Into<String>,
+        function: impl FnMut(&mut World) + Send + 'static,
+    ) -> Result<&mut Self, ScheduleError> {
+        self.push(stage, System::exclusive(name, function))
+    }
+
+    /// Adds the exclusive system `transform_propagation` to the end of `stage`: it calls
+    /// [`World::propagate_transforms`], so that every system added after it sees up-to-date
+    /// [`GlobalTransform`](crate::GlobalTransform)s.
+    ///
+    /// # Errors
+    ///
+    /// [`ScheduleError::UnknownStage`].
+    pub fn add_transform_propagation(&mut self, stage: &str) -> Result<&mut Self, ScheduleError> {
+        self.add_exclusive_system(stage, "transform_propagation", |world| {
+            // The only error is another type registered under the name of `GlobalTransform`; then there is
+            // nothing to propagate into.
+            let _ = world.propagate_transforms();
+        })
     }
 
     fn push(&mut self, stage: &str, system: System) -> Result<&mut Self, ScheduleError> {
@@ -399,6 +429,13 @@ fn run_wave(
     stage: &str,
     skipped: &mut Vec<SkippedSystem>,
 ) {
+    // An exclusive system is alone in its wave and gets the world itself.
+    if let [job] = all_jobs
+        && let Some(function) = job.system.exclusive.as_mut()
+    {
+        function(world);
+        return;
+    }
     let mut jobs: Vec<&mut Job<'_>> = Vec::with_capacity(all_jobs.len());
     for job in all_jobs.iter_mut() {
         let missing = job.system.missing(&world.resources);
@@ -441,6 +478,7 @@ fn run_wave(
         }
         split_archetype(archetype, &plans, &mut feeds);
     }
+    let hierarchy = HierarchyView::new(&world.slots, &world.roots);
     let accesses: Vec<&ResourceAccess> = jobs.iter().map(|job| &job.system.resources).collect();
     let resource_feeds = split_resources(&mut world.resources, &accesses);
     let frame = *frame;
@@ -454,13 +492,17 @@ fn run_wave(
         Some(pool) if runs.len() > 1 => pool.scope(|scope| {
             for (job, feed, resources) in runs {
                 scope.spawn(move || {
-                    job.system.inner.run(feed, resources, frame, job.commands);
+                    job.system
+                        .inner
+                        .run(feed, resources, hierarchy, frame, job.commands);
                 });
             }
         }),
         _ => {
             for (job, feed, resources) in runs {
-                job.system.inner.run(feed, resources, frame, job.commands);
+                job.system
+                    .inner
+                    .run(feed, resources, hierarchy, frame, job.commands);
             }
         }
     }

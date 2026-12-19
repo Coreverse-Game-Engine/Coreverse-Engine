@@ -1,4 +1,4 @@
-//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events).
+//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events, E6: hierarchy view and transforms).
 //!
 //! A [`World`] holds **entities** ([`Entity`]: a slot and a generation) with **components** (values of reflected
 //! types). Entities with the same set of component types are stored together in an **archetype**, one column per
@@ -6,7 +6,7 @@
 //! columns are `Vec<T>` behind an object-safe trait.
 //!
 //! The crate is built in milestones. So far it has the storage core and the object-model contract (E1), queries
-//! (E2), deferred commands (E3), systems (E4) and resources and events (E5):
+//! (E2), deferred commands (E3), systems (E4), resources and events (E5) and the hierarchy view and transforms (E6):
 //!
 //! * the typed API of [`World`] (`spawn`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`), with the
 //!   component registry ([`ComponentId`]) it needs;
@@ -30,8 +30,14 @@
 //!   send to each other, both part of the scheduler's conflict graph, with an opt-in bridge to the `event` crate's
 //!   bus; a system whose required resource is missing is skipped and reported ([`ScheduleReport::skipped`]).
 //!
-//! Change detection, the hierarchy as part of the storage, and benchmarks come in later milestones (E6 onwards). It
-//! depends on `object-system`, never on `oop`.
+//! * the hierarchy and transforms ([`HierarchyView`], [`Hierarchy`], [`GlobalTransform`],
+//!   [`World::propagate_transforms`], [`World::set_parent_keeping_world_transform`], exclusive systems): parents and
+//!   children stay in the entity table and systems read them through a view that never conflicts; the world matrix of
+//!   every object is derived data (a transient component, invisible to scenes) computed by one walk down the
+//!   hierarchy.
+//!
+//! Change detection (and with it incremental propagation), a faster scene path and benchmarks come in later
+//! milestones (E7 onwards). It depends on `object-system`, never on `oop`.
 
 mod access;
 mod archetype;
@@ -40,11 +46,13 @@ mod commands;
 mod component;
 mod entity;
 mod events;
+mod hierarchy;
 mod query;
 mod resource;
 mod scene;
 mod schedule;
 mod system;
+mod transform;
 mod world;
 
 pub use access::{Access, QueryError, RawAccess};
@@ -55,6 +63,7 @@ pub use commands::{
 pub use component::ComponentId;
 pub use entity::Entity;
 pub use events::{BridgeError, EventReader, EventWriter, Events};
+pub use hierarchy::{Ancestors, Descendants, Hierarchy, HierarchyView};
 pub use query::{
     ArchetypeView, ColumnNeed, ColumnSet, OptionalIter, Prepare, QueryData, QueryFilter, QueryIter,
     ReadOnlyQueryData, With, Without, Zip1, Zip2, Zip3, Zip4, Zip5, Zip6, Zip7, Zip8,
@@ -69,4 +78,5 @@ pub use system::{
     Frame, IntoSystem, Query, RunContext, System, SystemCommands, SystemError, SystemParam,
     SystemParamFunction, SystemParams,
 };
+pub use transform::GlobalTransform;
 pub use world::World;

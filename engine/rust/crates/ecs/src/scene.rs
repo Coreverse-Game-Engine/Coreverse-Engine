@@ -125,12 +125,12 @@ impl Scene for World {
             });
         };
         let key = info.key();
-        let id = self
-            .components
-            .id_of(key)
-            .ok_or_else(|| SceneError::ComponentNotRegistered {
-                type_path: key.path().to_owned(),
-            })?;
+        let id =
+            self.components
+                .scene_id_of(key)
+                .ok_or_else(|| SceneError::ComponentNotRegistered {
+                    type_path: key.path().to_owned(),
+                })?;
         self.insert_value(entity, id, value)
     }
 

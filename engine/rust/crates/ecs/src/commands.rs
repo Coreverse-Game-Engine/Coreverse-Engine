@@ -386,6 +386,24 @@ impl EntityCommands<'_> {
         self
     }
 
+    /// Records making `parent` the parent of the entity while keeping its place in the world (see
+    /// [`World::set_parent_keeping_world_transform`]).
+    pub fn set_parent_keeping_world_transform(
+        &mut self,
+        parent: impl Into<EntityTarget>,
+    ) -> &mut Self {
+        let parent = parent.into();
+        let target = self.target;
+        self.commands.push(move |world, resolver| {
+            let entity = resolver.resolve(target)?;
+            let parent = resolver.resolve(parent)?;
+            world
+                .set_parent_keeping_world_transform(entity, Some(parent))
+                .map_err(CommandFailure::from)
+        });
+        self
+    }
+
     /// Records making the entity a root.
     pub fn clear_parent(&mut self) -> &mut Self {
         self.record(|world, entity| world.reparent(entity, None))

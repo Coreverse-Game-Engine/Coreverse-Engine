@@ -38,9 +38,9 @@ pub(crate) struct Record {
     pub(crate) row: usize,
 }
 
-struct Slot {
-    generation: u32,
-    record: Option<Record>,
+pub(crate) struct Slot {
+    pub(crate) generation: u32,
+    pub(crate) record: Option<Record>,
 }
 
 /// A world of entities with components, stored in archetypes.
@@ -71,7 +71,7 @@ struct Slot {
 /// take an [`ObjectId`](object_system::ObjectId). On a `World` the methods of this type take an [`Entity`] and
 /// win; passing an `ObjectId` to them is a compile error, not a silent mix-up.
 pub struct World {
-    slots: Vec<Slot>,
+    pub(crate) slots: Vec<Slot>,
     free: Vec<u32>,
     pub(crate) roots: Vec<Entity>,
     pub(crate) by_uuid: HashMap<ObjectUuid, Entity>,
@@ -191,6 +191,20 @@ impl World {
     /// [`SceneError::Unsupported`] if another type is already registered under the same type key.
     pub fn register<T: Component>(&mut self) -> SceneResult<ComponentId> {
         self.components.register::<T>()
+    }
+
+    /// Registers `T` as a **transient** component: derived data that the object-model side of the world does not
+    /// see. It is not listed by [`Scene::component_types`](object_system::Scene::component_types), cannot be reached by key
+    /// ([`Scene::component`](object_system::Scene::component), `add_component`, `remove_component`), so it is
+    /// never part of a saved scene, and adding or removing it announces no event. The typed API of the world and
+    /// queries treat it like any other component. A `T` that is registered already becomes transient. Used for
+    /// [`GlobalTransform`](crate::GlobalTransform).
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::Unsupported`] if another type is registered under the same name.
+    pub fn register_transient<T: Component>(&mut self) -> SceneResult<ComponentId> {
+        self.components.register_transient::<T>()
     }
 
     /// The id of `T` in this world, if it is registered.
@@ -321,7 +335,7 @@ impl World {
     ///
     /// [`SceneError::UnknownObject`], [`SceneError::ComponentMissing`].
     pub fn remove<T: Component>(&mut self, entity: Entity) -> SceneResult<()> {
-        self.remove_by_key(entity, T::static_type_info().key())
+        self.remove_raw(entity, T::static_type_info().key())
     }
 
     /// Whether `entity` has a `T` component.
@@ -330,7 +344,7 @@ impl World {
     ///
     /// [`SceneError::UnknownObject`].
     pub fn has<T: Component>(&self, entity: Entity) -> SceneResult<bool> {
-        self.has_by_key(entity, T::static_type_info().key())
+        self.has_raw(entity, T::static_type_info().key())
     }
 
     /// The `T` component of `entity`.
@@ -587,6 +601,14 @@ impl World {
     }
 
     pub(crate) fn has_by_key(&self, entity: Entity, key: TypeKey) -> SceneResult<bool> {
+        if self.components.is_transient(key) {
+            self.record(entity)?;
+            return Ok(false);
+        }
+        self.has_raw(entity, key)
+    }
+
+    fn has_raw(&self, entity: Entity, key: TypeKey) -> SceneResult<bool> {
         let record = self.record(entity)?;
         Ok(self
             .components
@@ -596,6 +618,10 @@ impl World {
     }
 
     pub(crate) fn reflect_by_key(&self, entity: Entity, key: TypeKey) -> SceneResult<&dyn Reflect> {
+        if self.components.is_transient(key) {
+            self.record(entity)?;
+            return Err(missing(entity, key));
+        }
         let (archetype, row, column) = self.locate(entity, key)?;
         Ok(self.archetypes.get(archetype).columns[column].reflect(row))
     }
@@ -605,6 +631,10 @@ impl World {
         entity: Entity,
         key: TypeKey,
     ) -> SceneResult<&mut dyn Reflect> {
+        if self.components.is_transient(key) {
+            self.record(entity)?;
+            return Err(missing(entity, key));
+        }
         let (archetype, row, column) = self.locate(entity, key)?;
         Ok(self.archetypes.get_mut(archetype).columns[column].reflect_mut(row))
     }
@@ -616,6 +646,7 @@ impl World {
             .get(record.archetype)
             .components
             .iter()
+            .filter(|&&id| !self.components.info(id).transient)
             .map(|&id| self.components.info(id).key)
             .collect())
     }
@@ -655,15 +686,25 @@ impl World {
             .expect("the target archetype has the new component");
         destination.columns[column].push(built);
         self.relocate(entity, moved, target, new_row, row);
-        self.announce(&ComponentAdded {
-            object: entity.into(),
-            component: key,
-        });
+        if !self.components.info(id).transient {
+            self.announce(&ComponentAdded {
+                object: entity.into(),
+                component: key,
+            });
+        }
         Ok(())
     }
 
     /// Removes the component of type `key`.
     pub(crate) fn remove_by_key(&mut self, entity: Entity, key: TypeKey) -> SceneResult<()> {
+        if self.components.is_transient(key) {
+            self.record(entity)?;
+            return Err(missing(entity, key));
+        }
+        self.remove_raw(entity, key)
+    }
+
+    fn remove_raw(&mut self, entity: Entity, key: TypeKey) -> SceneResult<()> {
         let (archetype, row, _) = self.locate(entity, key)?;
         let id = self
             .components
@@ -672,10 +713,12 @@ impl World {
         let target = self.archetypes.without(archetype, id);
         let (new_row, moved) = self.archetypes.move_entity(entity, archetype, row, target);
         self.relocate(entity, moved, target, new_row, row);
-        self.announce(&ComponentRemoved {
-            object: entity.into(),
-            component: key,
-        });
+        if !self.components.info(id).transient {
+            self.announce(&ComponentRemoved {
+                object: entity.into(),
+                component: key,
+            });
+        }
         Ok(())
     }
 
