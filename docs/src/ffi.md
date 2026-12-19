@@ -11,6 +11,7 @@ Corrosion links the static library. The C++ side never calls the raw functions d
 | Platform information and standard directories | `platform`                     | `cv_ffi::platform::Info()`, `cv_ffi::platform::StandardDir()`              |
 | Window event loop and input                   | `platform` (`window`, `input`) | `cv_ffi::window::Run()`, `Context`, `Event` (see [Runtime](runtime.md))    |
 | Memory counters, budgets and leak report      | `memory`                       | `cv_ffi::memory::*`, `TrackedAllocation`, `TrackingResource`               |
+| Projects (open, create, settings, builds, recents) | `project-system`          | `cv_ffi::project::*`, see [Project functions](#project-functions)          |
 | Build info                                    | `ffi`                          | `cv_ffi::BuildInfoString()`                                                |
 
 ## Platform functions
@@ -35,7 +36,7 @@ Conventions, shared with the VFS functions:
   `ffi_platform_info_free` (which nulls them, so a second call is harmless). `cv_ffi::platform` does both for you.
 
 `cv-ffi` needs only the Rust `ffi` library, not Qt, so CMake builds it whenever `BUILD_EDITOR`, `BUILD_RUNTIME` or
-`BUILD_TESTS` is on; its tests (`cv_ffi_platform_test`, `cv_ffi_memory_test` and `cv_ffi_window_test`, label `ffi`) therefore also run in a headless configuration
+`BUILD_TESTS` is on; its tests (`cv_ffi_platform_test`, `cv_ffi_memory_test`, `cv_ffi_window_test` and `cv_ffi_project_test`, label `ffi`) therefore also run in a headless configuration
 (`-DBUILD_EDITOR=OFF -DBUILD_RENDERER=OFF -DBUILD_TESTS=ON`). See [Platform layer](platform.md) for what the functions
 report on each operating system.
 
@@ -79,6 +80,45 @@ event data matter more than the signatures. They follow the same conventions as 
 failure and the reason is read from the thread-local last error, which has two more codes for this area,
 `FFI_PLATFORM_ERROR_WINDOW` (`7`, a window operation failed or the window system could not start) and
 `FFI_PLATFORM_ERROR_PANIC` (`8`, a Rust panic was caught at the boundary).
+
+## Project functions
+
+`ffi_project_*` (module `ffi::project`, backed by `project-system`) opens, creates and closes a project and reads and writes
+what belongs to it; `cv_ffi::project` (`engine/cpp/ffi-cpp/include/cv-ffi/Project.hpp`) wraps it for C++. It follows the
+conventions of `cv_ffi::vfs` and `cv_ffi::platform`: no raw pointer leaves the library, every string and struct the Rust side
+hands out is copied and released before the call returns, and a call that can fail returns
+`std::expected<T, cv_ffi::project::Error>`.
+
+* **One manager per process, no handle.** `Init(recentsPath, useDefaultRecents)` creates it (the list of recent projects goes
+  to `recentsPath`, to the standard place of the user, or stays in memory); `Shutdown()` closes the project and drops it.
+  Everything else fails with `ErrorKind::NotInitialized` before `Init`.
+* **`Error`** has the `kind` (`ErrorKind`, the `FFI_PROJECT_ERROR_*` numbers), the stable `CV-PROJ-<CATEGORY>-<number>` `code`
+  (empty if the failure has none) and the `message`; `ToString()` gives `"<code>: <message>"`. A number the wrapper does not
+  know is `ErrorKind::Unknown`. On the C side the same information is the thread-local last error:
+  `ffi_project_last_error_code()` (`255` = none), `_message()` and `_diagnostic()`, the last two freed with `ffi_free_string`.
+* **Types:** `Info`, `Settings`, `BuildConfig`, `RecentProject`, `CreateOptions` and `Event` hold plain `std::string`s and
+  `std::optional`s (an optional text is unset where Rust gives null). `Platform` is `cv_ffi::platform::Platform` (same
+  numbers); sets of platforms are a `PlatformMask` (`ToMask`, `Contains`, `kAllPlatforms`); `OpenFlags` combine with `|`.
+  `static_assert`s in `Project.cpp` pin every enum and flag to `ffi.h`.
+* **Functions:** `Init` / `Shutdown`; `Open` / `Create` / `Close` / `IsOpen`; `GetInfo`, `Warnings`, `SaveManifest`;
+  `LoadSettings` / `SaveSettings` (`SettingsKind::Project`, `User`, `Effective`); `BuildPlatforms`, `LoadBuildConfig`,
+  `SaveBuildConfig`; `RecentCount`, `GetRecent`, `Recents`, `ForgetRecent`, `ClearRecents`, `PruneRecents`; `StartVfs`;
+  `SetEventHandler`. `Close`, `IsOpen` and `ForgetRecent` return `Result<bool>`: `false` is the answer "no", an error is a failure.
+* **A NUL inside a string argument** is refused with `ErrorKind::InvalidArgument` on the C++ side (a C string would be cut
+  short there); such an error has no `CV-PROJ` code.
+* **Events** arrive after the call that caused them has finished and released its lock, on the calling thread, so the handler
+  may call `cv_ffi::project` again. `SetEventHandler(std::function<void(const Event&)>)` installs one handler for the process
+  (an empty function removes it). An exception that leaves the handler is caught and dropped (it must not unwind through Rust
+  frames). Qt code should forward the event to the UI thread instead of touching widgets there.
+* **VFS.** `StartVfs` starts the VFS *through the project system*, so the process remembers which project it serves (a second
+  project or mode is refused with `CV-PROJ-VFS-0003`). `cv_ffi::vfs::Init` does not tell the project system; use one or the other.
+
+Test: `cv_ffi_project_test` (label `ffi`, headless) walks the whole surface on the real file system under the temporary
+directory with the list of recent projects kept in memory: creating (also a project whose name has non-ASCII letters), the
+events and their order, a handler that calls back and one that throws, the manifest, the three kinds of settings, build
+configurations, opening with every flag, the warnings, the recent list (forget, clear, prune), starting the VFS (once, the same
+start again, a second project refused with `CV-PROJ-VFS-0003`), shutdown and `Init` again, and the failure paths with their kinds
+and codes.
 
 ## Renderer and logging
 

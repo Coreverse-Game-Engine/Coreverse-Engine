@@ -80,6 +80,16 @@ target_link_libraries(cv_ffi_platform_test PRIVATE cv-ffi::cv-ffi compiler_warni
 add_test(NAME cv_ffi_platform_test COMMAND cv_ffi_platform_test)
 set_tests_properties(cv_ffi_platform_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 
+# Editor milestone E1 proof: cv-ffi's project wrappers -- cv_ffi::project::* -- against the real Rust
+# library: Init/Shutdown, create/open/close, manifest, project and user settings, build configurations,
+# recent projects, starting the VFS and the project events, with the stable CV-PROJ-* codes of the failures.
+# Works on the real file system under the temporary directory; the list of recent projects is kept in memory.
+add_executable(cv_ffi_project_test cv_ffi_project_test.cpp)
+target_link_libraries(cv_ffi_project_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
+
+add_test(NAME cv_ffi_project_test COMMAND cv_ffi_project_test)
+set_tests_properties(cv_ffi_project_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+
 # Memory (M5) proof: cv-ffi's memory wrappers -- the per-tag counters,
 # TrackedAllocation, the TrackingResource (std::pmr) allocation hook, budgets,
 # the text report and the leak/budget report as log diagnostics -- against the
