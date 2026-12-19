@@ -536,6 +536,7 @@ dependencies = [
  "object-system",
  "reflection",
  "thiserror 2.0.21",
+ "threading",
  "uuid",
 ]
 

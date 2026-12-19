@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, and **E3**, deferred commands. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, and **E4**, systems and the schedule. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -54,7 +54,7 @@ mix-up.
 | D2 | Safe code only in E1. `unsafe` may enter later, in one module with Miri, if benchmarks (E9) show that the dynamic call per column per move or the borrow splitting for parallel systems needs it. |
 | D3 | The name, persistent id, enabled flag and hierarchy of an entity live in the entity table, not in components. This is the simplest thing that satisfies the contract; milestone E6 (hierarchy and transforms) decides whether the hierarchy becomes components that systems can query. |
 | D4 | Persistent ids are never reused while the entity lives and are unique per world; `ObjectUuid` is the only id that is saved. |
-| D5 | `Scene::update` does nothing until the systems of E4 exist. |
+| D5 | `Scene::update` does nothing until the systems of E4 exist. Since E4 it runs the world's schedule (D18). |
 
 ## Queries (E2)
 
@@ -93,7 +93,7 @@ away from `&World`.
 
 | # | Decision |
 |:--|:---------|
-| D6 | Queries are real iterators over ordinary slice iterators, with no `unsafe`. The price is that each query borrows the world for as long as it lives, and that two queries cannot run at once on one `&mut World`; running systems in parallel is the work of E4, where `unsafe` may be needed (D2). |
+| D6 | Queries are real iterators over ordinary slice iterators, with no `unsafe`. The price is that each query borrows the world for as long as it lives, and that two queries cannot run at once on one `&mut World`. Systems get round that by taking the columns of the world apart (E4, D15), still without `unsafe`. |
 | D7 | `query_mut` returns a `Result`, because the conflict of one type accessed twice with a write is only visible from the types, not to the compiler. `query` on `&World` cannot conflict and returns the iterator directly. |
 | D8 | The access set depends on types only (`TypeKey`), not on a world, so a scheduler can compute and compare it before any world exists. |
 | D9 | Filters are `With` and `Without` (and tuples) only; `Or`, `Changed` and `Added` need change detection (E8). Tuple size is limited to eight, by macro. |
@@ -149,9 +149,69 @@ queue.
 | D13 | Handles carry the identity of their queue (a number from a global counter, used only to recognise misuse); applying gives the queue a new one. Queues are not merged: each is applied by itself. |
 | D14 | The commands are the ones the world's typed API has: spawn (with an `ObjectDesc`), despawn, insert, remove, parent, name, enabled, plus `custom` for anything else. `insert` registers a new component type, like `World::insert`. |
 
+## Systems and the schedule (E4)
+
+A **system** is an ordinary function whose parameters say what it needs; a **schedule** runs systems in stages, with the
+systems that cannot interfere running at the same time. The crate now also depends on `threading`.
+
+```rust
+fn movement(mut movers: Query<(&mut Position, &Velocity)>, frame: Frame) {
+    for (position, velocity) in movers.iter_mut() {
+        position.x += velocity.dx * frame.delta_seconds;
+    }
+}
+
+world.schedule_mut().add_stage("update")?;
+world.schedule_mut().add_system("update", movement)?;
+world.update(&frame)?;            // Scene::update runs the schedule
+```
+
+| Item | Purpose |
+|:-----|:--------|
+| `Query<'w, D, F>` | A system parameter: the entities one query visits, taken apart from the world for this run. `iter()` (read-only data), `iter_mut()`, `&query` / `&mut query` in a `for`, `len`, `is_empty`; it can be walked any number of times. Same data and filters as `World::query`, same order of visits. |
+| `SystemCommands<'w>` | A system parameter: this system's own `Commands` queue (it derefs to `Commands`). Once per system. |
+| `Frame` | A system parameter: the `FrameContext` that `Scene::update` was given (it derefs to it). |
+| `SystemParam`, `SystemParams`, `SystemParamFunction`, `IntoSystem` | The machinery behind "a function of up to eight parameters is a system" (sealed; closures work too if their parameter types are written out). `IntoSystem::into_system` refuses a function whose queries conflict. |
+| `System`, `SystemError` | A function with the state of its parameters, with a name (`named`). `SystemError`: a query that accesses a type twice with a write (`Query`), two queries of the system that conflict (`ConflictingParams`), a parameter that can only be there once is there twice (`DuplicateParam`). Two queries of one system may use the same type only if both read it or if no entity can be in both. |
+| `Schedule` | Stages and their systems. `add_stage`, `add_system(stage, f)`, `add_named_system`, `stage_names`, `system_count`, `waves(stage)`, and `run(&mut World, &FrameContext, Option<&ThreadPool>) -> ScheduleReport`. |
+| `ScheduleReport`, `StageReport`, `SystemCommandError` | What a run did: for each stage its number of systems and waves; the commands that failed, with the name of the system whose queue they were in. `#[must_use]`. |
+| `ScheduleError` | `UnknownStage`, `DuplicateStage`, and the `SystemError` of a function that cannot be a system. |
+| `World::schedule`, `schedule_mut`, `set_thread_pool(Option<Arc<ThreadPool>>)`, `last_schedule_report` | The world owns a schedule and optionally the pool it runs on. `Scene::update` runs the schedule once (the schedule is taken out of the world while it runs, so a system cannot add systems). |
+| `ColumnNeed`, `ColumnSet` | What a scheduler hands out: the columns of one archetype that a query needs, unique for what it changes, shared for what it reads. |
+
+**What a schedule promises.**
+
+* Stages run one after the other in the order they were added. At the end of a stage the command queues of its systems
+  are applied, one after the other **in the order the systems were added to the stage**; that is where spawned entities
+  appear and despawned ones go. The next stage sees the result.
+* Inside a stage the result is the one you get from running the systems one after the other in the order they were
+  added (commands aside). Systems whose queries conflict keep that order; systems that do not may run at the same time.
+  Running with a pool, on a pool without threads, or without a pool gives the same world.
+* A failed command is reported in the `ScheduleReport` and the rest still run (see E3).
+
+**How it runs in parallel, in safe code.** The systems of a stage are sorted into *waves*: a system goes into the wave
+after the last earlier system it conflicts with (`Access::is_compatible` of any query of one against any query of the
+other), so the systems of one wave are pairwise compatible. Before a wave runs, the world's columns are taken apart: the
+archetypes are separate objects, and so is every column of an archetype, so a column that one system changes is lent to
+that system alone, and a column that several systems only read is lent to all of them as a shared reference. Each system
+then runs as a job of `ThreadPool::scope` holding only its own columns (a wave with one system runs on the calling
+thread), and the next wave is prepared when the jobs are done. A `Query` walks the sets it was given with ordinary slice
+iterators, so no part of this needs `unsafe`.
+
+### Decisions of E4
+
+| # | Decision |
+|:--|:---------|
+| D15 | Parallelism in safe code by taking the world's columns apart for each wave, with a barrier between waves. The price is that a wave waits for its slowest system; a finer scheduler would need `unsafe` (a shared view of the world) and is a matter for the benchmarks of E9. |
+| D16 | The meaning of a stage is "systems in the order they were added", and the scheduler may only reorder what cannot be told apart. There is no explicit `before`/`after` ordering, no run conditions and no system sets yet; ordering between conflicting systems is the order of adding, between stages the order of the stages. |
+| D17 | A system is a function of one to eight `SystemParam`s (the trick of `for<'a> &'a mut F: FnMut(P..) + FnMut(P::Item<'_>..)`); the access of each `Query` is known from its types, so conflicts are found when a system is added, not when it runs. |
+| D18 | `Scene::update` runs the world's schedule, so the editor can update an ECS project through `dyn Scene`. The pool is optional: `set_thread_pool(Some(Arc<ThreadPool>))`. A schedule can also be run on its own with `Schedule::run`. |
+| D19 | Every system has its own command queue; the queues are applied at the end of the stage in the order of the systems, so the result of the commands does not depend on which thread ran what. |
+| D20 | Not in E4: `Query::get(entity)` (a system's view has no entity locations), resources and events as parameters (E5), exclusive systems that take `&mut World`, change detection (E8). |
+
 ## Not yet
 
-Systems and the scheduler on `threading` (E4), resources and events (E5),
+Resources and events (E5),
 hierarchy and transforms as part of the storage (E6), a faster scene save/load path (E7), change detection (E8),
 benchmarks, Miri runs and the FFI decision (E9).
 
@@ -180,4 +240,16 @@ cargo test -p ecs
   queues filled on other threads, the order of the announced events, and a randomised test that does the same operations
   directly on one world and as commands (applied in chunks) on another and requires equal worlds, the same entity
   ids, the same order of a query, and the same number of failures.
+* `tests/systems.rs` covers a system running on every `Scene::update`, the waves a schedule makes (including writers
+  that no entity can share, and a system whose two queries meet the other system's two queries crosswise), the
+  refusal of systems that conflict with themselves, two systems that really run at the same time (they wait for
+  each other, so a sequential run would time out), systems that only read one column sharing it, commands applied at
+  the end of a stage in the order of the systems, failed commands named after their system, closures as systems,
+  walking a query again, queries that match nothing, a pool without threads, the world's own schedule and pool, and
+  a randomised test: random sets of systems from a menu of seven, run for several frames on three copies of a random
+  world, by hand with `query_mut`, by a schedule without a pool and by a schedule on a pool of four threads, which
+  must give equal scene data. The tests ran 40 times in a row without a failure to look for timing problems.
+* Deliberate bugs in the scheduler (conflicts ignored when sorting into waves, a conflicting system in the same wave,
+  queues applied in reverse, compatibility decided by `any` instead of `all`, read-only columns lent as unique) were
+  each caught by the tests, then removed.
 * Unit tests cover the columns, the registry and the entity id.

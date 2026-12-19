@@ -1,6 +1,6 @@
 [package]
 name = "ecs"
-description = "Coreverse's entity-component-system world (milestones E1-E3: archetype storage, entities, the component registry, the object-system `Scene` implementation, queries with filters and access sets, and deferred commands); systems and scheduling follow in later milestones; no unsafe code"
+description = "Coreverse's entity-component-system world (milestones E1-E4: archetype storage, entities, the component registry, the object-system `Scene` implementation, queries with filters and access sets, deferred commands, and systems with a schedule that runs non-conflicting systems in parallel on a threading pool); resources, events and change detection follow in later milestones; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ event = { path = "../event" }
 object-system = { path = "../object-system" }
 reflection = { path = "../reflection" }
 thiserror.workspace = true
+threading = { path = "../threading" }
 
 [dev-dependencies]
 math = { path = "../math" }

@@ -47,7 +47,7 @@ impl ArchetypeView<'_> {
     }
 }
 
-enum ColumnRef<'w> {
+pub(crate) enum ColumnRef<'w> {
     Shared(&'w dyn Column),
     Unique(&'w mut dyn Column),
     Taken,
@@ -56,12 +56,74 @@ enum ColumnRef<'w> {
 /// The columns of one archetype, taken apart for one query: each can be taken once as unique, or any number of
 /// times as shared.
 pub struct ColumnSet<'w> {
-    components: &'w [ComponentId],
-    columns: Vec<ColumnRef<'w>>,
-    entities: &'w [Entity],
+    pub(crate) components: &'w [ComponentId],
+    pub(crate) columns: Vec<ColumnRef<'w>>,
+    pub(crate) entities: &'w [Entity],
+}
+
+/// One column a query is going to take from an archetype, and whether it changes it. A scheduler uses these to
+/// give each of several systems exactly the columns it needs, and nothing it shares with a conflicting one.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ColumnNeed {
+    pub(crate) component: ComponentId,
+    pub(crate) write: bool,
+}
+
+impl ColumnNeed {
+    /// The component type needed.
+    #[must_use]
+    pub fn component(&self) -> ComponentId {
+        self.component
+    }
+
+    /// Whether the query changes it.
+    #[must_use]
+    pub fn is_write(&self) -> bool {
+        self.write
+    }
 }
 
 impl<'w> ColumnSet<'w> {
+    /// The same columns for a shorter time: each unique column is lent, so the set can be walked again.
+    pub(crate) fn reborrow<'a>(&'a mut self) -> ColumnSet<'a>
+    where
+        'w: 'a,
+    {
+        ColumnSet {
+            components: self.components,
+            columns: self
+                .columns
+                .iter_mut()
+                .map(|column| match column {
+                    ColumnRef::Shared(column) => ColumnRef::Shared(*column),
+                    ColumnRef::Unique(column) => ColumnRef::Unique(&mut **column),
+                    ColumnRef::Taken => ColumnRef::Taken,
+                })
+                .collect(),
+            entities: self.entities,
+        }
+    }
+
+    /// The same columns for a shorter time, all as shared: for walking a set that only reads.
+    pub(crate) fn reborrow_shared<'a>(&'a self) -> ColumnSet<'a>
+    where
+        'w: 'a,
+    {
+        ColumnSet {
+            components: self.components,
+            columns: self
+                .columns
+                .iter()
+                .map(|column| match column {
+                    ColumnRef::Shared(column) => ColumnRef::Shared(*column),
+                    ColumnRef::Unique(column) => ColumnRef::Shared(&**column),
+                    ColumnRef::Taken => ColumnRef::Taken,
+                })
+                .collect(),
+            entities: self.entities,
+        }
+    }
+
     pub(crate) fn shared(archetype: &'w Archetype) -> Self {
         Self {
             components: &archetype.components,
@@ -156,7 +218,7 @@ pub trait QueryData: sealed::SealedData {
     /// Walks the rows of one archetype.
     type Iter<'w>: Iterator<Item = Self::Item<'w>>;
     /// The component ids this data needs, resolved in one world.
-    type State;
+    type State: Clone + Send + 'static;
 
     /// Resolves the component types in a world.
     fn prepare(prepare: &Prepare<'_>) -> Self::State;
@@ -166,6 +228,8 @@ pub trait QueryData: sealed::SealedData {
     fn iter<'w>(state: &Self::State, columns: &mut ColumnSet<'w>) -> Self::Iter<'w>;
     /// Records what the data touches.
     fn access(access: &mut RawAccess);
+    /// Lists the columns [`iter`](Self::iter) takes from an archetype that has them.
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>);
 }
 
 /// A [`QueryData`] that only reads, so a query of it needs only a shared borrow of the world.
@@ -176,7 +240,7 @@ pub trait ReadOnlyQueryData: QueryData {}
 /// elsewhere.
 pub trait QueryFilter: sealed::SealedFilter {
     /// The component ids this filter needs, resolved in one world.
-    type State;
+    type State: Clone + Send + 'static;
 
     /// Resolves the component types in a world.
     fn prepare(prepare: &Prepare<'_>) -> Self::State;
@@ -248,6 +312,7 @@ impl QueryData for Entity {
         columns.entities.iter().copied()
     }
     fn access(_: &mut RawAccess) {}
+    fn columns((): &(), _: &mut Vec<ColumnNeed>) {}
 }
 impl ReadOnlyQueryData for Entity {}
 
@@ -270,6 +335,9 @@ impl<T: Component> QueryData for &T {
     fn access(access: &mut RawAccess) {
         access.read::<T>(true);
     }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, false);
+    }
 }
 impl<T: Component> ReadOnlyQueryData for &T {}
 
@@ -291,6 +359,15 @@ impl<T: Component> QueryData for &mut T {
     }
     fn access(access: &mut RawAccess) {
         access.write::<T>(true);
+    }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, true);
+    }
+}
+
+fn push_need(needs: &mut Vec<ColumnNeed>, component: Option<ComponentId>, write: bool) {
+    if let Some(component) = component {
+        needs.push(ColumnNeed { component, write });
     }
 }
 
@@ -349,6 +426,9 @@ impl<T: Component> QueryData for Option<&T> {
     fn access(access: &mut RawAccess) {
         access.read::<T>(false);
     }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, false);
+    }
 }
 impl<T: Component> ReadOnlyQueryData for Option<&T> {}
 
@@ -370,6 +450,9 @@ impl<T: Component> QueryData for Option<&mut T> {
     }
     fn access(access: &mut RawAccess) {
         access.write::<T>(false);
+    }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, true);
     }
 }
 
@@ -416,6 +499,11 @@ macro_rules! tuple_queries {
             fn access(access: &mut RawAccess) {
                 $($t::access(access);)+
             }
+
+            fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+                let ($($v,)+) = state;
+                $($t::columns($v, needs);)+
+            }
         }
 
         impl<$($t: ReadOnlyQueryData),+> ReadOnlyQueryData for ($($t,)+) {}
@@ -455,6 +543,8 @@ tuple_queries! {
 enum Source<'w> {
     Shared(slice::Iter<'w, Archetype>),
     Unique(slice::IterMut<'w, Archetype>),
+    /// Column sets that were chosen beforehand (the ones a scheduler gave a system); no matching is needed.
+    Sets(std::vec::IntoIter<ColumnSet<'w>>),
 }
 
 /// The visits of one query: an iterator over what [`QueryData`] `D` hands out for every entity that has the
@@ -488,6 +578,16 @@ impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
         }
     }
 
+    /// A walk over column sets that were chosen beforehand, with the resolved state of the query.
+    pub(crate) fn from_sets(sets: Vec<ColumnSet<'w>>, data: D::State, filter: F::State) -> Self {
+        Self {
+            source: Source::Sets(sets.into_iter()),
+            data,
+            filter,
+            current: None,
+        }
+    }
+
     /// The columns of the next archetype this query visits.
     fn next_columns(&mut self) -> Option<ColumnSet<'w>> {
         loop {
@@ -512,6 +612,7 @@ impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
                         return Some(ColumnSet::unique(archetype));
                     }
                 }
+                Source::Sets(sets) => return sets.next(),
             }
         }
     }

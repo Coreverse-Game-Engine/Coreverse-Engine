@@ -1,6 +1,7 @@
 //! The world: entities, their components, and the structure around them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use event::EventBus;
 use object_system::events::{
@@ -9,6 +10,7 @@ use object_system::events::{
 };
 use object_system::{Component, ObjectDesc, ObjectUuid, SceneError, SceneResult};
 use reflection::{Reflect, TypeKey};
+use threading::ThreadPool;
 
 use crate::access::{Access, QueryError};
 use crate::archetype::{ArchetypeId, Archetypes, EMPTY};
@@ -18,6 +20,7 @@ use crate::entity::Entity;
 use crate::query::{
     ArchetypeView, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter, ReadOnlyQueryData,
 };
+use crate::schedule::{Schedule, ScheduleReport};
 
 /// What the world keeps about one entity besides its components.
 ///
@@ -50,8 +53,8 @@ struct Slot {
 ///   [`ComponentRegistrar`](object_system::ComponentRegistrar), so the editor and the scene files can use it
 ///   without knowing it is an ECS.
 ///
-/// Queries, deferred commands, systems and scheduling follow in later milestones, and `Scene::update` does
-/// nothing until the systems exist.
+/// Queries ([`query`](Self::query)), deferred commands ([`Commands`](crate::Commands)) and systems (a
+/// [`Schedule`] the world owns, run by `Scene::update`) are described on their own types.
 ///
 /// # Registering component types
 ///
@@ -74,6 +77,9 @@ pub struct World {
     pub(crate) archetypes: Archetypes,
     pub(crate) bus: Option<EventBus>,
     live: usize,
+    schedule: Schedule,
+    pool: Option<Arc<ThreadPool>>,
+    last_report: Option<ScheduleReport>,
 }
 
 impl World {
@@ -89,7 +95,44 @@ impl World {
             archetypes: Archetypes::new(),
             bus: None,
             live: 0,
+            schedule: Schedule::new(),
+            pool: None,
+            last_report: None,
         }
+    }
+
+    /// The schedule of systems this world runs on every [`Scene::update`](object_system::Scene::update).
+    #[must_use]
+    pub fn schedule(&self) -> &Schedule {
+        &self.schedule
+    }
+
+    /// The schedule, for adding stages and systems.
+    pub fn schedule_mut(&mut self) -> &mut Schedule {
+        &mut self.schedule
+    }
+
+    /// Sets the thread pool that [`Scene::update`](object_system::Scene::update) runs the systems of a wave on;
+    /// without one they run on the calling thread. The world is the same either way.
+    pub fn set_thread_pool(&mut self, pool: Option<Arc<ThreadPool>>) {
+        self.pool = pool;
+    }
+
+    /// What the last [`Scene::update`](object_system::Scene::update) did (the stages it ran and the commands that
+    /// failed); `None` before the first update.
+    #[must_use]
+    pub fn last_schedule_report(&self) -> Option<&ScheduleReport> {
+        self.last_report.as_ref()
+    }
+
+    /// Runs the world's schedule once. The schedule is taken out of the world while it runs, so systems cannot
+    /// add systems to it.
+    pub(crate) fn run_schedule(&mut self, frame: &object_system::FrameContext) {
+        let mut schedule = std::mem::take(&mut self.schedule);
+        let pool = self.pool.clone();
+        let report = schedule.run(self, frame, pool.as_deref());
+        self.schedule = schedule;
+        self.last_report = Some(report);
     }
 
     /// The number of entities.

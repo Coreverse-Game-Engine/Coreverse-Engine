@@ -137,8 +137,11 @@ impl Scene for World {
         self.remove_by_key(object.into(), component)
     }
 
-    /// Does nothing yet: a world has no systems until milestone E4.
-    fn update(&mut self, _context: &FrameContext) -> SceneResult<()> {
+    /// Runs the world's [`Schedule`](crate::Schedule): its stages in order, with the systems that cannot interfere
+    /// at the same time if a thread pool was set. Commands that failed are in
+    /// [`World::last_schedule_report`].
+    fn update(&mut self, context: &FrameContext) -> SceneResult<()> {
+        self.run_schedule(context);
         Ok(())
     }
 }
