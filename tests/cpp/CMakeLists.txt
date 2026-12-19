@@ -90,6 +90,20 @@ target_link_libraries(cv_ffi_project_test PRIVATE cv-ffi::cv-ffi compiler_warnin
 add_test(NAME cv_ffi_project_test COMMAND cv_ffi_project_test)
 set_tests_properties(cv_ffi_project_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 
+# Editor milestone E3 proof: editor::ProjectService and editor::RecentProjectsModel against the real project system:
+# project events as Qt signals in order, state current when a signal is emitted, a failed call signals nothing, an event
+# from another thread delivered on the service's thread, and the recent projects as a model. QtCore only (a
+# QCoreApplication: no display, no GPU); the list of recent projects is in memory or in a file under the temporary
+# directory.
+if(TARGET editor_project)
+    find_package(Qt6 REQUIRED COMPONENTS Core)
+    add_executable(editor_project_service_test editor_project_service_test.cpp)
+    target_link_libraries(editor_project_service_test PRIVATE editor_project compiler_warnings Qt6::Core)
+
+    add_test(NAME editor_project_service_test COMMAND editor_project_service_test)
+    set_tests_properties(editor_project_service_test PROPERTIES LABELS "editor" TIMEOUT 60)
+endif()
+
 # Memory (M5) proof: cv-ffi's memory wrappers -- the per-tag counters,
 # TrackedAllocation, the TrackingResource (std::pmr) allocation hook, budgets,
 # the text report and the leak/budget report as log diagnostics -- against the

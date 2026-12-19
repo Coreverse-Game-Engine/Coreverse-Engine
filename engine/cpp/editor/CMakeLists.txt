@@ -32,6 +32,27 @@ if(NOT TARGET cv-ffi::cv-ffi)
     message(FATAL_ERROR "The editor talks to the VFS/logger through cv-ffi, which BUILD_EDITOR should have already added (see the root CMakeLists.txt).")
 endif()
 
+# Editor milestone E3: the editor's door to the project system - ProjectService (the project manager, the open
+# project's state, the project events as Qt signals) and RecentProjectsModel (the list of recent projects) - is a
+# library of its own: it needs QtCore and cv-ffi only, so its test (tests/cpp/editor_project_service_test) runs
+# without a display or a GPU.
+add_library(editor_project STATIC
+        src/project/ProjectService.cpp
+        src/project/ProjectService.hpp
+        src/project/RecentProjectsModel.cpp
+        src/project/RecentProjectsModel.hpp
+)
+set_target_properties(editor_project PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(editor_project PUBLIC src)
+target_compile_features(editor_project PUBLIC cxx_std_23)
+target_link_libraries(editor_project
+        PUBLIC
+        cv-ffi::cv-ffi
+        Qt6::Core
+        PRIVATE
+        compiler_warnings
+)
+
 set(EDITOR_SOURCES
         src/main.cpp
         src/EditorWindow.cpp
@@ -83,6 +104,7 @@ target_compile_features(editor PUBLIC cxx_std_23)
 target_link_libraries(editor
         PRIVATE
         compiler_warnings
+        editor_project
         renderer::renderer
         renderer::vfs
         cv-ffi::cv-ffi

@@ -41,6 +41,42 @@ A project that cannot be opened ends the process before any window opens, with t
 | 66 | no such path, not a project (`CV-PROJ-LOCATE-0001`), the files cannot be read, or the VFS cannot start |
 | 70 | the project system itself failed |
 
+### The project service
+
+The editor does not call `cv_ffi::project` from its widgets: `editor::ProjectService` (`engine/cpp/editor/src/project/`, the
+static library `editor_project`, which needs QtCore and `cv-ffi` only) is its one door to the project system.
+
+* **It owns the project manager.** `initialize(RecentsSetup)` creates it (standard list shared with the launcher, memory only, or
+  a file; an unreadable *standard* list is not an error: the service goes on with a list in memory and `recentsWarning()` says
+  why), `shutdown()` or the destructor closes the open project and drops it. There is one `ProjectService` per process, like the
+  manager and the VFS.
+* **Project events become Qt signals.** `projectCreated`, `projectOpened`, `projectClosed`, `manifestSaved`, `settingsSaved`,
+  `userSettingsSaved`, `buildConfigSaved(id, platform)` and `recentProjectsChanged` are emitted for the events the project
+  system publishes, in its order (a create over an open project signals `projectClosed`, `projectCreated`, `projectOpened`,
+  `recentProjectsChanged`). A call that fails publishes nothing, so it signals nothing. The operations (`open`, `create`, `close`,
+  `saveManifest`, `saveSettings`, `saveBuildConfig`, `forgetRecent`, ...) return the wrapper's `Result` (use
+  `editor::ErrorText()` for "CV-PROJ-...: message"); they do not signal their own success, the event does.
+* **State is current when a signal fires.** `info()`, `isOpen()` and `warnings()` follow the events and are updated *before*
+  the signal is emitted: a `projectOpened` slot sees the new `info()`, a `projectClosed` slot sees none, a `manifestSaved` slot
+  sees the new description.
+* **Threads.** Use the service on its own (the GUI) thread. An event caused by a call on another thread is queued to the
+  service's thread, so signals are always emitted there.
+* **`recentProjects()`** is a `RecentProjectsModel` (a `QAbstractListModel`, newest first) that follows
+  `recentProjectsChanged`: `Qt::DisplayRole` is the name, `ToolTipRole` the folder, and `IdRole`, `NameRole`, `PathRole`,
+  `LastOpenedRole` (a `QDateTime`) and `ExistsRole` (is the folder still there) give the rest, with role names for views. A refresh
+  that changes nothing does not reset the model. A folder can vanish without an event, so call `refreshRecents()` before the list
+  is shown.
+
+`main()` now opens the `--project` through the service, so what the editor does at start-up is the same code the menus and
+dialogs will use.
+
+Test: `editor_project_service_test` (label `editor`, QtCore only: no display, no GPU) uses the real project system: the model on
+its own (roles, reset only on a change, rows past the end), `initialize` (an unreadable list file is an error, a second call fails),
+the lifecycle (create, a failed open and create signal nothing, close, open, manifest, project and user settings, effective
+settings refused, build configurations with their platform), an event from another thread (queued, then delivered on the service's
+thread), the recent list (a deleted folder noticed by `refreshRecents`, prune, forget, `shutdown`), and a list kept in a file that
+a new service loads.
+
 There is no project browser or "open" dialog yet: the project is chosen on the command line and stays open until the editor
 exits (the project manager and the VFS are process-wide; to work on another project, start the editor again).
 

@@ -12,7 +12,8 @@
 // renders N frames, resizes the window on the way, and exits (see
 // EditorWindow::enableSmokeTest()).
 //
-// Editor milestone E2: `--project` goes through the project system (cv_ffi::project): the manifest is read and
+// Editor milestone E2: `--project` goes through the project system (cv_ffi::project, since E3 by way of
+// editor::ProjectService): the manifest is read and
 // checked, the engine version compared, the layout inspected, the project is recorded in the list of recent
 // projects, and only then is the VFS started *for that project* (cv_ffi::project::StartVfs). A project that
 // cannot be opened ends the process with the stable CV-PROJ-* code in the message and an exit code that says what
@@ -30,6 +31,7 @@
 #include "EditorWindow.hpp"
 #include "cv-ffi/Project.hpp"
 #include "cv-ffi/Vfs.hpp"
+#include "project/ProjectService.hpp"
 #include "renderer/Diagnostics.hpp"
 
 namespace {
@@ -60,30 +62,6 @@ int ExitCodeFor(cv_ffi::project::ErrorKind kind) noexcept
             return exit_code::kSoftware;
     }
 }
-
-/// Shuts the project manager down on every way out of main() (the open project is closed, its Closed event
-/// delivered). The VFS keeps running: it lives for the process.
-class ProjectManagerGuard
-{
-public:
-    ProjectManagerGuard() = default;
-    ProjectManagerGuard(const ProjectManagerGuard&) = delete;
-    ProjectManagerGuard& operator=(const ProjectManagerGuard&) = delete;
-    ~ProjectManagerGuard()
-    {
-        if (m_active) {
-            cv_ffi::project::Shutdown();
-        }
-    }
-
-    void Activate() noexcept
-    {
-        m_active = true;
-    }
-
-private:
-    bool m_active = false;
-};
 
 } // namespace
 
@@ -180,12 +158,12 @@ int main(int argc, char** argv)
     }
 
     // The project is opened here, before the first window exists, and stays open until the process ends. The
-    // project manager and the VFS are both process-wide (the VFS can be started once), so switching projects
-    // means starting the editor again.
-    ProjectManagerGuard projectManager;
+    // ProjectService owns the project manager (it is shut down, and the project closed, when the service goes out of
+    // scope at the end of main()). The project manager and the VFS are both process-wide (the VFS can be started
+    // once), so switching projects means starting the editor again.
+    editor::ProjectService projectService;
     std::optional<cv_ffi::project::Info> project;
     if (parser.isSet(projectOption)) {
-        namespace proj = cv_ffi::project;
         const QString projectPath = parser.value(projectOption);
         if (!QFileInfo::exists(projectPath)) {
             // Say so plainly instead of the project system's "no .coreproject file here".
@@ -194,56 +172,51 @@ int main(int argc, char** argv)
         }
 
         // The list of recent projects: a file of the user's choosing, memory only, or the standard list.
-        std::optional<std::string> recentsFile;
+        editor::ProjectService::RecentsSetup recents;
         if (parser.isSet(recentsFileOption)) {
-            recentsFile = parser.value(recentsFileOption).toStdString();
+            recents.mode = editor::ProjectService::RecentsMode::File;
+            recents.file = parser.value(recentsFileOption);
+        } else if (parser.isSet(noRecentsOption)) {
+            recents.mode = editor::ProjectService::RecentsMode::MemoryOnly;
         }
-        auto initialized = proj::Init(recentsFile, !parser.isSet(noRecentsOption));
-        if (!initialized && !recentsFile && !parser.isSet(noRecentsOption)) {
-            // The standard list is unreadable (broken, or written by a newer engine). Opening a project does not
-            // depend on it: say so and go on with a list kept in memory.
-            qWarning().noquote() << "the list of recent projects is unusable and is not kept this time -"
-                                 << QString::fromStdString(initialized.error().ToString());
-            initialized = proj::Init(std::nullopt, false);
-        }
-        if (!initialized) {
-            qCritical().noquote() << "cannot start the project system -"
-                                  << QString::fromStdString(initialized.error().ToString());
+        if (const auto initialized = projectService.initialize(recents); !initialized) {
+            qCritical().noquote() << "cannot start the project system -" << editor::ErrorText(initialized.error());
             return exit_code::kSoftware;
         }
-        projectManager.Activate();
+        if (!projectService.recentsWarning().isEmpty()) {
+            // The standard list is unreadable (broken, or written by a newer engine). Opening a project does not
+            // depend on it: the service went on with a list kept in memory.
+            qWarning().noquote() << "the list of recent projects is unusable and is not kept this time -"
+                                 << projectService.recentsWarning();
+        }
 
-        if (auto opened = proj::Open(projectPath.toStdString()); !opened) {
+        if (const auto opened = projectService.open(projectPath); !opened) {
             qCritical().noquote() << "cannot open the project" << projectPath << "-"
-                                  << QString::fromStdString(opened.error().ToString());
+                                  << editor::ErrorText(opened.error());
             return ExitCodeFor(opened.error().kind);
         }
-        if (auto info = proj::GetInfo(); info) {
-            project = std::move(*info);
-        } else {
-            qCritical().noquote() << "cannot read the project's information -"
-                                  << QString::fromStdString(info.error().ToString());
+        if (!projectService.info()) {
+            qCritical() << "cannot read the project's information";
             return exit_code::kSoftware;
         }
-        if (auto warnings = proj::Warnings(); warnings) {
-            for (const std::string& warning : *warnings) {
-                qWarning().noquote() << "project:" << QString::fromStdString(warning);
-            }
+        project = projectService.info();
+        for (const QString& warning : projectService.warnings()) {
+            qWarning().noquote() << "project:" << warning;
         }
         if (project->engineOlder) {
             qWarning().noquote() << "project:" << QString::fromStdString(project->name)
                                  << "was made for an older engine version ("
                                  << QString::fromStdString(project->engineVersion) << ")";
         }
-        if (const auto recents = proj::RecentsErrorMessage(); recents) {
+        if (const auto recentsError = cv_ffi::project::RecentsErrorMessage(); recentsError) {
             qWarning().noquote() << "project: the list of recent projects could not be saved -"
-                                 << QString::fromStdString(*recents);
+                                 << QString::fromStdString(*recentsError);
         }
 
         // Through the project system, so the process remembers which project it serves.
-        if (auto started = proj::StartVfs(cv_ffi::vfs::Mode::Development); !started) {
+        if (const auto started = projectService.startVfs(); !started) {
             qCritical().noquote() << "cannot start the virtual file system for the project -"
-                                  << QString::fromStdString(started.error().ToString());
+                                  << editor::ErrorText(started.error());
             return ExitCodeFor(started.error().kind);
         }
     }
