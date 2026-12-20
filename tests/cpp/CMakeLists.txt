@@ -550,6 +550,17 @@ if(BUILD_RENDERER)
         cv_add_editor_run_test(editor_welcome_smoke
                 EXIT 0 OUTPUT "welcome smoke: all checks passed"
                 ARGS --smoke-welcome)
+        # Editor milestone E5 proof: the project shell (ShellSmokeTest.cpp) on a project in a temporary folder with the VFS
+        # started: the File and View menus, the Project dock listing the project's folders through the VFS one level at a
+        # time, the status bar, Open Recent, and every way to another project filling in the restart request (never switching
+        # in place) - including New Project, where the project manager has moved on and the panel must not. Needs a Qt
+        # platform, no GPU. It starts the VFS, so it is a process of its own.
+        cv_add_editor_run_test(editor_shell_smoke
+                EXIT 0 OUTPUT "shell smoke: all checks passed"
+                ARGS --smoke-shell)
+        cv_add_editor_run_test(editor_open_option_conflict
+                EXIT 64 OUTPUT "--open cannot be combined"
+                ARGS --open ${CV_E2_DIR}/empty --smoke-frames 5)
         cv_add_editor_run_test(editor_welcome_smoke_options_conflict
                 EXIT 64 OUTPUT "cannot be combined"
                 ARGS --smoke-welcome --no-welcome)

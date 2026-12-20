@@ -12,6 +12,11 @@
 // renders N frames, resizes the window on the way, and exits (see
 // EditorWindow::enableSmokeTest()).
 //
+// Editor milestone E5: the window gets a File menu (New Project, Open Folder, Open Project File, Open Recent, Close
+// Project, Exit), a View menu, a Project dock and a status bar entry (ui/ProjectShell). The VFS serves one project for
+// the life of the process, so every way to another project restarts the editor: the shell asks, and once the window and
+// the project are torn down, main() starts a new editor with `--open <path>` (or with no project for Close Project).
+//
 // Editor milestone E4: started without `--project` (and not as a smoke test) the editor shows the welcome screen first
 // (ui/WelcomeDialog): the recent projects, New Project, Open Folder, Open Project File. The project that is picked
 // there goes through the same steps below as one named on the command line.
@@ -28,16 +33,19 @@
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QFileInfo>
+#include <QProcess>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "EditorWindow.hpp"
+#include "ShellSmokeTest.hpp"
 #include "WelcomeSmokeTest.hpp"
 #include "cv-ffi/Project.hpp"
 #include "cv-ffi/Vfs.hpp"
 #include "project/ProjectService.hpp"
 #include "renderer/Diagnostics.hpp"
+#include "ui/ProjectShell.hpp"
 #include "ui/WelcomeDialog.hpp"
 
 namespace {
@@ -115,10 +123,20 @@ int main(int argc, char** argv)
         QStringLiteral("file")
     );
     parser.addOption(recentsFileOption);
+    const QCommandLineOption openOption(
+        QStringLiteral("open"),
+        QStringLiteral(
+            "Like --project, but a project that cannot be opened is shown in the welcome screen with the reason "
+            "instead of ending the editor. The editor starts itself with this when you switch projects."
+        ),
+        QStringLiteral("dir")
+    );
+    parser.addOption(openOption);
     const QCommandLineOption noWelcomeOption(
         QStringLiteral("no-welcome"),
         QStringLiteral(
-            "Without --project: do not show the welcome screen, open the editor with no project (the built-in scene)."
+            "Without --project or --open: do not show the welcome screen, open the editor with no project (the "
+            "built-in scene)."
         )
     );
     parser.addOption(noWelcomeOption);
@@ -130,6 +148,14 @@ int main(int argc, char** argv)
         )
     );
     parser.addOption(smokeWelcomeOption);
+    const QCommandLineOption smokeShellOption(
+        QStringLiteral("smoke-shell"),
+        QStringLiteral(
+            "Run the automated test of the project shell - File menu, Project dock, status bar and switching "
+            "projects - on a project in a temporary folder, then exit: 0 if every check passed. For automated tests."
+        )
+    );
+    parser.addOption(smokeShellOption);
     const QCommandLineOption noRecentsOption(
         QStringLiteral("no-recents"),
         QStringLiteral(
@@ -168,24 +194,37 @@ int main(int argc, char** argv)
         return 64; // EX_USAGE
     }
 
-    if (parser.isSet(smokeWelcomeOption)) {
+    if (parser.isSet(smokeWelcomeOption) || parser.isSet(smokeShellOption)) {
         for (const QCommandLineOption* other :
-             {&smokeOption, &projectOption, &recentsFileOption, &noRecentsOption, &noWelcomeOption}) {
+             {&smokeOption,
+              &projectOption,
+              &openOption,
+              &recentsFileOption,
+              &noRecentsOption,
+              &noWelcomeOption,
+              parser.isSet(smokeWelcomeOption) ? &smokeShellOption : &smokeWelcomeOption}) {
             if (parser.isSet(*other)) {
-                qCritical() << "--smoke-welcome cannot be combined with other options";
+                qCritical() << "--smoke-welcome and --smoke-shell cannot be combined with other options";
                 return exit_code::kUsage;
             }
         }
-        return editor::RunWelcomeSmokeTest();
+        return parser.isSet(smokeWelcomeOption) ? editor::RunWelcomeSmokeTest() : editor::RunShellSmokeTest();
+    }
+
+    if (parser.isSet(openOption) &&
+        (parser.isSet(projectOption) || smokeFrames != 0 || parser.isSet(noWelcomeOption))) {
+        qCritical() << "--open cannot be combined with --project, --smoke-frames or --no-welcome";
+        return exit_code::kUsage;
     }
 
     // The welcome screen is for a person: not for a smoke test, not when the editor is told to start bare.
-    const bool showWelcome = !parser.isSet(projectOption) && smokeFrames == 0 && !parser.isSet(noWelcomeOption);
+    const bool showWelcome =
+        !parser.isSet(projectOption) && !parser.isSet(openOption) && smokeFrames == 0 && !parser.isSet(noWelcomeOption);
 
     if ((parser.isSet(recentsFileOption) || parser.isSet(noRecentsOption)) && !parser.isSet(projectOption) &&
-        !showWelcome) {
-        qCritical() << "--recents-file and --no-recents need a project to open: use --project, or start the editor "
-                       "without --smoke-frames and --no-welcome to get the welcome screen";
+        !parser.isSet(openOption) && !showWelcome) {
+        qCritical() << "--recents-file and --no-recents need a project to open: use --project or --open, or start the "
+                       "editor without --smoke-frames and --no-welcome to get the welcome screen";
         return exit_code::kUsage;
     }
     if (parser.isSet(noWelcomeOption) && parser.isSet(projectOption)) {
@@ -214,7 +253,7 @@ int main(int argc, char** argv)
         recents.mode = editor::ProjectService::RecentsMode::MemoryOnly;
     }
 
-    if (parser.isSet(projectOption) || showWelcome) {
+    if (parser.isSet(projectOption) || parser.isSet(openOption) || showWelcome) {
         if (const auto initialized = projectService.initialize(recents); !initialized) {
             qCritical().noquote() << "cannot start the project system -" << editor::ErrorText(initialized.error());
             return exit_code::kSoftware;
@@ -239,10 +278,20 @@ int main(int argc, char** argv)
                                   << editor::ErrorText(opened.error());
             return ExitCodeFor(opened.error().kind);
         }
-    } else if (showWelcome) {
-        // The person picks (or creates) the project; closing the screen any other way ends the editor.
+    } else if (parser.isSet(openOption) || showWelcome) {
+        // The person picks (or creates) the project; closing the screen any other way ends the editor. With --open the
+        // project that was asked for is tried first: if it opens clean the screen is not shown at all, and if it does
+        // not the screen shows why (or the warnings) and the list.
         editor::WelcomeDialog welcome(projectService);
-        if (welcome.exec() != QDialog::Accepted || !projectService.isOpen()) {
+        bool picked = false;
+        if (parser.isSet(openOption)) {
+            welcome.openProject(parser.value(openOption));
+            picked = welcome.result() == QDialog::Accepted;
+        }
+        if (!picked && welcome.exec() != QDialog::Accepted) {
+            return 0;
+        }
+        if (!projectService.isOpen()) {
             return 0;
         }
     }
@@ -274,9 +323,21 @@ int main(int argc, char** argv)
         }
     }
 
+    // What a restarted editor gets besides the project: the way this one keeps the list of recent projects.
+    editor::ProjectShell::Options shellOptions;
+    if (parser.isSet(recentsFileOption)) {
+        shellOptions.passThroughArguments << QStringLiteral("--recents-file") << parser.value(recentsFileOption);
+    } else if (parser.isSet(noRecentsOption)) {
+        shellOptions.passThroughArguments << QStringLiteral("--no-recents");
+    }
+    editor::RestartRequest restart;
+
     int exitCode = 0;
     {
         editor::EditorWindow window;
+        editor::ProjectShell shell(
+            projectService.isInitialized() ? &projectService : nullptr, window, restart, shellOptions
+        );
         if (project) {
             window.setProject(QString::fromStdString(project->name), QString::fromStdString(project->rootDir));
             window.useProjectAssets();
@@ -293,6 +354,16 @@ int main(int argc, char** argv)
         window.show();
         exitCode = QApplication::exec();
     } // the renderer is fully torn down here — after this, validation has said everything it will say
+
+    // Switching projects: this editor is gone (window, renderer, log files); close its project and start the next one.
+    if (restart.pending) {
+        projectService.shutdown();
+        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), restart.arguments)) {
+            qCritical().noquote() << "cannot start the editor again:" << QCoreApplication::applicationFilePath();
+            return exit_code::kSoftware;
+        }
+        return exitCode;
+    }
 
     if (smokeFrames != 0 && exitCode == 0 && renderer::ValidationErrorCount() != 0) {
         qCritical() << "editor smoke test: the validation layer reported errors (see the [vulkan] lines above)";

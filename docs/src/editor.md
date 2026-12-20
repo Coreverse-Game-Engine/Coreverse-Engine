@@ -104,7 +104,40 @@ warnings are logged and the VFS is started for it. Closing the screen without pi
 welcome screen too.
 
 The VFS can be started once per process, so the first project is opened in the same process, but *switching* to another
-project means starting the editor again (the project manager and the VFS are process-wide).
+project means starting the editor again (the project manager and the VFS are process-wide): see the next section.
+
+### The project shell: menus, the Project dock, switching projects
+
+`ui/ProjectShell` (in `editor_ui`) adds to the main window everything the editor shows about projects; `main()` creates it for
+every editor window.
+
+* **File menu:** New Project… (Ctrl+N), Open Folder… (Ctrl+O), Open Project File… (Ctrl+Shift+O), Open Recent ▸ (every recent
+  project except this editor's own; one whose folder is gone is shown disabled, and the menu looks at the folders each time it
+  opens), Close Project, Exit (Ctrl+Q). **View menu:** the toggle of the Project dock.
+* **Project dock** (`ui/ProjectPanel`, on the left): the project's name, engine version (with a note if it is older than this
+  engine), author, description, folder, id and how many warnings it opened with (the warnings are the tooltip), and its nine
+  folders - Assets, Config, Mods, Packages, Source, Build, Cache, Logs, Temp - as a tree listed through the VFS
+  (`cv_ffi::vfs::ListDir`), one level at a time when a folder is expanded (folders first, then files, each sorted); a folder the
+  VFS cannot list (a generated one that is not there yet) shows greyed with the reason as its tooltip. *Refresh* starts the tree
+  over.
+* **Status bar:** "Project: <name>" (the folder is the tooltip), or "No project"; the renderer's messages keep the temporary
+  message area.
+* **Switching never happens in place.** The VFS serves one project for the life of the process, so New Project, Open ..., Open
+  Recent and Close Project all end this editor and start another: the shell fills in a `RestartRequest` and quits; once the
+  window, the renderer and the project are torn down (so the two editors never share the project's `Logs/` folder), `main()`
+  starts the editor again with `--open <path>` - or with no project for Close Project, which shows the welcome screen - and the
+  options that decide where the list of recent projects lives (`--recents-file` / `--no-recents`). Opening the project this editor
+  is already on does nothing and says so in the status bar. There is no "unsaved changes" question yet because the editor has
+  nothing to save yet; that guard comes with project switching being finished (E7).
+* **`--open <dir>`** is `--project` for people: a project that cannot be opened is *not* the end of the editor. The welcome
+  screen opens with the reason (or the warnings page) and the list, so a failed switch never leaves nothing on the screen. If the
+  project opens clean the screen is not shown at all. `--project` stays strict for scripts: it ends with an exit code.
+* **New Project from the menu** creates the project - which also opens it in the project manager, closing the manager's current
+  project - and then restarts the editor for it. The panel and the status bar do not follow the manager to the new project (the
+  tree would list the old project's files under the new name); they stay on this editor's project until it is gone.
+
+Without a project service (`--no-welcome` and no project) New Project, Open Recent and Close Project are disabled; Open Folder and
+Open Project File still work, by restarting with `--open`.
 
 The editor routes renderer log messages (including Vulkan validation output) into the Rust logger through `cv-ffi`.
 
@@ -139,10 +172,21 @@ screen accepts) and one that opens with warnings (the warnings page, Back, then 
 and both dialogs rendered once into an image so the drawing code runs. `--smoke-welcome` cannot be combined with other options
 (`editor_welcome_smoke_options_conflict`).
 
+`editor_shell_smoke` (label `editor`) runs `editor --smoke-shell`: a project created in a temporary folder with the VFS started for
+it, a plain main window, and the real `ProjectShell` and `ProjectPanel` on it. It checks the File and View menus and their actions,
+the status bar, the dock (the project's information; the nine folders in order; Assets listed only after it is expanded, folders
+before files; a sub-folder listed when expanded; every root expanded, listable or not), the window rendered with the dock, that
+opening the project the editor is on does nothing (by folder and by `.coreproject` file), the Open Recent menu (empty, then
+following the list, then disabling an entry whose folder was deleted), and every way out: a created project, a recent project,
+Close Project and Exit fill in the restart request with the right arguments (`--open <path>` plus the options of this editor, or
+none) and quit exactly once - and, for the New Project case, that after the project manager moves on to the new project the dock
+and the status bar still show this editor's. A shell without a project service is checked too. It starts the VFS, so it runs as a
+process of its own. `editor_open_option_conflict` checks that `--open` is refused together with `--smoke-frames`.
+
 On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
 `editor.exe`, which is where Qt looks for it; no `QT_*PLUGIN_PATH` variables are needed.
 
 ## Not there yet
 
-Switching projects without restarting, project settings, scene and asset browsing, native Wayland viewport (the editor runs through
+Switching projects without restarting (and the "unsaved changes" question before a restart), project settings, scene and asset browsing, native Wayland viewport (the editor runs through
 XWayland/xcb on Linux).

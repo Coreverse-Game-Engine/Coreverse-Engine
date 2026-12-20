@@ -1,0 +1,150 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <functional>
+
+class QAction;
+class QLabel;
+class QMainWindow;
+class QMenu;
+
+namespace editor {
+
+class ProjectPanel;
+class ProjectService;
+
+/// Set by the shell when the editor has to start again to work on another project (or on none); read by `main()` once
+/// the window is gone, which then starts the new process.
+///
+/// Why a restart: the VFS can be started once per process and then serves one project for the rest of it, so the editor
+/// process belongs to its project. Switching means: close this editor, start a new one with the other project. The new
+/// process gets `--open <path>` (not `--project`): a project that cannot be opened is then shown in the welcome screen
+/// with the reason, instead of the new editor vanishing.
+struct RestartRequest {
+    bool pending = false;
+    QStringList arguments; ///< For the new process (without the program).
+};
+
+/// What the editor adds to its main window for projects: the **File** menu (New Project, Open Folder, Open Project
+/// File, Open Recent, Close Project, Exit), the **View** menu with the toggle of the Project dock, the Project dock
+/// itself (ProjectPanel) and, in the status bar, which project this is. It is a QObject that lives as long as the
+/// window; it owns no window. Create it once the window exists and, if a project is open, after the VFS was started.
+///
+/// Switching projects never happens in place: every menu action that leads to another project (or to none) fills in the
+/// RestartRequest and quits the application. `main()` starts the new editor after this one is fully torn down, so the
+/// two never share the project's `Logs/` folder.
+///
+/// Without a ProjectService (the editor started with `--no-welcome` and no project) New Project, Open Recent and Close
+/// Project are disabled; opening a folder or a project file still works (it restarts with `--open`).
+class ProjectShell : public QObject
+{
+    Q_OBJECT
+
+public:
+    struct Options {
+        /// Arguments every restarted editor gets, e.g. the `--recents-file <file>` / `--no-recents` of this one.
+        QStringList passThroughArguments;
+    };
+
+    /// `service` may be null. The shell does not own anything it is given.
+    ProjectShell(ProjectService* service, QMainWindow& window, RestartRequest& restart, Options options);
+    ProjectShell(ProjectService* service, QMainWindow& window, RestartRequest& restart);
+
+    // -- what the actions do (also how a test drives them) ------------------------------------------------------
+
+    /// Shows the New Project dialog; if it creates a project, restarts the editor for it.
+    void newProject();
+    void openFolder();
+    void openProjectFile();
+    /// Restarts the editor for the recent project in `row` of the list (see recentEntries()).
+    void openRecent(int row);
+    /// Restarts the editor with no project: it shows the welcome screen.
+    void closeProject();
+    void exitEditor();
+
+    /// Restarts the editor for the project in `path` (a folder or its `.coreproject` file). Does nothing - but says so
+    /// in the status bar - if that is the project this editor is for.
+    void requestOpen(const QString& path);
+    /// What the New Project dialog does after it created a project: restarts the editor for it.
+    void openCreatedProject();
+
+    /// The recent projects the Open Recent menu offers: every one except this editor's own project.
+    struct RecentEntry {
+        QString id;
+        QString name;
+        QString path;
+        bool exists = true;
+    };
+    [[nodiscard]] QList<RecentEntry> recentEntries() const;
+
+    // -- parts (null if there is none) -------------------------------------------------------------------------
+    [[nodiscard]] QMenu* fileMenu() const noexcept
+    {
+        return m_fileMenu;
+    }
+    [[nodiscard]] QMenu* recentMenu() const noexcept
+    {
+        return m_recentMenu;
+    }
+    [[nodiscard]] QMenu* viewMenu() const noexcept
+    {
+        return m_viewMenu;
+    }
+    [[nodiscard]] ProjectPanel* panel() const noexcept
+    {
+        return m_panel;
+    }
+    [[nodiscard]] QLabel* statusLabel() const noexcept
+    {
+        return m_statusLabel;
+    }
+    [[nodiscard]] QAction* newAction() const noexcept
+    {
+        return m_newAction;
+    }
+    [[nodiscard]] QAction* closeAction() const noexcept
+    {
+        return m_closeAction;
+    }
+    [[nodiscard]] QAction* exitAction() const noexcept
+    {
+        return m_exitAction;
+    }
+
+    /// Replaces what "quit" does (default: QCoreApplication::quit()); for tests.
+    void setQuitFunction(std::function<void()> quit);
+
+private:
+    void buildMenus();
+    void rebuildRecentMenu();
+    void updateActions();
+    void restartWith(const QStringList& arguments);
+    [[nodiscard]] bool isOwnProject(const QString& path) const;
+    void say(const QString& message);
+
+    ProjectService* m_service;
+    QMainWindow& m_window;
+    RestartRequest& m_restart;
+    Options m_options;
+    std::function<void()> m_quit;
+
+    QString m_projectId;   ///< The project this editor is for (empty if none).
+    QString m_projectRoot; ///< Its folder.
+    QString m_projectName;
+
+    QMenu* m_fileMenu = nullptr;
+    QMenu* m_recentMenu = nullptr;
+    QMenu* m_viewMenu = nullptr;
+    QAction* m_newAction = nullptr;
+    QAction* m_openFolderAction = nullptr;
+    QAction* m_openFileAction = nullptr;
+    QAction* m_recentAction = nullptr;
+    QAction* m_closeAction = nullptr;
+    QAction* m_exitAction = nullptr;
+    ProjectPanel* m_panel = nullptr;
+    QLabel* m_statusLabel = nullptr;
+};
+
+} // namespace editor
