@@ -125,11 +125,11 @@ impl Lcg {
 
 #[test]
 fn the_view_agrees_with_the_scene_trait_on_random_forests() {
-    for seed in 0..20 {
+    for seed in 0..(if cfg!(miri) { 2 } else { 20 }) {
         let mut random = Lcg(seed);
         let mut world = World::new();
         let mut entities: Vec<Entity> = Vec::new();
-        for _ in 0..60 {
+        for _ in 0..(if cfg!(miri) { 20 } else { 60 }) {
             let parent = (!entities.is_empty() && random.next(4) != 0)
                 .then(|| entities[random.next(entities.len())]);
             let mut desc = ObjectDesc::default();

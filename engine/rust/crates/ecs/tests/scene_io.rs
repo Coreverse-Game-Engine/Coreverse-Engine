@@ -31,6 +31,22 @@ impl Rng {
     }
 }
 
+/// How many random worlds a test tries. Miri is thousands of times slower than a native run (one world of 80
+/// objects takes about two minutes through reflection and serialization), so it gets one small world.
+const fn seeds(native: u64) -> u64 {
+    if cfg!(miri) { 1 } else { native }
+}
+
+/// The size of a random world: the native size, or a fifth of it (at least 8) under Miri.
+const fn size(native: usize) -> usize {
+    if cfg!(miri) {
+        let small = native / 5;
+        if small < 8 { 8 } else { small }
+    } else {
+        native
+    }
+}
+
 fn registry() -> TypeRegistry {
     let mut registry = fixture_registry();
     registry.register::<Unregistered>().unwrap();
@@ -101,8 +117,8 @@ fn same_objects(a: &SceneData, b: &SceneData) -> bool {
 #[test]
 fn saving_gives_exactly_what_the_generic_capture_gives() {
     let registry = registry();
-    for seed in 0..30 {
-        let world = random_world(seed, 80);
+    for seed in 0..seeds(30) {
+        let world = random_world(seed, size(80));
         let fast = world.save_scene(&registry).unwrap();
         let generic = capture(&world, &registry).unwrap();
         assert!(fast == generic, "seed {seed}");
@@ -113,8 +129,8 @@ fn saving_gives_exactly_what_the_generic_capture_gives() {
 #[test]
 fn loading_gives_the_same_world_as_the_generic_apply() {
     let registry = registry();
-    for seed in 0..30 {
-        let original = random_world(seed, 80);
+    for seed in 0..seeds(30) {
+        let original = random_world(seed, size(80));
         let data = original.save_scene(&registry).unwrap();
 
         let mut fast = new_world();
@@ -140,7 +156,7 @@ fn loading_gives_the_same_world_as_the_generic_apply() {
 #[test]
 fn data_with_children_before_their_parents_loads_like_apply_does() {
     let registry = registry();
-    let original = random_world(5, 60);
+    let original = random_world(5, size(60));
     let mut data = original.save_scene(&registry).unwrap();
     data.objects.reverse();
 
@@ -158,7 +174,7 @@ fn data_with_children_before_their_parents_loads_like_apply_does() {
 #[test]
 fn json_text_round_trips() {
     let registry = registry();
-    let original = random_world(11, 50);
+    let original = random_world(11, size(50));
     let text = original.save_scene_json(&registry).unwrap();
     let mut copy = new_world();
     copy.load_scene_json(&text, &registry).unwrap();
@@ -176,7 +192,7 @@ fn json_text_round_trips() {
 #[test]
 fn a_scene_goes_to_the_reference_model_and_back() {
     let registry = registry();
-    let original = random_world(3, 70);
+    let original = random_world(3, size(70));
     let data = original.save_scene(&registry).unwrap();
 
     let mut other = ReferenceScene::new();
@@ -193,7 +209,7 @@ fn a_scene_goes_to_the_reference_model_and_back() {
 #[test]
 fn a_failed_load_changes_nothing_and_announces_nothing() {
     let registry = registry();
-    let original = random_world(2, 40);
+    let original = random_world(2, size(40));
     let good = original.save_scene(&registry).unwrap();
     assert!(good.objects.len() > 5);
 
@@ -302,10 +318,10 @@ fn a_failed_load_changes_nothing_and_announces_nothing() {
 #[test]
 fn a_load_adds_to_what_is_there_and_reuses_freed_slots() {
     let registry = registry();
-    let original = random_world(9, 30);
+    let original = random_world(9, size(30));
     let data = original.save_scene(&registry).unwrap();
 
-    let mut world = random_world(100, 20);
+    let mut world = random_world(100, size(20));
     // Make free slots: despawn some roots and everything under them.
     for root in world
         .hierarchy()
@@ -331,7 +347,7 @@ fn a_load_adds_to_what_is_there_and_reuses_freed_slots() {
 fn loading_makes_only_the_final_archetypes() {
     let registry = registry();
     let mut original = new_world();
-    for index in 0..300 {
+    for index in 0..(if cfg!(miri) { 10 } else { 300 }) {
         let entity = original
             .spawn_desc(ObjectDesc::new(format!("o{index}")))
             .unwrap();
@@ -358,7 +374,7 @@ fn loading_makes_only_the_final_archetypes() {
 #[test]
 fn the_load_announces_what_the_generic_path_announces() {
     let registry = registry();
-    let original = random_world(4, 40);
+    let original = random_world(4, size(40));
     let mut data = original.save_scene(&registry).unwrap();
     let components: usize = data
         .objects
@@ -411,7 +427,7 @@ fn the_load_announces_what_the_generic_path_announces() {
 #[test]
 fn a_scene_holds_no_resources_and_no_world_matrices() {
     let registry = registry();
-    let mut world = random_world(8, 40);
+    let mut world = random_world(8, size(40));
     world.insert_resource(String::from("not saved"));
     world.propagate_transforms().unwrap();
     assert!(world.query::<&GlobalTransform>().next().is_some());
@@ -441,7 +457,7 @@ fn a_scene_holds_no_resources_and_no_world_matrices() {
 #[test]
 fn a_very_deep_hierarchy_saves_and_loads_without_recursion() {
     let registry = registry();
-    let depth = if cfg!(miri) { 300 } else { 5_000 };
+    let depth = if cfg!(miri) { 60 } else { 5_000 };
     let mut world = new_world();
     let mut parent: Option<Entity> = None;
     for index in 0..depth {

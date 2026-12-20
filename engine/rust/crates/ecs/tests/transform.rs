@@ -463,13 +463,20 @@ fn recursive_global(world: &World, entity: Entity) -> Mat4 {
     }
 }
 
-fn random_world(seed: u64) -> World {
+/// A random forest as data: for each object its parent (an index of an earlier object) and its transform, then a
+/// few reparentings. Made once, so that two worlds built from it hold the very same numbers (the `sin` and `cos` of
+/// `Quat::from_axis_angle` are not repeatable to the last bit under Miri, which perturbs them on purpose).
+struct Plan {
+    objects: Vec<(Option<usize>, Option<Transform>)>,
+    moves: Vec<(usize, usize)>,
+}
+
+fn random_plan(seed: u64) -> Plan {
     let mut random = Lcg(seed);
-    let mut world = World::new();
-    let mut entities: Vec<Entity> = Vec::new();
-    for _ in 0..80 {
-        let parent = (!entities.is_empty() && random.next(5) != 0)
-            .then(|| entities[random.next(entities.len())]);
+    let count = if cfg!(miri) { 20 } else { 80 };
+    let mut objects = Vec::new();
+    for index in 0..count {
+        let parent = (index > 0 && random.next(5) != 0).then(|| random.next(index));
         let transform = (random.next(6) != 0).then(|| {
             Transform::new(
                 Vec3::new(random.unit(), random.unit(), random.unit()),
@@ -477,19 +484,34 @@ fn random_world(seed: u64) -> World {
                 Vec3::splat(1.0 + random.unit().abs()),
             )
         });
+        objects.push((parent, transform));
+    }
+    let moves = (0..20)
+        .map(|_| (random.next(count), random.next(count)))
+        .collect();
+    Plan { objects, moves }
+}
+
+fn build_world(plan: &Plan) -> World {
+    let mut world = World::new();
+    let mut entities: Vec<Entity> = Vec::new();
+    for &(parent, transform) in &plan.objects {
+        let parent = parent.map(|index| entities[index]);
         entities.push(spawn_at(&mut world, parent, transform));
     }
-    for _ in 0..20 {
-        let entity = entities[random.next(entities.len())];
-        let parent = entities[random.next(entities.len())];
-        let _ = world.set_parent(entity.into(), Some(parent.into()));
+    for &(entity, parent) in &plan.moves {
+        let _ = world.set_parent(entities[entity].into(), Some(entities[parent].into()));
     }
     world
 }
 
+fn random_world(seed: u64) -> World {
+    build_world(&random_plan(seed))
+}
+
 #[test]
 fn propagation_equals_the_recursive_definition_on_random_forests() {
-    for seed in 0..25 {
+    for seed in 0..(if cfg!(miri) { 2 } else { 25 }) {
         let mut world = random_world(seed);
         world.propagate_transforms().unwrap();
         for entity in world.entities() {
@@ -508,8 +530,9 @@ fn propagation_equals_the_recursive_definition_on_random_forests() {
 
 #[test]
 fn propagation_in_a_schedule_with_a_pool_gives_the_same_matrices() {
+    let plan = random_plan(7);
     let run = |pool: Option<&ThreadPool>| {
-        let mut world = random_world(7);
+        let mut world = build_world(&plan);
         let mut schedule = Schedule::new();
         schedule.add_stage("update").unwrap();
         schedule.add_system("update", mover).unwrap();
