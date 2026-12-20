@@ -12,6 +12,9 @@
 // renders N frames, resizes the window on the way, and exits (see
 // EditorWindow::enableSmokeTest()).
 //
+// Editor milestone E6: File > Project Settings (ui/ProjectSettingsDialog) edits the project's manifest, its project and
+// user settings and its build configurations through the ProjectService; `--smoke-settings` is its automated test.
+//
 // Editor milestone E5: the window gets a File menu (New Project, Open Folder, Open Project File, Open Recent, Close
 // Project, Exit), a View menu, a Project dock and a status bar entry (ui/ProjectShell). The VFS serves one project for
 // the life of the process, so every way to another project restarts the editor: the shell asks, and once the window and
@@ -39,6 +42,7 @@
 #include <utility>
 
 #include "EditorWindow.hpp"
+#include "SettingsSmokeTest.hpp"
 #include "ShellSmokeTest.hpp"
 #include "WelcomeSmokeTest.hpp"
 #include "cv-ffi/Project.hpp"
@@ -156,6 +160,14 @@ int main(int argc, char** argv)
         )
     );
     parser.addOption(smokeShellOption);
+    const QCommandLineOption smokeSettingsOption(
+        QStringLiteral("smoke-settings"),
+        QStringLiteral(
+            "Run the automated test of the Project Settings dialog - the tabs, saving, field errors, revert - on a "
+            "project in a temporary folder, then exit: 0 if every check passed. For automated tests."
+        )
+    );
+    parser.addOption(smokeSettingsOption);
     const QCommandLineOption noRecentsOption(
         QStringLiteral("no-recents"),
         QStringLiteral(
@@ -194,21 +206,30 @@ int main(int argc, char** argv)
         return 64; // EX_USAGE
     }
 
-    if (parser.isSet(smokeWelcomeOption) || parser.isSet(smokeShellOption)) {
+    // The automated tests of the project screens: each runs on its own (they start the VFS or need a clean process) and
+    // cannot be combined with anything else.
+    const QList<const QCommandLineOption*> smokeScreens{&smokeWelcomeOption, &smokeShellOption, &smokeSettingsOption};
+    int smokeScreenCount = 0;
+    for (const QCommandLineOption* screen : smokeScreens) {
+        smokeScreenCount += parser.isSet(*screen) ? 1 : 0;
+    }
+    if (smokeScreenCount != 0) {
+        if (smokeScreenCount > 1) {
+            qCritical() << "--smoke-welcome, --smoke-shell and --smoke-settings cannot be combined with each other";
+            return exit_code::kUsage;
+        }
         for (const QCommandLineOption* other :
-             {&smokeOption,
-              &projectOption,
-              &openOption,
-              &recentsFileOption,
-              &noRecentsOption,
-              &noWelcomeOption,
-              parser.isSet(smokeWelcomeOption) ? &smokeShellOption : &smokeWelcomeOption}) {
+             {&smokeOption, &projectOption, &openOption, &recentsFileOption, &noRecentsOption, &noWelcomeOption}) {
             if (parser.isSet(*other)) {
-                qCritical() << "--smoke-welcome and --smoke-shell cannot be combined with other options";
+                qCritical()
+                    << "--smoke-welcome, --smoke-shell and --smoke-settings cannot be combined with other options";
                 return exit_code::kUsage;
             }
         }
-        return parser.isSet(smokeWelcomeOption) ? editor::RunWelcomeSmokeTest() : editor::RunShellSmokeTest();
+        if (parser.isSet(smokeWelcomeOption)) {
+            return editor::RunWelcomeSmokeTest();
+        }
+        return parser.isSet(smokeShellOption) ? editor::RunShellSmokeTest() : editor::RunSettingsSmokeTest();
     }
 
     if (parser.isSet(openOption) &&

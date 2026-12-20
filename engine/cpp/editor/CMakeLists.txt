@@ -53,9 +53,9 @@ target_link_libraries(editor_project
         compiler_warnings
 )
 
-# Editor milestones E4 and E5: the project screens - WelcomeDialog (recent projects, New Project, Open Folder, Open Project File),
+# Editor milestones E4, E5 and E6: the project screens - WelcomeDialog (recent projects, New Project, Open Folder, Open Project File),
 # NewProjectDialog and the delegate that draws the list; ProjectShell (File and View menus, status bar entry, switching
-# projects by restarting) and ProjectPanel (the Project dock) - on top of ProjectService. QtWidgets, no renderer, no GPU.
+# projects by restarting) and ProjectPanel (the Project dock) and ProjectSettingsDialog - on top of ProjectService. QtWidgets, no renderer, no GPU.
 add_library(editor_ui STATIC
         src/ui/NewProjectDialog.cpp
         src/ui/NewProjectDialog.hpp
@@ -63,6 +63,8 @@ add_library(editor_ui STATIC
         src/ui/RecentProjectDelegate.hpp
         src/ui/ProjectPanel.cpp
         src/ui/ProjectPanel.hpp
+        src/ui/ProjectSettingsDialog.cpp
+        src/ui/ProjectSettingsDialog.hpp
         src/ui/ProjectShell.cpp
         src/ui/ProjectShell.hpp
         src/ui/WelcomeDialog.cpp
@@ -88,6 +90,8 @@ set(EDITOR_SOURCES
         src/ViewportRenderer.hpp
         src/ViewportWidget.cpp
         src/ViewportWidget.hpp
+        src/SettingsSmokeTest.cpp
+        src/SettingsSmokeTest.hpp
         src/ShellSmokeTest.cpp
         src/ShellSmokeTest.hpp
         src/WelcomeSmokeTest.cpp

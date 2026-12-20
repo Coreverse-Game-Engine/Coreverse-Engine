@@ -60,6 +60,12 @@ public:
     void openProjectFile();
     /// Restarts the editor for the recent project in `row` of the list (see recentEntries()).
     void openRecent(int row);
+    /// Shows the Project Settings dialog (ui/ProjectSettingsDialog) for this editor's project, if canEditSettings().
+    void openProjectSettings();
+    /// Whether the project manager still has this editor's project open: the settings of the manager's *current*
+    /// project are what the dialog would change, and after the New Project dialog created another project that is not
+    /// this one (the editor is about to restart for it).
+    [[nodiscard]] bool canEditSettings() const;
     /// Restarts the editor with no project: it shows the welcome screen.
     void closeProject();
     void exitEditor();
@@ -108,6 +114,10 @@ public:
     {
         return m_closeAction;
     }
+    [[nodiscard]] QAction* settingsAction() const noexcept
+    {
+        return m_settingsAction;
+    }
     [[nodiscard]] QAction* exitAction() const noexcept
     {
         return m_exitAction;
@@ -141,6 +151,7 @@ private:
     QAction* m_openFolderAction = nullptr;
     QAction* m_openFileAction = nullptr;
     QAction* m_recentAction = nullptr;
+    QAction* m_settingsAction = nullptr;
     QAction* m_closeAction = nullptr;
     QAction* m_exitAction = nullptr;
     ProjectPanel* m_panel = nullptr;

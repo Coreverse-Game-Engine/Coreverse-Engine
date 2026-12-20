@@ -18,6 +18,7 @@
 #include "project/RecentProjectsModel.hpp"
 #include "ui/NewProjectDialog.hpp"
 #include "ui/ProjectPanel.hpp"
+#include "ui/ProjectSettingsDialog.hpp"
 
 namespace editor {
 
@@ -107,6 +108,10 @@ void ProjectShell::buildMenus()
     });
 
     m_fileMenu->addSeparator();
+    m_settingsAction = m_fileMenu->addAction(tr("Project &Settings…"));
+    m_settingsAction->setShortcut(QKeySequence::Preferences);
+    m_settingsAction->setMenuRole(QAction::NoRole);
+    connect(m_settingsAction, &QAction::triggered, this, &ProjectShell::openProjectSettings);
     m_closeAction = m_fileMenu->addAction(tr("&Close Project"));
     connect(m_closeAction, &QAction::triggered, this, &ProjectShell::closeProject);
 
@@ -124,6 +129,7 @@ void ProjectShell::updateActions()
     const bool hasService = m_service != nullptr && m_service->isInitialized();
     m_newAction->setEnabled(hasService);
     m_recentAction->setEnabled(hasService);
+    m_settingsAction->setEnabled(hasService && !m_projectId.isEmpty());
     m_closeAction->setEnabled(!m_projectId.isEmpty());
 }
 
@@ -214,6 +220,22 @@ void ProjectShell::openRecent(int row)
         return;
     }
     requestOpen(entries.at(row).path);
+}
+
+bool ProjectShell::canEditSettings() const
+{
+    return m_service != nullptr && !m_projectId.isEmpty() && m_service->info() &&
+           QString::fromStdString(m_service->info()->id) == m_projectId;
+}
+
+void ProjectShell::openProjectSettings()
+{
+    if (!canEditSettings()) {
+        say(tr("The project manager has moved on to another project; the editor is about to restart."));
+        return;
+    }
+    ProjectSettingsDialog dialog(*m_service, &m_window);
+    dialog.exec();
 }
 
 void ProjectShell::closeProject()

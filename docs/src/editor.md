@@ -113,7 +113,7 @@ every editor window.
 
 * **File menu:** New Project… (Ctrl+N), Open Folder… (Ctrl+O), Open Project File… (Ctrl+Shift+O), Open Recent ▸ (every recent
   project except this editor's own; one whose folder is gone is shown disabled, and the menu looks at the folders each time it
-  opens), Close Project, Exit (Ctrl+Q). **View menu:** the toggle of the Project dock.
+  opens), Project Settings… (see below), Close Project, Exit (Ctrl+Q). **View menu:** the toggle of the Project dock.
 * **Project dock** (`ui/ProjectPanel`, on the left): the project's name, engine version (with a note if it is older than this
   engine), author, description, folder, id and how many warnings it opened with (the warnings are the tooltip), and its nine
   folders - Assets, Config, Mods, Packages, Source, Build, Cache, Logs, Temp - as a tree listed through the VFS
@@ -136,8 +136,34 @@ every editor window.
   project - and then restarts the editor for it. The panel and the status bar do not follow the manager to the new project (the
   tree would list the old project's files under the new name); they stay on this editor's project until it is gone.
 
-Without a project service (`--no-welcome` and no project) New Project, Open Recent and Close Project are disabled; Open Folder and
-Open Project File still work, by restarting with `--open`.
+Without a project service (`--no-welcome` and no project) New Project, Open Recent, Project Settings and Close Project are disabled;
+Open Folder and Open Project File still work, by restarting with `--open`.
+
+### Project Settings
+
+File > Project Settings… (`ui/ProjectSettingsDialog`) edits everything about the open project that can be edited; each tab is one file
+of the project, and everything goes through the `ProjectService`, so the project events follow and the rest of the editor refreshes
+(the Project dock shows a saved description or author at once).
+
+| Tab | File | What |
+|:----|:-----|:-----|
+| General | `<name>.coreproject` | description and author (the name is the project's folder name and cannot be changed here; an empty author removes it) |
+| Project | `Config/Project.json` | startup scene (a path inside Assets, written with `/`), default platform, packages; shared by everyone on the project |
+| My settings | `Config/User.json` | the same without packages; one person's overrides, kept out of version control; empty / "use the project's" means no override |
+| Effective | - | read-only: the user's values on top of the project's, what the editor actually uses |
+| Build | `Build/<Platform>/Build.toml` | per platform the project prepared: optimization, target triple, output folder, output name (empty = the project's name) |
+
+* **Save** writes every tab that was changed, and leaves the dialog open. A tab with unsaved edits is marked `*`; Save and Revert are off
+  while nothing is changed. **Revert** goes back to what is in the files. Closing with unsaved edits asks (Save / Discard / Cancel).
+* **A value the project system refuses stays in the dialog.** The message under the tab carries the stable `CV-PROJ-*` code
+  (`CV-PROJ-FIELD-0001: invalid project startup_scene: ...`), and, because the message names the field, that field is marked red with the
+  reason as its tooltip; the dialog shows the tab that failed. Editing the tab clears its errors.
+* **A tab that fails does not stop the others.** If the manifest saves and the user settings do not, the manifest stays saved, the status says
+  "Saved: General. Not saved: My settings", and only the failed tab keeps its edits.
+* **Build tab.** The edits of a platform are kept while another is shown; Save writes every platform that was changed (one
+  `buildConfigSaved` event each). If one of them is refused, the dialog switches to that platform so the marked field is the wrong one.
+* **Only this editor's project.** The settings of the project manager's *current* project are what is edited, so after the New Project
+  dialog created another project (the editor is about to restart for it) Project Settings says so in the status bar and does not open.
 
 The editor routes renderer log messages (including Vulkan validation output) into the Rust logger through `cv-ffi`.
 
@@ -183,10 +209,20 @@ none) and quit exactly once - and, for the New Project case, that after the proj
 and the status bar still show this editor's. A shell without a project service is checked too. It starts the VFS, so it runs as a
 process of its own. `editor_open_option_conflict` checks that `--open` is refused together with `--smoke-frames`.
 
+`editor_settings_smoke` (label `editor`) runs `editor --smoke-settings`: the real `ProjectSettingsDialog` on a project in a temporary folder,
+driven like its widgets (no GPU, no VFS, no person). It checks what the dialog shows when it opens, saving the manifest (and an empty author
+removing it), the project settings, my settings and the effective settings that follow, the build configuration of two platforms (edits kept
+while switching, one event per changed platform), the events, a refused value (a scene outside Assets, a package listed twice, a target
+triple with a space, an output folder that leaves `Build/<Platform>`) staying in the dialog with the code in the message and the field marked,
+the status after a partial save, that only the failed tab keeps its edits, Revert, "nothing to save", and every tab rendered once.
+`editor_smoke_screens_conflict` checks that the `--smoke-*` screens cannot be run together; `editor_shell_smoke` also checks that Project
+Settings is enabled and, once the project manager moved on, refuses to open.
+
 On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
 `editor.exe`, which is where Qt looks for it; no `QT_*PLUGIN_PATH` variables are needed.
 
 ## Not there yet
 
-Switching projects without restarting (and the "unsaved changes" question before a restart), project settings, scene and asset browsing, native Wayland viewport (the editor runs through
+Switching projects without restarting (and the "unsaved changes" question before a restart), editing a project's folder layout or
+adding a platform's build configuration from the editor, scene and asset browsing, native Wayland viewport (the editor runs through
 XWayland/xcb on Linux).

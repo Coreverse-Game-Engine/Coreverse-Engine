@@ -90,11 +90,21 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     Check(shell.fileMenu() != nullptr && shell.fileMenu()->title().remove(QLatin1Char('&')) == "File", "a File menu");
     Check(shell.viewMenu() != nullptr && shell.viewMenu()->title().remove(QLatin1Char('&')) == "View", "a View menu");
     for (const char* text :
-         {"New Project…", "Open Folder…", "Open Project File…", "Open Recent", "Close Project", "Exit"}) {
+         {"New Project…",
+          "Open Folder…",
+          "Open Project File…",
+          "Open Recent",
+          "Project Settings…",
+          "Close Project",
+          "Exit"}) {
         Check(FindAction(shell.fileMenu(), QString::fromUtf8(text)) != nullptr, text);
     }
     Check(shell.newAction()->isEnabled(), "New Project is enabled with a project service");
     Check(shell.closeAction()->isEnabled(), "Close Project is enabled while a project is open");
+    Check(
+        shell.settingsAction() != nullptr && shell.settingsAction()->isEnabled() && shell.canEditSettings(),
+        "Project Settings is enabled while the manager has this editor's project open"
+    );
     Check(FindAction(shell.viewMenu(), "Project") != nullptr, "the View menu toggles the Project dock");
 
     // -- status bar ----------------------------------------------------------------------------------------
@@ -161,6 +171,9 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     second.platforms = project::ToMask(project::Platform::Linux);
     Check(service.create(parent, second).has_value(), "create a second project (what the New Project dialog does)");
     const QString secondRoot = QString::fromStdString(service.info()->rootDir);
+    Check(!shell.canEditSettings(), "once the manager moved on, the settings of the wrong project cannot be edited");
+    shell.openProjectSettings(); // must not open a dialog (it would block): it says why instead
+    Check(window.statusBar()->currentMessage().contains("moved on"), "and the status bar says why");
     Check(
         panel->projectName() == "Shell Project" && panel->folderText() == root,
         "the dock keeps showing this editor's project"
@@ -233,8 +246,8 @@ void TestShellWithoutProject()
     Check(shell.panel() == nullptr, "no project, no Project dock");
     Check(shell.statusLabel()->text() == "No project", "the status bar says so");
     Check(
-        !shell.newAction()->isEnabled() && !shell.closeAction()->isEnabled(),
-        "New Project and Close Project are disabled"
+        !shell.newAction()->isEnabled() && !shell.closeAction()->isEnabled() && !shell.settingsAction()->isEnabled(),
+        "New Project, Project Settings and Close Project are disabled"
     );
     shell.closeProject();
     Check(!restart.pending, "Close Project does nothing without a project");

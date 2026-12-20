@@ -558,6 +558,17 @@ if(BUILD_RENDERER)
         cv_add_editor_run_test(editor_shell_smoke
                 EXIT 0 OUTPUT "shell smoke: all checks passed"
                 ARGS --smoke-shell)
+        # Editor milestone E6 proof: the Project Settings dialog (SettingsSmokeTest.cpp) on a project in a temporary folder: what each
+        # tab shows and saves (manifest, project and user settings, the effective settings, the build configuration of each
+        # platform), the project events, edits kept and the wrong field marked (with the CV-PROJ-* code) when a value is refused,
+        # a failing tab not stopping the others, edits of one platform surviving a switch to another, Revert, and every tab rendered.
+        # Needs a Qt platform, no GPU, no VFS.
+        cv_add_editor_run_test(editor_settings_smoke
+                EXIT 0 OUTPUT "settings smoke: all checks passed"
+                ARGS --smoke-settings)
+        cv_add_editor_run_test(editor_smoke_screens_conflict
+                EXIT 64 OUTPUT "cannot be combined with each other"
+                ARGS --smoke-settings --smoke-shell)
         cv_add_editor_run_test(editor_open_option_conflict
                 EXIT 64 OUTPUT "--open cannot be combined"
                 ARGS --open ${CV_E2_DIR}/empty --smoke-frames 5)
