@@ -190,7 +190,7 @@ fn pool(workers: usize) -> ThreadPool {
 }
 
 fn write_depths(hierarchy: Hierarchy, mut depths: Query<(Entity, &mut Depth)>) {
-    for (entity, depth) in &mut depths {
+    for (entity, mut depth) in &mut depths {
         depth.0 = hierarchy.depth(entity).unwrap_or(usize::MAX);
     }
 }
@@ -262,7 +262,7 @@ fn a_reparent_by_command_is_seen_by_the_next_stage_not_by_the_same_one() {
             move |hierarchy: Hierarchy, mut depths: Query<&mut Depth>| {
                 assert_eq!(hierarchy.parent(c), None);
                 assert!(hierarchy.roots().contains(&c) && hierarchy.roots().contains(&root));
-                for depth in &mut depths {
+                for mut depth in &mut depths {
                     depth.0 = 1;
                 }
             },

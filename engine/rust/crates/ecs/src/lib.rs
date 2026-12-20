@@ -1,4 +1,4 @@
-//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events, E6: hierarchy view and transforms, E7: saving and loading scenes).
+//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events, E6: hierarchy view and transforms, E7: saving and loading scenes, E8: change detection).
 //!
 //! A [`World`] holds **entities** ([`Entity`]: a slot and a generation) with **components** (values of reflected
 //! types). Entities with the same set of component types are stored together in an **archetype**, one column per
@@ -6,7 +6,7 @@
 //! columns are `Vec<T>` behind an object-safe trait.
 //!
 //! The crate is built in milestones. So far it has the storage core and the object-model contract (E1), queries
-//! (E2), deferred commands (E3), systems (E4), resources and events (E5) the hierarchy view and transforms (E6) and saving and loading scenes (E7):
+//! (E2), deferred commands (E3), systems (E4), resources and events (E5) the hierarchy view and transforms (E6) saving and loading scenes (E7) and change detection (E8):
 //!
 //! * the typed API of [`World`] (`spawn`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`), with the
 //!   component registry ([`ComponentId`]) it needs;
@@ -14,7 +14,7 @@
 //!   [`ComponentRegistrar`](object_system::ComponentRegistrar) traits of `object-system` and passes its
 //!   `object_system::conformance` suite, and the same random sequences of operations as the
 //!   reference scene, so the editor and the scene files use it like any other model;
-//! * queries ([`World::query`], [`World::query_mut`] and their siblings): `&T`, `&mut T`, [`Entity`],
+//! * queries ([`World::query`], [`World::query_mut`] and their siblings): `&T`, `&mut T` (a [`Mut`]), [`Entity`],
 //!   `Option<&T>` and tuples as data, [`With`] and [`Without`] as filters, and the [`Access`] set of a query that a
 //!   scheduler can compare, all in safe code.
 //!
@@ -40,10 +40,16 @@
 //!   [`SceneData`](object_system::data::SceneData), equal to what the generic `capture` and `apply` of
 //!   `object-system` give, with a load that either happens completely or changes nothing.
 //!
-//! Change detection (and with it incremental propagation) and benchmarks come in later milestones (E8 onwards). It depends on `object-system`, never on `oop`.
+//! * change detection ([`Tick`], [`Added`], [`Changed`], [`Mut`], [`Ref`], [`World::checkpoint`]): every component value
+//!   and resource remembers when it was added and last changed, every system run has a tick of its own, and queries
+//!   can filter on it; `&mut T` in a query is a [`Mut`] that records a change when it is used to write. Transform
+//!   propagation uses it to do only what changed.
+//!
+//! Benchmarks and the FFI decision come in the last milestone (E9). It depends on `object-system`, never on `oop`.
 
 mod access;
 mod archetype;
+mod change;
 mod column;
 mod commands;
 mod component;
@@ -60,6 +66,7 @@ mod transform;
 mod world;
 
 pub use access::{Access, QueryError, RawAccess};
+pub use change::{Mut, Ref, Tick};
 pub use commands::{
     CommandError, CommandFailure, CommandReport, Commands, EntityCommands, EntityTarget,
     PendingEntity,
@@ -69,8 +76,9 @@ pub use entity::Entity;
 pub use events::{BridgeError, EventReader, EventWriter, Events};
 pub use hierarchy::{Ancestors, Descendants, Hierarchy, HierarchyView};
 pub use query::{
-    ArchetypeView, ColumnNeed, ColumnSet, OptionalIter, Prepare, QueryData, QueryFilter, QueryIter,
-    ReadOnlyQueryData, With, Without, Zip1, Zip2, Zip3, Zip4, Zip5, Zip6, Zip7, Zip8,
+    Added, ArchetypeView, Changed, ColumnNeed, ColumnSet, MutIter, OptionalIter, Prepare,
+    QueryData, QueryFilter, QueryIter, ReadOnlyQueryData, RefIter, With, Without, Zip1, Zip2, Zip3,
+    Zip4, Zip5, Zip6, Zip7, Zip8,
 };
 pub use resource::{
     Res, ResMut, Resource, ResourceAccess, ResourceFeed, ResourceKey, ResourceUse, Resources,

@@ -162,6 +162,7 @@ impl World {
         let mut by_uuid: HashMap<ObjectUuid, Entity> = HashMap::with_capacity(prepared.len());
         let mut later: Vec<(Entity, ObjectUuid)> = Vec::new();
         let mut archetypes: HashMap<Vec<ComponentId>, ArchetypeId> = HashMap::new();
+        let tick = self.change_tick;
         for item in prepared {
             let archetype = match archetypes.get(&item.ids) {
                 Some(&archetype) => archetype,
@@ -181,7 +182,7 @@ impl World {
                 .iter_mut()
                 .zip(item.values)
             {
-                column.push(value);
+                column.push(value, tick);
             }
             self.announce(&ObjectCreated {
                 object: entity.into(),

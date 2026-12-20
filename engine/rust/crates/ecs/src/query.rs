@@ -1,8 +1,9 @@
 //! Queries: visiting every entity that has some components, and handing out those components.
 //!
 //! A query is described by two types: the **data** it hands out ([`QueryData`]: `&T`, `&mut T`, [`Entity`],
-//! `Option<&T>`, `Option<&mut T>`, and tuples of up to eight of these) and an optional **filter**
-//! ([`QueryFilter`]: [`With`], [`Without`], and tuples of them). It visits the archetypes that match, in the
+//! `Option<&T>`, `Option<&mut T>`, [`Ref`], and tuples of up to eight of these) and an optional **filter**
+//! ([`QueryFilter`]: [`With`], [`Without`], [`Added`], [`Changed`], and tuples of them). `&mut T` hands out a
+//! [`Mut`], which marks the value as changed when it is used to change it. It visits the archetypes that match, in the
 //! order they were created, and the rows of each in row order, so the same sequence of operations always gives
 //! the same order of visits.
 //!
@@ -16,6 +17,7 @@ use object_system::Component;
 
 use crate::access::RawAccess;
 use crate::archetype::Archetype;
+use crate::change::{Mut, Ref};
 use crate::column::{Column, TypedColumn};
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
@@ -59,6 +61,10 @@ pub struct ColumnSet<'w> {
     pub(crate) components: &'w [ComponentId],
     pub(crate) columns: Vec<ColumnRef<'w>>,
     pub(crate) entities: &'w [Entity],
+    /// The tick that changes made through this set are recorded at.
+    pub(crate) this_run: u64,
+    /// The tick that `Added` / `Changed` compare against.
+    pub(crate) last_run: u64,
 }
 
 /// One column a query is going to take from an archetype, and whether it changes it. A scheduler uses these to
@@ -101,6 +107,8 @@ impl<'w> ColumnSet<'w> {
                 })
                 .collect(),
             entities: self.entities,
+            this_run: self.this_run,
+            last_run: self.last_run,
         }
     }
 
@@ -121,7 +129,16 @@ impl<'w> ColumnSet<'w> {
                 })
                 .collect(),
             entities: self.entities,
+            this_run: self.this_run,
+            last_run: self.last_run,
         }
+    }
+
+    /// The same set with the ticks changes are recorded at and compared against.
+    pub(crate) fn with_ticks(mut self, this_run: u64, last_run: u64) -> Self {
+        self.this_run = this_run;
+        self.last_run = last_run;
+        self
     }
 
     pub(crate) fn shared(archetype: &'w Archetype) -> Self {
@@ -133,6 +150,8 @@ impl<'w> ColumnSet<'w> {
                 .map(|column| ColumnRef::Shared(&**column))
                 .collect(),
             entities: &archetype.entities,
+            this_run: 0,
+            last_run: 0,
         }
     }
 
@@ -149,6 +168,29 @@ impl<'w> ColumnSet<'w> {
                 .map(|column| ColumnRef::Unique(&mut **column))
                 .collect(),
             entities,
+            this_run: 0,
+            last_run: 0,
+        }
+    }
+
+    /// The ticks at which the values of `id` were added, if the archetype has them. Looks at the column without
+    /// taking it, so it can be used before the data takes it.
+    pub(crate) fn added_ticks(&self, id: Option<ComponentId>) -> Option<&[u64]> {
+        let index = self.index_of(id)?;
+        match &self.columns[index] {
+            ColumnRef::Shared(column) => Some(column.added_ticks()),
+            ColumnRef::Unique(column) => Some(column.added_ticks()),
+            ColumnRef::Taken => None,
+        }
+    }
+
+    /// The ticks at which the values of `id` were last changed; see [`added_ticks`](Self::added_ticks).
+    pub(crate) fn changed_ticks(&self, id: Option<ComponentId>) -> Option<&[u64]> {
+        let index = self.index_of(id)?;
+        match &self.columns[index] {
+            ColumnRef::Shared(column) => Some(column.changed_ticks()),
+            ColumnRef::Unique(column) => Some(column.changed_ticks()),
+            ColumnRef::Taken => None,
         }
     }
 
@@ -190,8 +232,57 @@ impl<'w> ColumnSet<'w> {
         )
     }
 
+    /// The values of `id` for reading with the ticks they were added and changed at.
+    #[allow(clippy::type_complexity)]
+    fn take_shared_ticked<T: Component>(
+        &mut self,
+        id: Option<ComponentId>,
+    ) -> Option<(&'w [T], &'w [u64], &'w [u64])> {
+        let index = self.index_of(id)?;
+        let slot = &mut self.columns[index];
+        let column: &'w dyn Column = match std::mem::replace(slot, ColumnRef::Taken) {
+            ColumnRef::Shared(column) => column,
+            ColumnRef::Unique(column) => column,
+            ColumnRef::Taken => {
+                unreachable!("a type accessed twice with a write is refused up front")
+            }
+        };
+        *slot = ColumnRef::Shared(column);
+        let TypedColumn(values, added, changed) = column
+            .as_any()
+            .downcast_ref::<TypedColumn<T>>()
+            .expect("a column holds the type it is registered for");
+        Some((values.as_slice(), added.as_slice(), changed.as_slice()))
+    }
+
+    /// The values of `id` for changing with the ticks: the added ticks to read, the changed ticks to write.
+    #[allow(clippy::type_complexity)]
+    fn take_unique_ticked<T: Component>(
+        &mut self,
+        id: Option<ComponentId>,
+    ) -> Option<(&'w mut [T], &'w [u64], &'w mut [u64])> {
+        let index = self.index_of(id)?;
+        match std::mem::replace(&mut self.columns[index], ColumnRef::Taken) {
+            ColumnRef::Unique(column) => {
+                let TypedColumn(values, added, changed) = column
+                    .as_any_mut()
+                    .downcast_mut::<TypedColumn<T>>()
+                    .expect("a column holds the type it is registered for");
+                Some((
+                    values.as_mut_slice(),
+                    added.as_slice(),
+                    changed.as_mut_slice(),
+                ))
+            }
+            ColumnRef::Shared(_) | ColumnRef::Taken => {
+                unreachable!("a mutable fetch runs on a unique set, once per type")
+            }
+        }
+    }
+
     /// The values of `id` for changing, if the archetype has them. Only a set made for a query that may change
     /// things has unique columns; the types of the query methods guarantee that.
+    #[allow(dead_code)]
     pub fn take_unique<T: Component>(&mut self, id: Option<ComponentId>) -> Option<&'w mut [T]> {
         let index = self.index_of(id)?;
         match std::mem::replace(&mut self.columns[index], ColumnRef::Taken) {
@@ -248,6 +339,42 @@ pub trait QueryFilter: sealed::SealedFilter {
     fn matches(state: &Self::State, archetype: &ArchetypeView<'_>) -> bool;
     /// Records what the filter requires and excludes.
     fn access(access: &mut RawAccess);
+    /// The columns the filter looks at, beyond those of the data (a scheduler has to give them to the query).
+    fn columns(_state: &Self::State, _needs: &mut Vec<ColumnNeed>) {}
+    /// For a filter that looks at rows (`Added`, `Changed`): which rows of the archetype pass. `None` means all.
+    /// Called before the data takes its columns.
+    fn row_mask(_state: &Self::State, _columns: &ColumnSet<'_>) -> Option<Vec<bool>> {
+        None
+    }
+}
+
+/// Combines two row masks: a row passes if it passes both.
+fn and_masks(first: Option<Vec<bool>>, second: Option<Vec<bool>>) -> Option<Vec<bool>> {
+    match (first, second) {
+        (Some(mut first), Some(second)) => {
+            for (keep, other) in first.iter_mut().zip(second) {
+                *keep &= other;
+            }
+            Some(first)
+        }
+        (one, other) => one.or(other),
+    }
+}
+
+/// Puts the needs of one query in order for the scheduler: one need per component, a write if any of them writes
+/// (a query can read the ticks of a column that it also changes).
+pub(crate) fn merge_needs(needs: &mut Vec<ColumnNeed>) {
+    let mut merged: Vec<ColumnNeed> = Vec::with_capacity(needs.len());
+    for need in needs.drain(..) {
+        match merged
+            .iter_mut()
+            .find(|other| other.component == need.component)
+        {
+            Some(other) => other.write |= need.write,
+            None => merged.push(need),
+        }
+    }
+    *needs = merged;
 }
 
 /// A filter: only entities that have a `T` (which is not handed out).
@@ -256,8 +383,20 @@ pub struct With<T>(std::marker::PhantomData<fn() -> T>);
 /// A filter: only entities that do not have a `T`.
 pub struct Without<T>(std::marker::PhantomData<fn() -> T>);
 
+/// A filter: only entities whose `T` was added after the last run of the system (see [`crate::Tick`]). The `T` is
+/// not handed out; ask for it too (`&T`, `&mut T`, [`Ref`]) if you need it. Visits the entities that have a `T`.
+pub struct Added<T>(std::marker::PhantomData<fn() -> T>);
+
+/// A filter: only entities whose `T` was added or changed after the last run of the system. Visits the entities
+/// that have a `T`. A change counts when it is made through a [`Mut`] (`&mut T` in a query), through
+/// [`World::get_mut`](crate::World::get_mut), or by adding the component.
+pub struct Changed<T>(std::marker::PhantomData<fn() -> T>);
+
 impl<T> sealed::SealedFilter for With<T> {}
 impl<T> sealed::SealedFilter for Without<T> {}
+impl<T> sealed::SealedFilter for Added<T> {}
+impl<T> sealed::SealedFilter for Changed<T> {}
+impl<T> sealed::SealedData for Ref<'_, T> {}
 impl sealed::SealedFilter for () {}
 impl<T> sealed::SealedData for &T {}
 impl<T> sealed::SealedData for &mut T {}
@@ -297,6 +436,48 @@ impl<T: Component> QueryFilter for Without<T> {
     }
     fn access(access: &mut RawAccess) {
         access.exclude::<T>();
+    }
+}
+
+impl<T: Component> QueryFilter for Added<T> {
+    type State = Option<ComponentId>;
+    fn prepare(prepare: &Prepare<'_>) -> Self::State {
+        prepare.id::<T>()
+    }
+    fn matches(state: &Self::State, archetype: &ArchetypeView<'_>) -> bool {
+        archetype.has(*state)
+    }
+    fn access(access: &mut RawAccess) {
+        access.require::<T>();
+        access.read_ticks::<T>();
+    }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, false);
+    }
+    fn row_mask(state: &Self::State, columns: &ColumnSet<'_>) -> Option<Vec<bool>> {
+        let ticks = columns.added_ticks(*state)?;
+        Some(ticks.iter().map(|&tick| tick > columns.last_run).collect())
+    }
+}
+
+impl<T: Component> QueryFilter for Changed<T> {
+    type State = Option<ComponentId>;
+    fn prepare(prepare: &Prepare<'_>) -> Self::State {
+        prepare.id::<T>()
+    }
+    fn matches(state: &Self::State, archetype: &ArchetypeView<'_>) -> bool {
+        archetype.has(*state)
+    }
+    fn access(access: &mut RawAccess) {
+        access.require::<T>();
+        access.read_ticks::<T>();
+    }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, false);
+    }
+    fn row_mask(state: &Self::State, columns: &ColumnSet<'_>) -> Option<Vec<bool>> {
+        let ticks = columns.changed_ticks(*state)?;
+        Some(ticks.iter().map(|&tick| tick > columns.last_run).collect())
     }
 }
 
@@ -342,8 +523,8 @@ impl<T: Component> QueryData for &T {
 impl<T: Component> ReadOnlyQueryData for &T {}
 
 impl<T: Component> QueryData for &mut T {
-    type Item<'w> = &'w mut T;
-    type Iter<'w> = slice::IterMut<'w, T>;
+    type Item<'w> = Mut<'w, T>;
+    type Iter<'w> = MutIter<'w, T>;
     type State = Option<ComponentId>;
     fn prepare(prepare: &Prepare<'_>) -> Self::State {
         prepare.id::<T>()
@@ -352,16 +533,117 @@ impl<T: Component> QueryData for &mut T {
         archetype.has(*state)
     }
     fn iter<'w>(state: &Self::State, columns: &mut ColumnSet<'w>) -> Self::Iter<'w> {
-        columns
-            .take_unique::<T>(*state)
-            .expect("the archetype matched, so it has the column")
-            .iter_mut()
+        let (this_run, last_run) = (columns.this_run, columns.last_run);
+        let (values, added, changed) = columns
+            .take_unique_ticked::<T>(*state)
+            .expect("the archetype matched, so it has the column");
+        MutIter {
+            values: values.iter_mut(),
+            added: added.iter(),
+            changed: changed.iter_mut(),
+            this_run,
+            last_run,
+        }
     }
     fn access(access: &mut RawAccess) {
         access.write::<T>(true);
     }
     fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
         push_need(needs, *state, true);
+    }
+}
+
+impl<T: Component> QueryData for Ref<'_, T> {
+    type Item<'w> = Ref<'w, T>;
+    type Iter<'w> = RefIter<'w, T>;
+    type State = Option<ComponentId>;
+    fn prepare(prepare: &Prepare<'_>) -> Self::State {
+        prepare.id::<T>()
+    }
+    fn matches(state: &Self::State, archetype: &ArchetypeView<'_>) -> bool {
+        archetype.has(*state)
+    }
+    fn iter<'w>(state: &Self::State, columns: &mut ColumnSet<'w>) -> Self::Iter<'w> {
+        let last_run = columns.last_run;
+        let (values, added, changed) = columns
+            .take_shared_ticked::<T>(*state)
+            .expect("the archetype matched, so it has the column");
+        RefIter {
+            values: values.iter(),
+            added: added.iter(),
+            changed: changed.iter(),
+            last_run,
+        }
+    }
+    fn access(access: &mut RawAccess) {
+        access.read::<T>(true);
+    }
+    fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+        push_need(needs, *state, false);
+    }
+}
+impl<T: Component> ReadOnlyQueryData for Ref<'_, T> {}
+
+/// Walks the rows of one archetype for `&mut T`: each value with its ticks, as a [`Mut`].
+pub struct MutIter<'w, T> {
+    values: slice::IterMut<'w, T>,
+    added: slice::Iter<'w, u64>,
+    changed: slice::IterMut<'w, u64>,
+    this_run: u64,
+    last_run: u64,
+}
+
+impl<'w, T> Iterator for MutIter<'w, T> {
+    type Item = Mut<'w, T>;
+
+    fn next(&mut self) -> Option<Mut<'w, T>> {
+        Some(Mut {
+            value: self.values.next()?,
+            added: *self.added.next()?,
+            changed: self.changed.next()?,
+            this_run: self.this_run,
+            last_run: self.last_run,
+        })
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Mut<'w, T>> {
+        Some(Mut {
+            value: self.values.nth(n)?,
+            added: *self.added.nth(n)?,
+            changed: self.changed.nth(n)?,
+            this_run: self.this_run,
+            last_run: self.last_run,
+        })
+    }
+}
+
+/// Walks the rows of one archetype for [`Ref<T>`]: each value with its ticks.
+pub struct RefIter<'w, T> {
+    values: slice::Iter<'w, T>,
+    added: slice::Iter<'w, u64>,
+    changed: slice::Iter<'w, u64>,
+    last_run: u64,
+}
+
+impl<'w, T> Iterator for RefIter<'w, T> {
+    type Item = Ref<'w, T>;
+
+    fn next(&mut self) -> Option<Ref<'w, T>> {
+        Some(Ref {
+            value: self.values.next()?,
+            added: *self.added.next()?,
+            changed: *self.changed.next()?,
+            last_run: self.last_run,
+        })
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Ref<'w, T>> {
+        Some(Ref {
+            value: self.values.nth(n)?,
+            added: *self.added.nth(n)?,
+            changed: *self.changed.nth(n)?,
+            last_run: self.last_run,
+        })
     }
 }
 
@@ -433,8 +715,8 @@ impl<T: Component> QueryData for Option<&T> {
 impl<T: Component> ReadOnlyQueryData for Option<&T> {}
 
 impl<T: Component> QueryData for Option<&mut T> {
-    type Item<'w> = Option<&'w mut T>;
-    type Iter<'w> = OptionalIter<slice::IterMut<'w, T>>;
+    type Item<'w> = Option<Mut<'w, T>>;
+    type Iter<'w> = OptionalIter<MutIter<'w, T>>;
     type State = Option<ComponentId>;
     fn prepare(prepare: &Prepare<'_>) -> Self::State {
         prepare.id::<T>()
@@ -443,8 +725,17 @@ impl<T: Component> QueryData for Option<&mut T> {
         true
     }
     fn iter<'w>(state: &Self::State, columns: &mut ColumnSet<'w>) -> Self::Iter<'w> {
+        let (this_run, last_run) = (columns.this_run, columns.last_run);
         OptionalIter {
-            inner: columns.take_unique::<T>(*state).map(<[T]>::iter_mut),
+            inner: columns
+                .take_unique_ticked::<T>(*state)
+                .map(|(values, added, changed)| MutIter {
+                    values: values.iter_mut(),
+                    added: added.iter(),
+                    changed: changed.iter_mut(),
+                    this_run,
+                    last_run,
+                }),
             missing: columns.len(),
         }
     }
@@ -525,6 +816,18 @@ macro_rules! tuple_queries {
             fn access(access: &mut RawAccess) {
                 $($t::access(access);)+
             }
+
+            fn columns(state: &Self::State, needs: &mut Vec<ColumnNeed>) {
+                let ($($v,)+) = state;
+                $($t::columns($v, needs);)+
+            }
+
+            fn row_mask(state: &Self::State, columns: &ColumnSet<'_>) -> Option<Vec<bool>> {
+                let ($($v,)+) = state;
+                let mut mask = None;
+                $(mask = and_masks(mask, $t::row_mask($v, columns));)+
+                mask
+            }
         }
     )+};
 }
@@ -555,26 +858,42 @@ pub struct QueryIter<'w, D: QueryData, F: QueryFilter = ()> {
     data: D::State,
     filter: F::State,
     current: Option<D::Iter<'w>>,
+    /// Which rows of the archetype being walked pass the row filters, and the next row.
+    mask: Option<(Vec<bool>, usize)>,
+    /// The ticks changes are recorded at and filters compare against, for sets that are made here.
+    ticks: (u64, u64),
 }
 
 impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
-    pub(crate) fn shared(archetypes: &'w [Archetype], components: &Components) -> Self {
+    pub(crate) fn shared(
+        archetypes: &'w [Archetype],
+        components: &Components,
+        ticks: (u64, u64),
+    ) -> Self {
         let prepare = Prepare(components);
         Self {
             source: Source::Shared(archetypes.iter()),
             data: D::prepare(&prepare),
             filter: F::prepare(&prepare),
             current: None,
+            mask: None,
+            ticks,
         }
     }
 
-    pub(crate) fn unique(archetypes: &'w mut [Archetype], components: &Components) -> Self {
+    pub(crate) fn unique(
+        archetypes: &'w mut [Archetype],
+        components: &Components,
+        ticks: (u64, u64),
+    ) -> Self {
         let prepare = Prepare(components);
         Self {
             source: Source::Unique(archetypes.iter_mut()),
             data: D::prepare(&prepare),
             filter: F::prepare(&prepare),
             current: None,
+            mask: None,
+            ticks,
         }
     }
 
@@ -585,6 +904,8 @@ impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
             data,
             filter,
             current: None,
+            mask: None,
+            ticks: (0, 0),
         }
     }
 
@@ -599,7 +920,9 @@ impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
                         && D::matches(&self.data, &view)
                         && F::matches(&self.filter, &view)
                     {
-                        return Some(ColumnSet::shared(archetype));
+                        return Some(
+                            ColumnSet::shared(archetype).with_ticks(self.ticks.0, self.ticks.1),
+                        );
                     }
                 }
                 Source::Unique(archetypes) => {
@@ -609,7 +932,9 @@ impl<'w, D: QueryData, F: QueryFilter> QueryIter<'w, D, F> {
                         && D::matches(&self.data, &view)
                         && F::matches(&self.filter, &view)
                     {
-                        return Some(ColumnSet::unique(archetype));
+                        return Some(
+                            ColumnSet::unique(archetype).with_ticks(self.ticks.0, self.ticks.1),
+                        );
                     }
                 }
                 Source::Sets(sets) => return sets.next(),
@@ -624,12 +949,33 @@ impl<'w, D: QueryData, F: QueryFilter> Iterator for QueryIter<'w, D, F> {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             if let Some(rows) = &mut self.current {
-                if let Some(item) = rows.next() {
-                    return Some(item);
+                match &mut self.mask {
+                    None => {
+                        if let Some(item) = rows.next() {
+                            return Some(item);
+                        }
+                    }
+                    Some((mask, position)) => {
+                        // Skip the rows that do not pass in one step, then take the next one that does.
+                        let skip = mask[*position..].iter().take_while(|keep| !**keep).count();
+                        if skip > 0 {
+                            *position += skip;
+                            rows.nth(skip - 1);
+                        }
+                        if *position < mask.len() {
+                            *position += 1;
+                            if let Some(item) = rows.next() {
+                                return Some(item);
+                            }
+                        }
+                    }
                 }
                 self.current = None;
+                self.mask = None;
             }
             let mut columns = self.next_columns()?;
+            // The row filters look at columns that the data is about to take, so they go first.
+            self.mask = F::row_mask(&self.filter, &columns).map(|mask| (mask, 0));
             self.current = Some(D::iter(&self.data, &mut columns));
         }
     }

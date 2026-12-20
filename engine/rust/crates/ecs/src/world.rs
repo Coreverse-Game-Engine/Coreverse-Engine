@@ -14,6 +14,7 @@ use threading::ThreadPool;
 
 use crate::access::{Access, QueryError};
 use crate::archetype::{ArchetypeId, Archetypes, EMPTY};
+use crate::change::Tick;
 use crate::column::TypedColumn;
 use crate::component::{ComponentId, Components};
 use crate::entity::Entity;
@@ -36,6 +37,9 @@ pub(crate) struct Record {
     pub(crate) children: Vec<Entity>,
     pub(crate) archetype: ArchetypeId,
     pub(crate) row: usize,
+    /// The change tick at which the entity was made or last got another parent; incremental transform propagation
+    /// looks at it, since the hierarchy is not a component and has no ticks of its own.
+    pub(crate) hierarchy_tick: u64,
 }
 
 pub(crate) struct Slot {
@@ -80,6 +84,10 @@ pub struct World {
     pub(crate) bus: Option<EventBus>,
     pub(crate) resources: Resources,
     pub(crate) bridges: Vec<BridgeEntry>,
+    /// The tick that changes made now are recorded at (E8). Starts at 1 so that tick 0 is before everything.
+    pub(crate) change_tick: u64,
+    /// The tick of the last transform propagation: what changed after it still has to be propagated.
+    pub(crate) last_propagation: u64,
     live: usize,
     schedule: Schedule,
     pool: Option<Arc<ThreadPool>>,
@@ -100,6 +108,8 @@ impl World {
             bus: None,
             resources: Resources::default(),
             bridges: Vec::new(),
+            change_tick: 1,
+            last_propagation: 0,
             live: 0,
             schedule: Schedule::new(),
             pool: None,
@@ -271,6 +281,7 @@ impl World {
             children: Vec::new(),
             archetype,
             row,
+            hierarchy_tick: self.change_tick,
         };
         let entity = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
@@ -385,10 +396,14 @@ impl World {
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> SceneResult<&mut T> {
         let key = T::static_type_info().key();
         let (archetype, row, column) = self.locate(entity, key)?;
+        let tick = self.change_tick;
         self.archetypes.get_mut(archetype).columns[column]
             .as_any_mut()
             .downcast_mut::<TypedColumn<T>>()
-            .map(|column| &mut column.0[row])
+            .map(|column| {
+                column.2[row] = tick;
+                &mut column.0[row]
+            })
             .ok_or_else(|| missing(entity, key))
     }
 
@@ -407,9 +422,27 @@ impl World {
 
     /// Like [`query`](Self::query), narrowed by a filter ([`With`](crate::With), [`Without`](crate::Without),
     /// or a tuple of them).
+    ///
+    /// `Added` and `Changed` compare against [`Tick::ZERO`] here, so they match everything that was ever added or
+    /// changed; use [`query_filtered_since`](Self::query_filtered_since) to ask about a period.
     #[must_use]
     pub fn query_filtered<D: ReadOnlyQueryData, F: QueryFilter>(&self) -> QueryIter<'_, D, F> {
-        QueryIter::shared(self.archetypes.as_slice(), &self.components)
+        self.query_filtered_since(Tick::ZERO)
+    }
+
+    /// Like [`query_filtered`](Self::query_filtered), with [`Added`](crate::Added) and [`Changed`](crate::Changed)
+    /// comparing against `since`: they match what was added or changed after it. Take `since` from
+    /// [`checkpoint`](Self::checkpoint) before the changes you want to find.
+    #[must_use]
+    pub fn query_filtered_since<D: ReadOnlyQueryData, F: QueryFilter>(
+        &self,
+        since: Tick,
+    ) -> QueryIter<'_, D, F> {
+        QueryIter::shared(
+            self.archetypes.as_slice(),
+            &self.components,
+            (self.change_tick, since.0),
+        )
     }
 
     /// Like [`query`](Self::query) for data that may change components (`&mut T`, `Option<&mut T>`).
@@ -429,11 +462,41 @@ impl World {
     pub fn query_filtered_mut<D: QueryData, F: QueryFilter>(
         &mut self,
     ) -> Result<QueryIter<'_, D, F>, QueryError> {
+        self.query_filtered_mut_since(Tick::ZERO)
+    }
+
+    /// Like [`query_filtered_mut`](Self::query_filtered_mut), with `Added` and `Changed` comparing against `since`
+    /// (see [`query_filtered_since`](Self::query_filtered_since)). A `&mut T` in the data records its changes at the
+    /// current tick.
+    ///
+    /// # Errors
+    ///
+    /// [`QueryError::ConflictingAccess`], as for [`query_mut`](Self::query_mut).
+    pub fn query_filtered_mut_since<D: QueryData, F: QueryFilter>(
+        &mut self,
+        since: Tick,
+    ) -> Result<QueryIter<'_, D, F>, QueryError> {
         Access::of::<D, F>()?;
         Ok(QueryIter::unique(
             self.archetypes.as_mut_slice(),
             &self.components,
+            (self.change_tick, since.0),
         ))
+    }
+
+    /// The current change tick: what the changes made now are recorded at.
+    #[must_use]
+    pub fn change_tick(&self) -> Tick {
+        Tick(self.change_tick)
+    }
+
+    /// Starts a new period for change detection: returns a tick that everything changed from now on is newer than.
+    /// Pass it to [`query_filtered_since`](Self::query_filtered_since) later to find what changed in between.
+    /// (A system's runs do this by themselves, see [`Tick`].)
+    pub fn checkpoint(&mut self) -> Tick {
+        let tick = self.change_tick;
+        self.change_tick += 1;
+        Tick(tick)
     }
 
     /// What `D` hands out for one entity, or `None` if the entity does not have what `D` needs.
@@ -453,7 +516,8 @@ impl World {
         if !D::matches(&data, &ArchetypeView(&archetype.components)) {
             return Ok(None);
         }
-        Ok(D::iter(&data, &mut ColumnSet::shared(archetype)).nth(record.row))
+        let mut columns = ColumnSet::shared(archetype).with_ticks(self.change_tick, 0);
+        Ok(D::iter(&data, &mut columns).nth(record.row))
     }
 
     /// Like [`entity_query`](Self::entity_query) for data that may change components.
@@ -473,11 +537,13 @@ impl World {
             (record.archetype, record.row)
         };
         let data = D::prepare(&Prepare(&self.components));
+        let tick = self.change_tick;
         let archetype = self.archetypes.get_mut(archetype_id);
         if !D::matches(&data, &ArchetypeView(&archetype.components)) {
             return Ok(None);
         }
-        Ok(D::iter(&data, &mut ColumnSet::unique(archetype)).nth(row))
+        let mut columns = ColumnSet::unique(archetype).with_ticks(tick, 0);
+        Ok(D::iter(&data, &mut columns).nth(row))
     }
 
     /// Checks that the world's bookkeeping agrees with itself: every column is as long as its archetype has
@@ -651,7 +717,10 @@ impl World {
             return Err(missing(entity, key));
         }
         let (archetype, row, column) = self.locate(entity, key)?;
-        Ok(self.archetypes.get_mut(archetype).columns[column].reflect_mut(row))
+        let tick = self.change_tick;
+        let column = &mut self.archetypes.get_mut(archetype).columns[column];
+        column.set_changed(row, tick);
+        Ok(column.reflect_mut(row))
     }
 
     pub(crate) fn component_keys(&self, entity: Entity) -> SceneResult<Vec<TypeKey>> {
@@ -693,13 +762,14 @@ impl World {
             reason: error.to_string(),
         })?;
         // Nothing below can fail.
+        let tick = self.change_tick;
         let target = self.archetypes.with(archetype, id, new_column);
         let (new_row, moved) = self.archetypes.move_entity(entity, archetype, row, target);
         let destination = self.archetypes.get_mut(target);
         let column = destination
             .column_index(id)
             .expect("the target archetype has the new component");
-        destination.columns[column].push(built);
+        destination.columns[column].push(built, tick);
         self.relocate(entity, moved, target, new_row, row);
         if !self.components.info(id).transient {
             self.announce(&ComponentAdded {
@@ -802,7 +872,10 @@ impl World {
         self.siblings_mut(old_parent)
             .retain(|&other| other != entity);
         self.siblings_mut(parent).push(entity);
-        self.record_mut(entity)?.parent = parent;
+        let tick = self.change_tick;
+        let record = self.record_mut(entity)?;
+        record.parent = parent;
+        record.hierarchy_tick = tick;
         self.announce(&ObjectReparented {
             object: entity.into(),
             old_parent: old_parent.map(Into::into),

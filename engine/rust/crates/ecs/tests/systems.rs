@@ -46,7 +46,7 @@ fn frame(delta: f32) -> FrameContext {
 }
 
 fn movement(mut movers: Query<(&mut Position, &Velocity)>, frame: Frame) {
-    for (position, velocity) in movers.iter_mut() {
+    for (mut position, velocity) in movers.iter_mut() {
         position.x += velocity.dx * frame.delta_seconds;
     }
 }
@@ -416,10 +416,10 @@ fn a_query_can_be_walked_again_and_read_in_several_ways() {
     fn walker(mut writers: Query<&mut A>, readers: Query<&B>) {
         assert_eq!((writers.len(), writers.is_empty()), (5, false));
         assert_eq!((readers.len(), readers.is_empty()), (3, false));
-        for a in writers.iter_mut() {
+        for mut a in writers.iter_mut() {
             a.0 += 10;
         }
-        for a in &mut writers {
+        for mut a in &mut writers {
             a.0 += 100;
         }
         let first: u32 = readers.iter().map(|b| b.0).sum();
@@ -458,37 +458,37 @@ fn a_system_whose_queries_match_nothing_gets_empty_queries() {
 // ---------------------------------------------------------------------------------------------------------------
 
 fn inc_a(mut q: Query<&mut A>) {
-    for a in q.iter_mut() {
+    for mut a in q.iter_mut() {
         a.0 = a.0.wrapping_add(1);
     }
 }
 fn inc_b(mut q: Query<&mut B>) {
-    for b in q.iter_mut() {
+    for mut b in q.iter_mut() {
         b.0 = b.0.wrapping_add(2);
     }
 }
 fn inc_c(mut q: Query<&mut C>) {
-    for c in q.iter_mut() {
+    for mut c in q.iter_mut() {
         c.0 = c.0.wrapping_add(3);
     }
 }
 fn a_to_b(mut q: Query<(&A, &mut B)>) {
-    for (a, b) in q.iter_mut() {
+    for (a, mut b) in q.iter_mut() {
         b.0 = b.0.wrapping_add(a.0);
     }
 }
 fn b_to_c(mut q: Query<(&B, &mut C)>) {
-    for (b, c) in q.iter_mut() {
+    for (b, mut c) in q.iter_mut() {
         c.0 = c.0.wrapping_add(b.0.wrapping_mul(3));
     }
 }
 fn c_to_a(mut q: Query<(&C, &mut A), Without<B>>) {
-    for (c, a) in q.iter_mut() {
+    for (c, mut a) in q.iter_mut() {
         a.0 ^= c.0;
     }
 }
 fn a_opt_c(mut q: Query<(&mut A, Option<&C>)>) {
-    for (a, c) in q.iter_mut() {
+    for (mut a, c) in q.iter_mut() {
         a.0 = a.0.wrapping_add(c.map_or(7, |c| c.0));
     }
 }
@@ -500,31 +500,31 @@ fn by_hand(world: &mut World, which: &[usize]) {
             0 => world
                 .query_mut::<&mut A>()
                 .unwrap()
-                .for_each(|a| a.0 = a.0.wrapping_add(1)),
+                .for_each(|mut a| a.0 = a.0.wrapping_add(1)),
             1 => world
                 .query_mut::<&mut B>()
                 .unwrap()
-                .for_each(|b| b.0 = b.0.wrapping_add(2)),
+                .for_each(|mut b| b.0 = b.0.wrapping_add(2)),
             2 => world
                 .query_mut::<&mut C>()
                 .unwrap()
-                .for_each(|c| c.0 = c.0.wrapping_add(3)),
+                .for_each(|mut c| c.0 = c.0.wrapping_add(3)),
             3 => world
                 .query_mut::<(&A, &mut B)>()
                 .unwrap()
-                .for_each(|(a, b)| b.0 = b.0.wrapping_add(a.0)),
+                .for_each(|(a, mut b)| b.0 = b.0.wrapping_add(a.0)),
             4 => world
                 .query_mut::<(&B, &mut C)>()
                 .unwrap()
-                .for_each(|(b, c)| c.0 = c.0.wrapping_add(b.0.wrapping_mul(3))),
+                .for_each(|(b, mut c)| c.0 = c.0.wrapping_add(b.0.wrapping_mul(3))),
             5 => world
                 .query_filtered_mut::<(&C, &mut A), Without<B>>()
                 .unwrap()
-                .for_each(|(c, a)| a.0 ^= c.0),
+                .for_each(|(c, mut a)| a.0 ^= c.0),
             _ => world
                 .query_mut::<(&mut A, Option<&C>)>()
                 .unwrap()
-                .for_each(|(a, c)| a.0 = a.0.wrapping_add(c.map_or(7, |c| c.0))),
+                .for_each(|(mut a, c)| a.0 = a.0.wrapping_add(c.map_or(7, |c| c.0))),
         }
     }
 }

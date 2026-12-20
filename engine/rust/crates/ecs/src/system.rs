@@ -33,7 +33,7 @@ use crate::events::{EventReader, EventWriter, Events};
 use crate::hierarchy::{Hierarchy, HierarchyView};
 use crate::query::{
     ArchetypeView, ColumnNeed, ColumnSet, Prepare, QueryData, QueryFilter, QueryIter,
-    ReadOnlyQueryData,
+    ReadOnlyQueryData, merge_needs,
 };
 use crate::resource::{
     Plain, Res, ResMut, Resource, ResourceAccess, ResourceFeed, ResourceKey, ResourceUse, Resources,
@@ -78,16 +78,23 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
         )
     }
 
-    /// The number of entities the query visits.
+    /// The number of entities the query visits (rows that [`Added`](crate::Added) and [`Changed`](crate::Changed)
+    /// filters let through are counted, the others are not).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.sets.iter().map(ColumnSet::len).sum()
+        self.sets
+            .iter()
+            .map(|set| match F::row_mask(&self.filter, set) {
+                Some(mask) => mask.iter().filter(|keep| **keep).count(),
+                None => set.len(),
+            })
+            .sum()
     }
 
     /// Whether the query visits no entity.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.sets.is_empty()
+        self.len() == 0
     }
 }
 
@@ -146,6 +153,9 @@ pub struct RunContext<'w> {
     commands: Option<&'w mut Commands>,
     resources: ResourceFeed<'w>,
     hierarchy: HierarchyView<'w>,
+    /// The tick changes of this run are recorded at, and the tick of the system's run before.
+    this_run: u64,
+    last_run: u64,
 }
 
 impl<'w> RunContext<'w> {
@@ -225,6 +235,8 @@ impl<D: QueryData, F: QueryFilter> SystemParam for Query<'_, D, F> {
             return false;
         }
         D::columns(&state.0, needs);
+        F::columns(&state.1, needs);
+        merge_needs(needs);
         true
     }
 
@@ -320,7 +332,12 @@ impl<T: Resource> SystemParam for Res<'_, T> {
             .resources
             .shared::<Plain<T>>(TypeId::of::<T>())
             .expect("the scheduler skips a system whose required resource is missing");
-        Res(&plain.0)
+        Res {
+            value: &plain.0,
+            added: plain.1,
+            changed: plain.2,
+            last_run: run.last_run,
+        }
     }
 }
 
@@ -349,7 +366,15 @@ impl<T: Resource> SystemParam for ResMut<'_, T> {
             .resources
             .unique::<Plain<T>>(TypeId::of::<T>())
             .expect("the scheduler skips a system whose required resource is missing");
-        ResMut(&mut plain.0)
+        let (this_run, last_run) = (run.this_run, run.last_run);
+        let Plain(value, added, changed) = plain;
+        ResMut {
+            value,
+            added: *added,
+            changed,
+            this_run,
+            last_run,
+        }
     }
 }
 
@@ -374,9 +399,15 @@ impl<T: Resource> SystemParam for Option<Res<'_, T>> {
     }
 
     fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Option<Res<'w, T>> {
+        let last_run = run.last_run;
         run.resources
             .shared::<Plain<T>>(TypeId::of::<T>())
-            .map(|plain| Res(&plain.0))
+            .map(|plain| Res {
+                value: &plain.0,
+                added: plain.1,
+                changed: plain.2,
+                last_run,
+            })
     }
 }
 
@@ -401,9 +432,19 @@ impl<T: Resource> SystemParam for Option<ResMut<'_, T>> {
     }
 
     fn fetch<'w>(_: &(), _: Vec<ColumnSet<'w>>, run: &mut RunContext<'w>) -> Option<ResMut<'w, T>> {
+        let (this_run, last_run) = (run.this_run, run.last_run);
         run.resources
             .unique::<Plain<T>>(TypeId::of::<T>())
-            .map(|plain| ResMut(&mut plain.0))
+            .map(|plain| {
+                let Plain(value, added, changed) = plain;
+                ResMut {
+                    value,
+                    added: *added,
+                    changed,
+                    this_run,
+                    last_run,
+                }
+            })
     }
 }
 
@@ -712,6 +753,10 @@ impl ErasedSystem for ExclusiveSystem {
         0
     }
 
+    fn last_run(&self) -> u64 {
+        0
+    }
+
     fn run<'w>(
         &mut self,
         _: Vec<Vec<ColumnSet<'w>>>,
@@ -719,6 +764,7 @@ impl ErasedSystem for ExclusiveSystem {
         _: HierarchyView<'w>,
         _: FrameContext,
         _: &'w mut Commands,
+        _: u64,
     ) {
     }
 }
@@ -796,6 +842,13 @@ impl System {
             && self.resources.is_compatible(&other.resources)
     }
 
+    /// The tick of the system's last run: [`Added`](crate::Added), [`Changed`](crate::Changed) and `is_changed`
+    /// compare against it. [`Tick::ZERO`](crate::Tick::ZERO) before the first run.
+    #[must_use]
+    pub fn last_run(&self) -> crate::Tick {
+        crate::Tick(self.inner.last_run())
+    }
+
     /// The names of the required resources that `store` lacks.
     pub(crate) fn missing(&self, store: &Resources) -> Vec<&'static str> {
         self.resources.missing(store)
@@ -812,7 +865,9 @@ pub(crate) trait ErasedSystem: Send {
     fn plan(&self, archetype: &ArchetypeView<'_>) -> Vec<Option<Vec<ColumnNeed>>>;
     /// The number of parameters.
     fn param_count(&self) -> usize;
-    /// Runs the function with the sets chosen for its parameters.
+    /// The tick of the system's last run (zero before the first).
+    fn last_run(&self) -> u64;
+    /// Runs the function with the sets chosen for its parameters; changes it makes are recorded at `this_run`.
     fn run<'w>(
         &mut self,
         feeds: Vec<Vec<ColumnSet<'w>>>,
@@ -820,12 +875,14 @@ pub(crate) trait ErasedSystem: Send {
         hierarchy: HierarchyView<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
+        this_run: u64,
     );
 }
 
 struct FunctionSystem<Marker, F: SystemParamFunction<Marker>> {
     function: F,
     state: <F::Params as SystemParams>::State,
+    last_run: u64,
     _marker: PhantomData<fn() -> Marker>,
 }
 
@@ -850,23 +907,36 @@ where
         <F::Params as SystemParams>::count()
     }
 
+    fn last_run(&self) -> u64 {
+        self.last_run
+    }
+
     fn run<'w>(
         &mut self,
-        feeds: Vec<Vec<ColumnSet<'w>>>,
+        mut feeds: Vec<Vec<ColumnSet<'w>>>,
         resources: ResourceFeed<'w>,
         hierarchy: HierarchyView<'w>,
         frame: FrameContext,
         commands: &'w mut Commands,
+        this_run: u64,
     ) {
+        let last_run = self.last_run;
+        for set in feeds.iter_mut().flatten() {
+            set.this_run = this_run;
+            set.last_run = last_run;
+        }
         let mut run = RunContext {
             feeds: feeds.into_iter(),
             frame,
             commands: Some(commands),
             resources,
             hierarchy,
+            this_run,
+            last_run,
         };
         let items = <F::Params as SystemParams>::fetch(&self.state, &mut run);
         self.function.run(items);
+        self.last_run = this_run;
     }
 }
 
@@ -919,6 +989,7 @@ where
             inner: Box::new(FunctionSystem::<Marker, F> {
                 function: self,
                 state,
+                last_run: 0,
                 _marker: PhantomData,
             }),
         })

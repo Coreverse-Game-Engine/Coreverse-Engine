@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, **E6**, the hierarchy view and transforms, and **E7**, saving and loading scenes. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, **E6**, the hierarchy view and transforms, and **E7**, saving and loading scenes, and **E8**, change detection. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -69,7 +69,7 @@ let frozen = world.query_filtered::<Entity, (With<Frozen>, Without<Tag>)>();
 
 | Item | Purpose |
 |:-----|:--------|
-| `QueryData` | What a query hands out: `&T`, `&mut T`, `Entity`, `Option<&T>`, `Option<&mut T>`, and tuples of up to eight of these. Sealed (not implementable outside the crate). |
+| `QueryData` | What a query hands out: `&T`, `&mut T` (since E8 a `Mut<T>` that derefs to `T`), `Ref<T>` (E8), `Entity`, `Option<&T>`, `Option<&mut T>`, and tuples of up to eight of these. Sealed (not implementable outside the crate). |
 | `ReadOnlyQueryData` | The data that only reads (`&T`, `Entity`, `Option<&T>` and tuples of them): `World::query` and `entity_query` need only `&World`. |
 | `QueryFilter` | `()`, `With<T>`, `Without<T>` and tuples of up to eight filters. They narrow the visits without handing anything out. |
 | `World::query`, `query_filtered` | Read-only visits, on `&World`. Return a `QueryIter`. |
@@ -96,7 +96,7 @@ away from `&World`.
 | D6 | Queries are real iterators over ordinary slice iterators, with no `unsafe`. The price is that each query borrows the world for as long as it lives, and that two queries cannot run at once on one `&mut World`. Systems get round that by taking the columns of the world apart (E4, D15), still without `unsafe`. |
 | D7 | `query_mut` returns a `Result`, because the conflict of one type accessed twice with a write is only visible from the types, not to the compiler. `query` on `&World` cannot conflict and returns the iterator directly. |
 | D8 | The access set depends on types only (`TypeKey`), not on a world, so a scheduler can compute and compare it before any world exists. |
-| D9 | Filters are `With` and `Without` (and tuples) only; `Or`, `Changed` and `Added` need change detection (E8). Tuple size is limited to eight, by macro. |
+| D9 | Filters are `With` and `Without` (and tuples) only; `Changed` and `Added` came with change detection (E8), `Or` is still open. Tuple size is limited to eight, by macro. |
 | D10 | Queries scan all archetypes each time and resolve component ids per call; a cached query state (the list of matching archetypes) is deferred until benchmarks (E9) show it matters. |
 
 ## Deferred commands (E3)
@@ -320,7 +320,7 @@ schedule.add_system("update", cull_and_draw)?;    // reads Query<(&Mesh, &Global
 | D28 | The hierarchy is **not** moved into components or columns (this settles the open question of D3): the entity table already gives O(1) parent/children access, the contract suite and scene capture depend on it, and a `Parent`/`Children` component pair would need keeping in sync with the entity's own record. What was missing was access from systems, which `HierarchyView` provides. |
 | D29 | `GlobalTransform` is a **transient** component: registered with `register_transient`, it is derived data, so it is not listed by `Scene::component_types`, not reachable by key (`component`, `has_component` say no; `add_component` / `remove_component` refuse), never captured into `SceneData`, and adding or removing it announces no event. The typed API, queries and systems see it like any other component. The component is registered the first time propagation runs (so component ids of worlds that never propagate do not change). |
 | D30 | An **exclusive system** conflicts with every other system, so it is alone in its wave and is a barrier inside its stage: everything added before it is finished, everything added after it waits. It takes `&mut World` and has no parameters, no commands and no resources of its own; its changes are immediate, not deferred. It is the first place where a scheduled function sees the whole world, so it is kept to what cannot be split into queries (propagation, rebuilding an index). |
-| D31 | Propagation walks the whole hierarchy on every call. It does not look at what changed; that is E8's work (change flags on `Transform` and on the hierarchy), after which the walk can skip clean subtrees. Until then the cost is linear in the number of objects, with a component lookup per object. |
+| D31 | Propagation walked the whole hierarchy on every call in E6. Since E8 it is incremental (D45); the full walk is `propagate_transforms_full`. |
 | D32 | `Transform::mul_transform` stays the cheap approximation for code that wants a `Transform` back; the stored world data is the matrix, because it is the only form that is exact for every hierarchy. |
 | D33 | Not in E6: dirty flags (E8), a `GlobalTransform` for inverse use (`inverse()` of the matrix when needed), transform interpolation, world-space setters (`set_global_translation`) beyond `set_parent_keeping_world_transform`, hierarchy-aware despawn commands (despawn already removes the whole subtree), `Children`/`Parent` as queryable data. |
 
@@ -352,10 +352,73 @@ are not part of a scene (D21).
 | D37 | **Speed is not the argument.** Measured once on 50 000 objects x 4 components, `load_scene` is about 10 % faster than `apply` (0.17 s against 0.18 s, release) and `save_scene` about equal to `capture`; the time is mostly the `Value` conversion through reflection, which both share (not profiled). A typed codec without `Value` is an E9 question; until then the reason to use these methods is the atomic load and the clean archetypes. |
 | D38 | Not in E7: scene files on disk and project integration (the `project-system` and `asset` milestones), prefab instancing with new uuids, merging two scenes with uuid remapping, saving resources, binary scene format. |
 
+## Change detection (E8)
+
+Systems often need only what changed: the transforms that moved, the health that dropped, the resource that was
+rewritten. E8 gives every component value and every resource two ticks (when it was added, when it was last changed),
+gives every system a tick for each of its runs, and lets queries filter on them.
+
+```rust
+fn on_damage(hits: Query<(Entity, &Health), Changed<Health>>, newcomers: Query<Entity, Added<Health>>) { /* ... */ }
+fn heal(mut healths: Query<&mut Health>) {
+    for mut health in &mut healths {
+        if health.current < health.max { health.current += 1; }   // only these rows count as changed
+    }
+}
+```
+
+| Item | Purpose |
+|:-----|:--------|
+| `Tick` | A moment in the world's life, counted in changes; `Tick::ZERO` is before everything. |
+| `World::checkpoint()`, `World::change_tick()` | `checkpoint` returns a tick that everything changed from now on is newer than; `change_tick` is the tick changes are recorded at now. |
+| `Added<T>`, `Changed<T>` | Row filters: only entities whose `T` was added / added or changed after the last run of the system. They visit entities that have a `T` and do not hand it out. In a system the comparison is with the system's own last run; in `World::query_filtered_since(since)` and `query_filtered_mut_since(since)` with `since`. `query_filtered` compares with `Tick::ZERO`. |
+| `Mut<'w, T>` | What `&mut T` hands out. Derefs to `T`; a **mutable deref** records the change (`*a = ..`, `a.x += 1`), looking does not. `is_added`, `is_changed`, `set_changed`, `bypass_change_detection`, `into_inner`. |
+| `Ref<'w, T>` | A query item that reads `T` and knows its ticks: `is_added`, `is_changed`, `added()`, `last_changed()`. |
+| `Res::is_added/is_changed`, `ResMut::is_added/is_changed/set_changed/bypass_change_detection`, `World::is_resource_changed(since)` | The same for resources. `ResMut` records a change on a mutable deref; `World::insert_resource` (a replacement counts as a change) and `resource_mut` record one. |
+| `System::last_run()` | The tick of the system's last run. |
+
+**How a system sees changes.** Every run of a system takes the next tick from the world, in the order the systems run,
+so no two runs share one. A value is new for a system if it was added or changed after that system's last run (its
+first run sees everything as added). So what a system changes is newer than what ran before it and older than what runs
+after it: a reader added after a writer sees the change in the same frame, a reader added before it in the next frame,
+each exactly once; and a system does not see its own changes as news on its next run, but it sees the changes that code
+with `&mut World` made in between.
+
+**Where changes are recorded.** Through `Mut` (on the mutable deref), `World::get_mut`, `World::insert` and the scene's
+`add_component` / `component_mut`, `load_scene`, and for resources as above. A move between archetypes keeps the ticks of
+the components that stay. **Removal is not tracked**: there is nothing left to carry a tick (use the scene's events).
+
+**Scheduling.** A `Changed<T>` or `Added<T>` filter reads the ticks of `T`'s column, so for the conflict graph it counts
+as a read of `T` (a system that writes `T` is not run at the same time), but inside one query it may sit next to `&mut T`
+(`Query<&mut T, Changed<T>>`). The column is given to the query even if the data does not ask for it.
+
+### Incremental transform propagation
+
+`World::propagate_transforms()` now does only what changed since its last call: objects whose `Transform` column ticks
+say changed or added, objects without a `GlobalTransform`, objects that were made or got another parent (the entity
+table keeps a `hierarchy_tick` for that, since the hierarchy is not a component), and objects that lost their
+`Transform` (found per archetype, without looking at single objects). They are processed top down by depth; an object's
+children are queued only if its matrix really changed (an object without a `Transform` always passes the change on). A
+`GlobalTransform` is written only when its value differs, so `Changed<GlobalTransform>` means that the matrix moved.
+`propagate_transforms_full()` looks at everything, writes the same way, and is what the tests compare against.
+
+### Decisions of E8
+
+| # | Decision |
+|:--|:---------|
+| D39 | **Ticks live in the columns**, two `Vec<u64>` next to the values (added, changed). 64 bits, so there is no wrap-around handling and no periodic clamping, at the price of 16 bytes per component value. They move with the value between archetypes. |
+| D40 | **`&mut T` hands out `Mut<T>`.** That is a source-level change for code that named the item (`|a: &mut T|`, passing it where `&mut T` is expected); code that only dereferences keeps working, and needs `mut` on the binding. It is the only way to record a change precisely (on the mutable deref) without marking every row a query visits. Tests of E1-E7 needed nothing but `mut` bindings. |
+| D41 | **One tick per system run**, taken in running order when the wave is made, rather than one per frame; this is what makes "a reader after a writer sees it in the same frame, a reader before it in the next, once" true and testable. Exclusive systems take no tick (they use the world's current one, or `checkpoint`). |
+| D42 | **Row filters are masks.** `QueryFilter::row_mask` gives a `Vec<bool>` per archetype, computed before the data takes its columns, and the iterator skips runs of rows that fail with `nth`. A mask allocation per archetype per walk is the price; `Query::len` and `is_empty` count through it. |
+| D43 | **Time moves only through `checkpoint` and system runs.** World-level writes stamp the current tick without advancing it; a system's run or a `checkpoint` advances it. So a write made after a checkpoint is newer than it, and a write made before a system's run but after its previous one is seen by it. |
+| D44 | Resources get ticks too (D27 promised it): `Res`/`ResMut` carry them, `ResMut` records on a mutable deref. Replacing a resource keeps its `added` tick and counts as a change. |
+| D45 | Propagation is incremental and writes only differing matrices; its safety net is `propagate_transforms_full`, needed only after changes that bypass detection (`Mut::bypass_change_detection`). |
+| D46 | Not in E8: `RemovedComponents`, `Or` filters, `Changed` on `Option<&T>`, `Added`/`Changed` for the hierarchy as a queryable thing, a `Tick` for events, per-field change detection, benchmarks (E9). |
+
 ## Not yet
 
-Change detection and incremental transform propagation (E8), benchmarks, Miri runs and the FFI decision, including a
-faster codec for scenes (E9).
+Benchmarks, Miri runs for every milestone's tests and the FFI decision, including a faster codec for scenes (E9);
+`Or` filters and removal detection if they turn out to be needed.
 
 ## Tests
 
@@ -364,6 +427,13 @@ cargo test -p ecs
 ```
 
 * `tests/conformance.rs` runs the suite of `object-system` against `World`.
+* `tests/change_detection.rs` and `tests/incremental_transform.rs` cover E8: added versus changed since a checkpoint,
+  `Mut` marking only written rows, `Ref`, `bypass_change_detection`, ticks surviving archetype moves, filters
+  combined with `With`/`Without` and with each other, `Changed<T>` next to `&mut T`, a reader before and after a
+  writer in a schedule, a system's own changes, `Query::len`, the conflict graph, resources, a pool against no pool,
+  a random sequence of operations against a model that counts steps, and incremental propagation: what it rewrites,
+  where it stops, new/reparented/removed objects, a bypassed change, and equality with the recursive definition after
+  random changes.
 * `tests/scene_io.rs` covers E7: `save_scene` against `capture` and `load_scene` against `apply` on random worlds
   (also with children before parents), JSON text, `World` -> `ReferenceScene` -> `World`, the atomic failures (unknown
   type, type unknown to the world, wrong shape, taken uuid, a loop; each in the last object, with an event counter),

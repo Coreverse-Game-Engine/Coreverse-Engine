@@ -31,7 +31,8 @@ pub enum QueryError {
 /// not on a world, so a scheduler can compute it once and compare it with the access of other queries.
 ///
 /// * [`reads`](Self::reads) and [`writes`](Self::writes) are the types whose values the query hands out
-///   (`Option<&T>` and `Option<&mut T>` count);
+///   (`Option<&T>` and `Option<&mut T>` count) or, for reads, whose change ticks it looks at ([`Added`](crate::Added),
+///   [`Changed`](crate::Changed)): a writer of the type changes those ticks;
 /// * [`required`](Self::required) are the types an entity must have to be visited (the non-optional data and
 ///   the [`With`](crate::With) filters);
 /// * [`excluded`](Self::excluded) are the types an entity must not have ([`Without`](crate::Without)).
@@ -122,6 +123,7 @@ impl Access {
 #[derive(Default)]
 pub struct RawAccess {
     reads: Vec<TypeKey>,
+    tick_reads: Vec<TypeKey>,
     writes: Vec<TypeKey>,
     required: Vec<TypeKey>,
     excluded: Vec<TypeKey>,
@@ -144,6 +146,12 @@ impl RawAccess {
         if required {
             push_unique(&mut self.required, key);
         }
+    }
+
+    /// Records that the query looks at the change ticks of `T` (an `Added` or `Changed` filter). That is a read of
+    /// `T` as far as other queries go, but it does not clash with a write of `T` in the same query.
+    pub fn read_ticks<T: Component>(&mut self) {
+        push_unique(&mut self.tick_reads, T::static_type_info().key());
     }
 
     /// Records that an entity needs `T` (a `With` filter).
@@ -175,6 +183,11 @@ impl RawAccess {
         }
         for key in self.writes {
             push_unique(&mut access.writes, key);
+        }
+        for key in self.tick_reads {
+            if !contains(&access.writes, key) {
+                push_unique(&mut access.reads, key);
+            }
         }
         Ok(access)
     }

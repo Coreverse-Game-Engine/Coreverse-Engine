@@ -277,7 +277,7 @@ fn build_busy_world() -> (World, Schedule) {
             "update",
             "bump",
             |mut counters: Query<&mut Counter>, clock: Res<Clock>| {
-                for counter in counters.iter_mut() {
+                for mut counter in counters.iter_mut() {
                     counter.0 += clock.seconds as u32 + 1;
                 }
             },

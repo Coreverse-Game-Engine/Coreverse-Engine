@@ -415,6 +415,8 @@ fn split_archetype<'w>(
                 components,
                 columns: taken,
                 entities,
+                this_run: 0,
+                last_run: 0,
             });
         }
     }
@@ -455,6 +457,16 @@ fn run_wave(
             job.system.inner.refresh(&prepare);
         }
     }
+    // Every run gets a tick of its own, in the order the systems run in, so what one system changes is newer than
+    // what ran before it and older than what runs after it (see `Tick`).
+    let this_runs: Vec<u64> = jobs
+        .iter()
+        .map(|_| {
+            let tick = world.change_tick;
+            world.change_tick += 1;
+            tick
+        })
+        .collect();
     let mut feeds: Vec<Vec<Vec<ColumnSet<'_>>>> = jobs
         .iter()
         .map(|job| {
@@ -482,27 +494,33 @@ fn run_wave(
     let accesses: Vec<&ResourceAccess> = jobs.iter().map(|job| &job.system.resources).collect();
     let resource_feeds = split_resources(&mut world.resources, &accesses);
     let frame = *frame;
-    let runs: Vec<(&mut &mut Job<'_>, Vec<Vec<ColumnSet<'_>>>, ResourceFeed<'_>)> = jobs
+    let runs: Vec<(
+        &mut &mut Job<'_>,
+        Vec<Vec<ColumnSet<'_>>>,
+        ResourceFeed<'_>,
+        u64,
+    )> = jobs
         .iter_mut()
         .zip(feeds)
         .zip(resource_feeds)
-        .map(|((job, feed), resources)| (job, feed, resources))
+        .zip(this_runs)
+        .map(|(((job, feed), resources), this_run)| (job, feed, resources, this_run))
         .collect();
     match pool {
         Some(pool) if runs.len() > 1 => pool.scope(|scope| {
-            for (job, feed, resources) in runs {
+            for (job, feed, resources, this_run) in runs {
                 scope.spawn(move || {
                     job.system
                         .inner
-                        .run(feed, resources, hierarchy, frame, job.commands);
+                        .run(feed, resources, hierarchy, frame, job.commands, this_run);
                 });
             }
         }),
         _ => {
-            for (job, feed, resources) in runs {
+            for (job, feed, resources, this_run) in runs {
                 job.system
                     .inner
-                    .run(feed, resources, hierarchy, frame, job.commands);
+                    .run(feed, resources, hierarchy, frame, job.commands, this_run);
             }
         }
     }

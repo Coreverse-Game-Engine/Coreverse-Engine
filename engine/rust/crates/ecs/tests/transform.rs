@@ -341,7 +341,7 @@ fn the_command_keeps_the_world_transform_too() {
 struct Log(Vec<String>);
 
 fn mover(mut transforms: Query<&mut Transform>) {
-    for transform in &mut transforms {
+    for mut transform in &mut transforms {
         transform.translation.x += 1.0;
     }
 }

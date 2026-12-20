@@ -219,7 +219,7 @@ fn run(seed: u64, steps: usize) {
         check_queries(&world, &what);
         if step % 7 == 0 {
             // A change made through a query and the same change made through the scene must agree.
-            for health in world.query_mut::<&mut Health>().unwrap() {
+            for mut health in world.query_mut::<&mut Health>().unwrap() {
                 health.current = health.current.wrapping_add(1);
             }
             for id in reference.objects() {

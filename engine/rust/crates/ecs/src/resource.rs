@@ -7,7 +7,9 @@
 //! treats them like components: a system that changes a resource never runs at the same time as another system
 //! that uses it.
 //!
-//! Resources are not reflected and do not take part in scene files (D21).
+//! Resources are not reflected and do not take part in scene files (D21). Like components they remember when they
+//! were added and last changed (E8): [`Res`] and [`ResMut`] answer `is_added` and `is_changed` for the system that
+//! asks, and [`ResMut`] records a change when it is dereferenced mutably (see [`Tick`](crate::Tick)).
 
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
@@ -27,8 +29,8 @@ pub(crate) trait Stored: Any + Send + Sync {
     fn advance(&mut self) {}
 }
 
-/// A resource in the store.
-pub(crate) struct Plain<T>(pub(crate) T);
+/// A resource in the store, with the tick it was added at and the tick it was last changed at.
+pub(crate) struct Plain<T>(pub(crate) T, pub(crate) u64, pub(crate) u64);
 
 impl<T: Resource> Stored for Plain<T> {}
 
@@ -191,10 +193,21 @@ pub struct Resources {
 }
 
 impl Resources {
-    pub(crate) fn insert<T: Resource>(&mut self, value: T) -> Option<T> {
-        let old = self.map.insert(TypeId::of::<T>(), Box::new(Plain(value)))?;
-        let old: Box<dyn Any> = old;
-        old.downcast::<Plain<T>>().ok().map(|plain| plain.0)
+    /// Puts `value` in the store as added (or, if it replaces one, changed) at `tick`; returns the value replaced.
+    pub(crate) fn insert<T: Resource>(&mut self, value: T, tick: u64) -> Option<T> {
+        let old = self
+            .map
+            .insert(TypeId::of::<T>(), Box::new(Plain(value, tick, tick)));
+        let old: Box<dyn Any> = old?;
+        let old = old.downcast::<Plain<T>>().ok()?;
+        // A replaced resource keeps the tick it was first added at.
+        if let Some(stored) = self.map.get_mut(&TypeId::of::<T>()) {
+            let stored: &mut dyn Any = &mut **stored;
+            if let Some(stored) = stored.downcast_mut::<Plain<T>>() {
+                stored.1 = old.1;
+            }
+        }
+        Some(old.0)
     }
 
     pub(crate) fn remove<T: Resource>(&mut self) -> Option<T> {
@@ -207,9 +220,13 @@ impl Resources {
         stored.downcast_ref::<Plain<T>>().map(|plain| &plain.0)
     }
 
-    pub(crate) fn get_mut<T: Resource>(&mut self) -> Option<&mut T> {
+    /// The resource for changing; counts as a change at `tick`.
+    pub(crate) fn get_mut<T: Resource>(&mut self, tick: u64) -> Option<&mut T> {
         let stored: &mut dyn Any = &mut **self.map.get_mut(&TypeId::of::<T>())?;
-        stored.downcast_mut::<Plain<T>>().map(|plain| &mut plain.0)
+        stored.downcast_mut::<Plain<T>>().map(|plain| {
+            plain.2 = tick;
+            &mut plain.0
+        })
     }
 
     /// The stored value under `id`, if it is an `S`.
@@ -326,44 +343,96 @@ pub(crate) fn split_resources<'w>(
 
 /// A system parameter: shared access to the resource `T`. The system is skipped (and reported) when the world has
 /// no `T`; take `Option<Res<T>>` to run without it.
-pub struct Res<'w, T: Resource>(pub(crate) &'w T);
+pub struct Res<'w, T: Resource> {
+    pub(crate) value: &'w T,
+    pub(crate) added: u64,
+    pub(crate) changed: u64,
+    pub(crate) last_run: u64,
+}
+
+impl<T: Resource> Res<'_, T> {
+    /// Whether the resource was added after the last run of this system.
+    #[must_use]
+    pub fn is_added(&self) -> bool {
+        self.added > self.last_run
+    }
+
+    /// Whether the resource was added or changed after the last run of this system.
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        self.changed > self.last_run
+    }
+}
 
 impl<T: Resource> Deref for Res<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        self.0
+        self.value
     }
 }
 
-/// A system parameter: unique access to the resource `T`. The system is skipped (and reported) when the world
-/// has no `T`; take `Option<ResMut<T>>` to run without it.
-pub struct ResMut<'w, T: Resource>(pub(crate) &'w mut T);
+/// A system parameter: unique access to the resource `T`; dereferencing it mutably records a change. The system is
+/// skipped (and reported) when the world has no `T`; take `Option<ResMut<T>>` to run without it.
+pub struct ResMut<'w, T: Resource> {
+    pub(crate) value: &'w mut T,
+    pub(crate) added: u64,
+    pub(crate) changed: &'w mut u64,
+    pub(crate) this_run: u64,
+    pub(crate) last_run: u64,
+}
+
+impl<T: Resource> ResMut<'_, T> {
+    /// Whether the resource was added after the last run of this system.
+    #[must_use]
+    pub fn is_added(&self) -> bool {
+        self.added > self.last_run
+    }
+
+    /// Whether the resource was added or changed after the last run (changes made through this parameter count).
+    #[must_use]
+    pub fn is_changed(&self) -> bool {
+        *self.changed > self.last_run
+    }
+
+    /// Marks the resource as changed without touching it.
+    pub fn set_changed(&mut self) {
+        *self.changed = self.this_run;
+    }
+
+    /// The resource for changing **without** marking it.
+    pub fn bypass_change_detection(&mut self) -> &mut T {
+        self.value
+    }
+}
 
 impl<T: Resource> Deref for ResMut<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        self.0
+        self.value
     }
 }
 
 impl<T: Resource> DerefMut for ResMut<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.0
+        *self.changed = self.this_run;
+        self.value
     }
 }
 
 impl World {
     /// Puts `value` in the world as the resource of its type and returns the one it replaces.
     pub fn insert_resource<T: Resource>(&mut self, value: T) -> Option<T> {
-        self.resources.insert(value)
+        let tick = self.change_tick;
+        self.resources.insert(value, tick)
     }
 
     /// Makes the resource `T` from its default if the world has none.
     pub fn init_resource<T: Resource + Default>(&mut self) {
         if !self.contains_resource::<T>() {
-            self.resources.insert(T::default());
+            let tick = self.change_tick;
+            self.resources.insert(T::default(), tick);
         }
     }
 
@@ -378,9 +447,19 @@ impl World {
         self.resources.get()
     }
 
-    /// The resource `T` for changing, if the world has one.
+    /// The resource `T` for changing, if the world has one. Counts as a change of the resource.
     pub fn resource_mut<T: Resource>(&mut self) -> Option<&mut T> {
-        self.resources.get_mut()
+        let tick = self.change_tick;
+        self.resources.get_mut(tick)
+    }
+
+    /// Whether the resource `T` was added or changed after `since` (see [`World::checkpoint`]); `false` if the
+    /// world has none.
+    #[must_use]
+    pub fn is_resource_changed<T: Resource>(&self, since: crate::Tick) -> bool {
+        self.resources
+            .get_stored::<Plain<T>>(TypeId::of::<T>())
+            .is_some_and(|plain| plain.2 > since.0)
     }
 
     /// Whether the world has a resource of type `T`.

@@ -88,7 +88,7 @@ fn a_query_visits_the_entities_that_have_everything_it_asks_for() {
 #[test]
 fn a_mutable_query_changes_components_in_place() {
     let (mut world, es) = sample();
-    for (position, velocity) in world.query_mut::<(&mut Position, &Velocity)>().unwrap() {
+    for (mut position, velocity) in world.query_mut::<(&mut Position, &Velocity)>().unwrap() {
         position.x += velocity.dx * 10;
         position.y += velocity.dy;
     }
@@ -121,7 +121,7 @@ fn optional_data_is_none_where_the_component_is_missing() {
         .query_mut::<(&Position, Option<&mut Velocity>)>()
         .unwrap()
     {
-        if let Some(velocity) = velocity {
+        if let Some(mut velocity) = velocity {
             velocity.dx = position.x * 100;
         }
     }
@@ -152,7 +152,7 @@ fn filters_narrow_without_handing_anything_out() {
 #[test]
 fn a_mutable_query_may_have_a_filter_on_the_type_it_changes() {
     let (mut world, es) = sample();
-    for position in world
+    for mut position in world
         .query_filtered_mut::<&mut Position, With<Frozen>>()
         .unwrap()
     {
@@ -278,7 +278,7 @@ fn querying_one_entity() {
         Some((es[4], None))
     );
 
-    if let Some(position) = world.entity_query_mut::<&mut Position>(es[7]).unwrap() {
+    if let Some(mut position) = world.entity_query_mut::<&mut Position>(es[7]).unwrap() {
         position.x = -7;
     }
     assert_eq!(world.get::<Position>(es[7]).unwrap().x, -7);
@@ -310,7 +310,7 @@ fn queries_see_every_row_of_large_archetypes_and_survive_moves() {
             world.insert(e, Velocity { dx: 1, dy: 0 }).unwrap();
         }
     }
-    for (position, velocity) in world.query_mut::<(&mut Position, &Velocity)>().unwrap() {
+    for (mut position, velocity) in world.query_mut::<(&mut Position, &Velocity)>().unwrap() {
         position.y += velocity.dx;
     }
     let moved = world
