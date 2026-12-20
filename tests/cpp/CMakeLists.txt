@@ -541,8 +541,18 @@ if(BUILD_RENDERER)
                 EXIT 64 OUTPUT "cannot be used together"
                 ARGS --project ${CV_E2_DIR}/empty --no-recents --recents-file ${CV_E2_DIR}/recents-never.json)
         cv_add_editor_run_test(editor_recents_option_without_project
-                EXIT 64 OUTPUT "only work together with --project"
-                ARGS --no-recents)
+                EXIT 64 OUTPUT "need a project to open"
+                ARGS --no-recents --smoke-frames 5)
+        # Editor milestone E4 proof: the welcome screen and the New Project dialog, driven the way their buttons do
+        # (WelcomeSmokeTest.cpp): input rules, create and its failure, opening a project (missing, not a project, clean,
+        # with warnings and Continue / Back), forget / remove missing / clear, and both dialogs rendered once. Needs a Qt
+        # platform but no GPU; the list of recent projects is in memory and the work is in a temporary folder.
+        cv_add_editor_run_test(editor_welcome_smoke
+                EXIT 0 OUTPUT "welcome smoke: all checks passed"
+                ARGS --smoke-welcome)
+        cv_add_editor_run_test(editor_welcome_smoke_options_conflict
+                EXIT 64 OUTPUT "cannot be combined"
+                ARGS --smoke-welcome --no-welcome)
         cv_add_editor_run_test(editor_project_recents_and_logs
                 EXIT 0 LABELS "gpu;editor" TIMEOUT 120
                 ARGS --project ${CV_M7_PROJECT_DIR} --recents-file ${CV_E2_DIR}/recents.json --smoke-frames 30

@@ -12,6 +12,10 @@
 // renders N frames, resizes the window on the way, and exits (see
 // EditorWindow::enableSmokeTest()).
 //
+// Editor milestone E4: started without `--project` (and not as a smoke test) the editor shows the welcome screen first
+// (ui/WelcomeDialog): the recent projects, New Project, Open Folder, Open Project File. The project that is picked
+// there goes through the same steps below as one named on the command line.
+//
 // Editor milestone E2: `--project` goes through the project system (cv_ffi::project, since E3 by way of
 // editor::ProjectService): the manifest is read and
 // checked, the engine version compared, the layout inspected, the project is recorded in the list of recent
@@ -29,10 +33,12 @@
 #include <utility>
 
 #include "EditorWindow.hpp"
+#include "WelcomeSmokeTest.hpp"
 #include "cv-ffi/Project.hpp"
 #include "cv-ffi/Vfs.hpp"
 #include "project/ProjectService.hpp"
 #include "renderer/Diagnostics.hpp"
+#include "ui/WelcomeDialog.hpp"
 
 namespace {
 
@@ -103,17 +109,32 @@ int main(int argc, char** argv)
     const QCommandLineOption recentsFileOption(
         QStringLiteral("recents-file"),
         QStringLiteral(
-            "With --project: keep the list of recent projects in <file> instead of the user's standard list "
-            "(shared with the launcher)."
+            "With --project or the welcome screen: keep the list of recent projects in <file> instead of the user's "
+            "standard list (shared with the launcher)."
         ),
         QStringLiteral("file")
     );
     parser.addOption(recentsFileOption);
+    const QCommandLineOption noWelcomeOption(
+        QStringLiteral("no-welcome"),
+        QStringLiteral(
+            "Without --project: do not show the welcome screen, open the editor with no project (the built-in scene)."
+        )
+    );
+    parser.addOption(noWelcomeOption);
+    const QCommandLineOption smokeWelcomeOption(
+        QStringLiteral("smoke-welcome"),
+        QStringLiteral(
+            "Run the automated test of the welcome screen and the New Project dialog (in a temporary folder, with the "
+            "list of recent projects in memory), then exit: 0 if every check passed. For automated tests."
+        )
+    );
+    parser.addOption(smokeWelcomeOption);
     const QCommandLineOption noRecentsOption(
         QStringLiteral("no-recents"),
         QStringLiteral(
-            "With --project: keep the list of recent projects in memory only, so nothing is read or written. "
-            "For automated tests."
+            "With --project or the welcome screen: keep the list of recent projects in memory only, so nothing is "
+            "read or written. For automated tests."
         )
     );
     parser.addOption(noRecentsOption);
@@ -147,8 +168,28 @@ int main(int argc, char** argv)
         return 64; // EX_USAGE
     }
 
-    if ((parser.isSet(recentsFileOption) || parser.isSet(noRecentsOption)) && !parser.isSet(projectOption)) {
-        qCritical() << "--recents-file and --no-recents only work together with --project";
+    if (parser.isSet(smokeWelcomeOption)) {
+        for (const QCommandLineOption* other :
+             {&smokeOption, &projectOption, &recentsFileOption, &noRecentsOption, &noWelcomeOption}) {
+            if (parser.isSet(*other)) {
+                qCritical() << "--smoke-welcome cannot be combined with other options";
+                return exit_code::kUsage;
+            }
+        }
+        return editor::RunWelcomeSmokeTest();
+    }
+
+    // The welcome screen is for a person: not for a smoke test, not when the editor is told to start bare.
+    const bool showWelcome = !parser.isSet(projectOption) && smokeFrames == 0 && !parser.isSet(noWelcomeOption);
+
+    if ((parser.isSet(recentsFileOption) || parser.isSet(noRecentsOption)) && !parser.isSet(projectOption) &&
+        !showWelcome) {
+        qCritical() << "--recents-file and --no-recents need a project to open: use --project, or start the editor "
+                       "without --smoke-frames and --no-welcome to get the welcome screen";
+        return exit_code::kUsage;
+    }
+    if (parser.isSet(noWelcomeOption) && parser.isSet(projectOption)) {
+        qCritical() << "--no-welcome only works without --project";
         return exit_code::kUsage;
     }
 
@@ -163,22 +204,17 @@ int main(int argc, char** argv)
     // once), so switching projects means starting the editor again.
     editor::ProjectService projectService;
     std::optional<cv_ffi::project::Info> project;
-    if (parser.isSet(projectOption)) {
-        const QString projectPath = parser.value(projectOption);
-        if (!QFileInfo::exists(projectPath)) {
-            // Say so plainly instead of the project system's "no .coreproject file here".
-            qCritical().noquote() << "the project" << projectPath << "does not exist";
-            return exit_code::kNoInput;
-        }
 
-        // The list of recent projects: a file of the user's choosing, memory only, or the standard list.
-        editor::ProjectService::RecentsSetup recents;
-        if (parser.isSet(recentsFileOption)) {
-            recents.mode = editor::ProjectService::RecentsMode::File;
-            recents.file = parser.value(recentsFileOption);
-        } else if (parser.isSet(noRecentsOption)) {
-            recents.mode = editor::ProjectService::RecentsMode::MemoryOnly;
-        }
+    // The list of recent projects: a file of the user's choosing, memory only, or the standard list.
+    editor::ProjectService::RecentsSetup recents;
+    if (parser.isSet(recentsFileOption)) {
+        recents.mode = editor::ProjectService::RecentsMode::File;
+        recents.file = parser.value(recentsFileOption);
+    } else if (parser.isSet(noRecentsOption)) {
+        recents.mode = editor::ProjectService::RecentsMode::MemoryOnly;
+    }
+
+    if (parser.isSet(projectOption) || showWelcome) {
         if (const auto initialized = projectService.initialize(recents); !initialized) {
             qCritical().noquote() << "cannot start the project system -" << editor::ErrorText(initialized.error());
             return exit_code::kSoftware;
@@ -189,12 +225,29 @@ int main(int argc, char** argv)
             qWarning().noquote() << "the list of recent projects is unusable and is not kept this time -"
                                  << projectService.recentsWarning();
         }
+    }
 
+    if (parser.isSet(projectOption)) {
+        const QString projectPath = parser.value(projectOption);
+        if (!QFileInfo::exists(projectPath)) {
+            // Say so plainly instead of the project system's "no .coreproject file here".
+            qCritical().noquote() << "the project" << projectPath << "does not exist";
+            return exit_code::kNoInput;
+        }
         if (const auto opened = projectService.open(projectPath); !opened) {
             qCritical().noquote() << "cannot open the project" << projectPath << "-"
                                   << editor::ErrorText(opened.error());
             return ExitCodeFor(opened.error().kind);
         }
+    } else if (showWelcome) {
+        // The person picks (or creates) the project; closing the screen any other way ends the editor.
+        editor::WelcomeDialog welcome(projectService);
+        if (welcome.exec() != QDialog::Accepted || !projectService.isOpen()) {
+            return 0;
+        }
+    }
+
+    if (projectService.isOpen()) {
         if (!projectService.info()) {
             qCritical() << "cannot read the project's information";
             return exit_code::kSoftware;

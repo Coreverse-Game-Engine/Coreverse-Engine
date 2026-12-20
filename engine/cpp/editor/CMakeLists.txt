@@ -53,6 +53,27 @@ target_link_libraries(editor_project
         compiler_warnings
 )
 
+# Editor milestone E4: the project screens - WelcomeDialog (recent projects, New Project, Open Folder, Open Project File),
+# NewProjectDialog and the delegate that draws the list - on top of ProjectService. QtWidgets, no renderer, no GPU.
+add_library(editor_ui STATIC
+        src/ui/NewProjectDialog.cpp
+        src/ui/NewProjectDialog.hpp
+        src/ui/RecentProjectDelegate.cpp
+        src/ui/RecentProjectDelegate.hpp
+        src/ui/WelcomeDialog.cpp
+        src/ui/WelcomeDialog.hpp
+)
+set_target_properties(editor_ui PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(editor_ui PUBLIC src)
+target_compile_features(editor_ui PUBLIC cxx_std_23)
+target_link_libraries(editor_ui
+        PUBLIC
+        editor_project
+        Qt6::Widgets
+        PRIVATE
+        compiler_warnings
+)
+
 set(EDITOR_SOURCES
         src/main.cpp
         src/EditorWindow.cpp
@@ -62,6 +83,8 @@ set(EDITOR_SOURCES
         src/ViewportRenderer.hpp
         src/ViewportWidget.cpp
         src/ViewportWidget.hpp
+        src/WelcomeSmokeTest.cpp
+        src/WelcomeSmokeTest.hpp
 )
 
 # Exactly one NativeWindowBridge implementation per platform. Each keeps its
@@ -105,6 +128,7 @@ target_link_libraries(editor
         PRIVATE
         compiler_warnings
         editor_project
+        editor_ui
         renderer::renderer
         renderer::vfs
         cv-ffi::cv-ffi

@@ -36,7 +36,7 @@ A project that cannot be opened ends the process before any window opens, with t
 
 | Exit code | When |
 |:----------|:-----|
-| 64 | bad command line (also `--recents-file` / `--no-recents` without `--project`, or both together) |
+| 64 | bad command line (also `--recents-file` / `--no-recents` when there is no project to open and no welcome screen, or both together) |
 | 65 | the project's files are wrong or too new: a broken manifest (`CV-PROJ-FORMAT-*`), an engine mismatch, a wrong layout, an invalid value |
 | 66 | no such path, not a project (`CV-PROJ-LOCATE-0001`), the files cannot be read, or the VFS cannot start |
 | 70 | the project system itself failed |
@@ -77,8 +77,34 @@ settings refused, build configurations with their platform), an event from anoth
 thread), the recent list (a deleted folder noticed by `refreshRecents`, prune, forget, `shutdown`), and a list kept in a file that
 a new service loads.
 
-There is no project browser or "open" dialog yet: the project is chosen on the command line and stays open until the editor
-exits (the project manager and the VFS are process-wide; to work on another project, start the editor again).
+### The welcome screen
+
+Started without `--project` (and not as a smoke test), the editor shows the welcome screen before anything else
+(`ui/WelcomeDialog`, in the static library `editor_ui`, QtWidgets only):
+
+* **Recent projects** (the service's `RecentProjectsModel`, newest first): each row shows the name, the folder and when the
+  project was last opened; a project whose folder is gone says "Folder not found". Open (or double-click) opens it; Forget
+  (or the Delete key) takes it off the list - the project itself is never touched; Remove missing takes off every project whose
+  folder is gone; Clear all asks first. The list is looked at again whenever the screen is shown, because a folder can vanish
+  without the project system hearing of it.
+* **New Project…** (`ui/NewProjectDialog`): name, the folder to create it in (default: `Documents/Coreverse Projects`),
+  description, author, the engine version (empty = this engine's) and the platforms to prepare build files for. The input is
+  checked while it is typed: the name must be a legal folder name, the version `major.minor.patch`, and the target folder must
+  be free; "Create" is off until it is. Create goes through the `ProjectService` (so the project is also opened); if the project
+  system refuses - the folder filled up in the meantime, say - the dialog stays and shows its `CV-PROJ-*` error.
+* **Open Folder… / Open Project File…** ask for a folder or a `.coreproject` file with the system's dialog.
+* **A project that cannot be opened** stays on the screen with the project system's message and code under the list.
+* **A project that opens with warnings** (a tracked folder is missing, it was made for an older engine, the project file was
+  converted from an older format, the recent list could not be saved) does not close the screen: it shows the warnings and
+  asks to *Continue* or to go *Back*, which closes the project again.
+
+When a project is picked the screen closes, and `main()` goes on exactly as for `--project`: the project's information and
+warnings are logged and the VFS is started for it. Closing the screen without picking a project ends the editor (exit code 0).
+`--no-welcome` starts the editor with no project (the built-in scene) instead; `--recents-file` and `--no-recents` apply to the
+welcome screen too.
+
+The VFS can be started once per process, so the first project is opened in the same process, but *switching* to another
+project means starting the editor again (the project manager and the VFS are process-wide).
 
 The editor routes renderer log messages (including Vulkan validation output) into the Rust logger through `cv-ffi`.
 
@@ -105,11 +131,18 @@ properties cannot do together, so they run the editor through `tests/cpp/ExpectR
 the list was written and that `<project>/Logs` exists afterwards. The tests that open the fixture project share its folder
 and hold one `RESOURCE_LOCK`, so they never run at the same time.
 
+`editor_welcome_smoke` (label `editor`) runs `editor --smoke-welcome`: the real `WelcomeDialog` and `NewProjectDialog` on a
+`ProjectService` with the recent list in memory, in a throw-away folder, driven the way their buttons do (no GPU, no person): the
+New Project input rules, a create that fails because the folder filled up (the dialog stays and shows the code), a real create
+(with the platforms that were chosen), opening a folder that is missing, one that is not a project, one that opens clean (the
+screen accepts) and one that opens with warnings (the warnings page, Back, then Continue), remove missing, forget and clear -
+and both dialogs rendered once into an image so the drawing code runs. `--smoke-welcome` cannot be combined with other options
+(`editor_welcome_smoke_options_conflict`).
+
 On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
 `editor.exe`, which is where Qt looks for it; no `QT_*PLUGIN_PATH` variables are needed.
 
 ## Not there yet
 
-A project browser and the "new / open / recent projects" dialogs (the project is chosen on the command line), switching
-projects without restarting, project settings, scene and asset browsing, native Wayland viewport (the editor runs through
+Switching projects without restarting, project settings, scene and asset browsing, native Wayland viewport (the editor runs through
 XWayland/xcb on Linux).
