@@ -1,4 +1,4 @@
-//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events, E6: hierarchy view and transforms).
+//! `ecs` — the entity-component-system world of the Coreverse Engine (milestones E1: storage core, E2: queries, E3: deferred commands, E4: systems and the schedule, E5: resources and events, E6: hierarchy view and transforms, E7: saving and loading scenes).
 //!
 //! A [`World`] holds **entities** ([`Entity`]: a slot and a generation) with **components** (values of reflected
 //! types). Entities with the same set of component types are stored together in an **archetype**, one column per
@@ -6,7 +6,7 @@
 //! columns are `Vec<T>` behind an object-safe trait.
 //!
 //! The crate is built in milestones. So far it has the storage core and the object-model contract (E1), queries
-//! (E2), deferred commands (E3), systems (E4), resources and events (E5) and the hierarchy view and transforms (E6):
+//! (E2), deferred commands (E3), systems (E4), resources and events (E5) the hierarchy view and transforms (E6) and saving and loading scenes (E7):
 //!
 //! * the typed API of [`World`] (`spawn`, `despawn`, `insert`, `get`, `get_mut`, `remove`, `has`), with the
 //!   component registry ([`ComponentId`]) it needs;
@@ -36,8 +36,11 @@
 //!   every object is derived data (a transient component, invisible to scenes) computed by one walk down the
 //!   hierarchy.
 //!
-//! Change detection (and with it incremental propagation), a faster scene path and benchmarks come in later
-//! milestones (E7 onwards). It depends on `object-system`, never on `oop`.
+//! * scenes ([`World::save_scene`], [`World::load_scene`], and their JSON forms): the world as
+//!   [`SceneData`](object_system::data::SceneData), equal to what the generic `capture` and `apply` of
+//!   `object-system` give, with a load that either happens completely or changes nothing.
+//!
+//! Change detection (and with it incremental propagation) and benchmarks come in later milestones (E8 onwards). It depends on `object-system`, never on `oop`.
 
 mod access;
 mod archetype;
@@ -50,6 +53,7 @@ mod hierarchy;
 mod query;
 mod resource;
 mod scene;
+mod scene_io;
 mod schedule;
 mod system;
 mod transform;

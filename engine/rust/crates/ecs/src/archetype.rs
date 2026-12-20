@@ -97,6 +97,20 @@ impl Archetypes {
         self.add(components, columns)
     }
 
+    /// The archetype with exactly the components `components` (sorted, without repeats), made if it does not exist,
+    /// without making the archetypes in between. `new_column` makes the empty column of a component.
+    pub(crate) fn for_components(
+        &mut self,
+        components: &[ComponentId],
+        mut new_column: impl FnMut(ComponentId) -> Box<dyn Column>,
+    ) -> ArchetypeId {
+        if let Some(&id) = self.by_components.get(components) {
+            return id;
+        }
+        let columns = components.iter().map(|&id| new_column(id)).collect();
+        self.add(components.to_vec(), columns)
+    }
+
     /// The archetype with the components of `from` without `component`, made if it does not exist.
     pub(crate) fn without(&mut self, from: ArchetypeId, component: ComponentId) -> ArchetypeId {
         let source = &self.list[from];

@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, and **E6**, the hierarchy view and transforms. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, **E6**, the hierarchy view and transforms, and **E7**, saving and loading scenes. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -324,10 +324,38 @@ schedule.add_system("update", cull_and_draw)?;    // reads Query<(&Mesh, &Global
 | D32 | `Transform::mul_transform` stays the cheap approximation for code that wants a `Transform` back; the stored world data is the matrix, because it is the only form that is exact for every hierarchy. |
 | D33 | Not in E6: dirty flags (E8), a `GlobalTransform` for inverse use (`inverse()` of the matrix when needed), transform interpolation, world-space setters (`set_global_translation`) beyond `set_parent_keeping_world_transform`, hierarchy-aware despawn commands (despawn already removes the whole subtree), `Children`/`Parent` as queryable data. |
 
+## Saving and loading scenes (E7)
+
+`object-system` already saves and loads any model: `capture(&scene, &registry)` gives a `SceneData` (names, flags,
+persistent ids, hierarchy, components as type path + `Value`), `apply(&mut scene, &data, &registry)` builds it, and
+`World` passes through both because it implements `Scene`. E7 adds the same two operations written for the storage, as
+methods of `World`:
+
+| Item | Purpose |
+|:-----|:--------|
+| `World::save_scene(&registry)` | The `SceneData` of the world, equal to what `capture` gives (the tests compare them on random worlds), with the model `Ecs`. Components that are transient in the reflection metadata (`#[reflect(transient)]`) or in the world (`GlobalTransform`) are not written. |
+| `World::load_scene(&data, &registry)` | Builds the objects of `data` and returns the entities in the order of the data. Two phases: first the data is validated and every component is read and built (the world is not touched); then each entity is put straight into its final archetype. A load that fails changes nothing and announces nothing. It adds to what the world has; a persistent id that is taken is an error. |
+| `World::save_scene_json`, `load_scene_json` | The same as a document of the format `coreverse-scene` as text. |
+
+Components must be registered in the world before a load (`World::register::<T>()`, or the `Scene` registrar), as for
+`apply`; a type that the type registry knows and the world does not gives `SceneError::ComponentNotRegistered`. After a
+load, call `World::propagate_transforms()` (or run the schedule) to have `GlobalTransform`s again. Resources and events
+are not part of a scene (D21).
+
+### Decisions of E7
+
+| # | Decision |
+|:--|:---------|
+| D34 | `save_scene` / `load_scene` are **additions**, not replacements: `capture` and `apply` keep working on a `World` and stay the reference. The tests check the fast operations against them (equal data for equal worlds, on both orders of objects and across models: `World` to `ReferenceScene` and back). |
+| D35 | A load is **atomic by construction** (build everything, then place everything) and not by undoing: a failed load announces no event, where `apply` announces the creations and then the destructions. The events of a successful load are the same kinds as `apply`'s (`ObjectCreated`, a `ComponentAdded` per component, `ObjectReparented` for a parent that comes later in the data), in data order. |
+| D36 | A load puts an entity in the archetype of its final component set directly (`Archetypes::for_components`); the generic path walks through every in-between archetype and leaves them in the world, which a test counts (2 archetypes against 5 for four components). |
+| D37 | **Speed is not the argument.** Measured once on 50 000 objects x 4 components, `load_scene` is about 10 % faster than `apply` (0.17 s against 0.18 s, release) and `save_scene` about equal to `capture`; the time is mostly the `Value` conversion through reflection, which both share (not profiled). A typed codec without `Value` is an E9 question; until then the reason to use these methods is the atomic load and the clean archetypes. |
+| D38 | Not in E7: scene files on disk and project integration (the `project-system` and `asset` milestones), prefab instancing with new uuids, merging two scenes with uuid remapping, saving resources, binary scene format. |
+
 ## Not yet
 
-A faster scene save/load path (E7), change detection and incremental transform propagation (E8), benchmarks, Miri runs
-and the FFI decision (E9).
+Change detection and incremental transform propagation (E8), benchmarks, Miri runs and the FFI decision, including a
+faster codec for scenes (E9).
 
 ## Tests
 
@@ -336,6 +364,11 @@ cargo test -p ecs
 ```
 
 * `tests/conformance.rs` runs the suite of `object-system` against `World`.
+* `tests/scene_io.rs` covers E7: `save_scene` against `capture` and `load_scene` against `apply` on random worlds
+  (also with children before parents), JSON text, `World` -> `ReferenceScene` -> `World`, the atomic failures (unknown
+  type, type unknown to the world, wrong shape, taken uuid, a loop; each in the last object, with an event counter),
+  loading into a world with free slots, the archetype count, the announced events, no resources and no `GlobalTransform`
+  in a scene, and a 5 000-level hierarchy.
 * `tests/hierarchy.rs` and `tests/transform.rs` cover E6: the hierarchy view against the `Scene` trait on random forests,
   the `Hierarchy` parameter, propagation against the recursive definition (exact), the transient `GlobalTransform`
   (not listed, not saved, no events), reparenting that keeps the world transform, exclusive systems as barriers, and

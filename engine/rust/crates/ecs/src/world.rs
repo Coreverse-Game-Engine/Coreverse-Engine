@@ -242,14 +242,34 @@ impl World {
             }
             None => None,
         };
-        let row = self.archetypes.get(EMPTY).entities.len();
+        let entity = self.place_entity(uuid, desc.name, desc.enabled, parent, EMPTY);
+        self.announce(&ObjectCreated {
+            object: entity.into(),
+            uuid,
+            parent: parent.map(Into::into),
+        });
+        Ok(entity)
+    }
+
+    /// Makes the entity table entry of a new entity and puts it at the end of `archetype`'s entity list, in the
+    /// list of its parent's children (or the roots) and in the uuid index. The caller pushes one value into every
+    /// column of the archetype and announces the creation.
+    pub(crate) fn place_entity(
+        &mut self,
+        uuid: ObjectUuid,
+        name: String,
+        enabled: bool,
+        parent: Option<Entity>,
+        archetype: ArchetypeId,
+    ) -> Entity {
+        let row = self.archetypes.get(archetype).entities.len();
         let record = Record {
             uuid,
-            name: desc.name,
-            enabled: desc.enabled,
+            name,
+            enabled,
             parent,
             children: Vec::new(),
-            archetype: EMPTY,
+            archetype,
             row,
         };
         let entity = if let Some(index) = self.free.pop() {
@@ -264,16 +284,11 @@ impl World {
             });
             Entity::new(index, 0)
         };
-        self.archetypes.get_mut(EMPTY).entities.push(entity);
+        self.archetypes.get_mut(archetype).entities.push(entity);
         self.siblings_mut(parent).push(entity);
         self.by_uuid.insert(uuid, entity);
         self.live += 1;
-        self.announce(&ObjectCreated {
-            object: entity.into(),
-            uuid,
-            parent: parent.map(Into::into),
-        });
-        Ok(entity)
+        entity
     }
 
     /// Despawns `entity` and all its descendants (descendants first), dropping their components.
