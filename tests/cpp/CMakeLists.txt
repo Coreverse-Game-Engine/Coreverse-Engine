@@ -571,7 +571,13 @@ if(BUILD_RENDERER)
                 ARGS --smoke-settings --smoke-shell)
         cv_add_editor_run_test(editor_open_option_conflict
                 EXIT 64 OUTPUT "--open cannot be combined"
-                ARGS --open ${CV_E2_DIR}/empty --smoke-frames 5)
+                ARGS --open ${CV_E2_DIR}/empty --project ${CV_E2_DIR}/empty)
+        # Editor milestone E7 proof, part 1: --open is what the editor starts itself with after a project switch, so it must work
+        # without a person too. With --smoke-frames nobody can answer the welcome screen: a project that cannot be opened ends the
+        # test with the project system's code (exit 66).
+        cv_add_editor_run_test(editor_open_smoke_failure
+                EXIT 66 OUTPUT "CV-PROJ-LOCATE-0001"
+                ARGS --open ${CV_E2_DIR}/empty --no-recents --smoke-frames 5)
         cv_add_editor_run_test(editor_welcome_smoke_options_conflict
                 EXIT 64 OUTPUT "cannot be combined"
                 ARGS --smoke-welcome --no-welcome)
@@ -580,6 +586,18 @@ if(BUILD_RENDERER)
                 ARGS --project ${CV_M7_PROJECT_DIR} --recents-file ${CV_E2_DIR}/recents.json --smoke-frames 30
                 CLEAN ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
                 EXPECT_PATHS ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
+                FIXTURES m7_project LOCK m7_project_dir)
+
+        # Editor milestone E7 proof, part 2: the project that a switch opens - through --open and the welcome code, not --project -
+        # renders with its own shader and texture (the editor exits with code 7 if the scene fell back to a built-in one), also after a
+        # lost device, in the window with the menus and the Project dock.
+        cv_add_editor_run_test(editor_open_smoke
+                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --expect-project-assets
+                FIXTURES m7_project LOCK m7_project_dir)
+        cv_add_editor_run_test(editor_open_device_loss_smoke
+                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --simulate-device-loss --expect-project-assets
                 FIXTURES m7_project LOCK m7_project_dir)
     endif()
 

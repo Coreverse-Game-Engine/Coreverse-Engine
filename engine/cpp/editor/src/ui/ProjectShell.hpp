@@ -1,9 +1,12 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <functional>
+
+#include "ui/UnsavedChangesGuard.hpp"
 
 class QAction;
 class QLabel;
@@ -14,6 +17,7 @@ namespace editor {
 
 class ProjectPanel;
 class ProjectService;
+class ProjectSettingsDialog;
 
 /// Set by the shell when the editor has to start again to work on another project (or on none); read by `main()` once
 /// the window is gone, which then starts the new process.
@@ -61,7 +65,11 @@ public:
     /// Restarts the editor for the recent project in `row` of the list (see recentEntries()).
     void openRecent(int row);
     /// Shows the Project Settings dialog (ui/ProjectSettingsDialog) for this editor's project, if canEditSettings().
+    /// The dialog is not modal: it stays open next to the editor, and its unsaved edits are guarded (see guard()). A
+    /// second call brings the open one to the front.
     void openProjectSettings();
+    /// The open Project Settings dialog, or null.
+    [[nodiscard]] ProjectSettingsDialog* settingsDialog() const noexcept;
     /// Whether the project manager still has this editor's project open: the settings of the manager's *current*
     /// project are what the dialog would change, and after the New Project dialog created another project that is not
     /// this one (the editor is about to restart for it).
@@ -123,8 +131,21 @@ public:
         return m_exitAction;
     }
 
+    /// Everything that ends or restarts the editor - Exit, the window's close button, every way to another project -
+    /// asks this first. Things that can hold unsaved changes register as sources (the Project Settings dialog does);
+    /// with none, nothing is asked.
+    [[nodiscard]] UnsavedChangesGuard& guard() noexcept
+    {
+        return m_guard;
+    }
+
     /// Replaces what "quit" does (default: QCoreApplication::quit()); for tests.
     void setQuitFunction(std::function<void()> quit);
+
+protected:
+    /// Watches the main window's close event: with unsaved changes the person is asked first, and Cancel keeps the
+    /// window.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void buildMenus();
@@ -156,6 +177,10 @@ private:
     QAction* m_exitAction = nullptr;
     ProjectPanel* m_panel = nullptr;
     QLabel* m_statusLabel = nullptr;
+    UnsavedChangesGuard m_guard;
+    QPointer<ProjectSettingsDialog> m_settingsDialog;
+    bool m_leaveConfirmed =
+        false; ///< The guard said yes and the editor is on its way out: the close event must not ask again.
 };
 
 } // namespace editor

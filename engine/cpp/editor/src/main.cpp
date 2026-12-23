@@ -131,7 +131,8 @@ int main(int argc, char** argv)
         QStringLiteral("open"),
         QStringLiteral(
             "Like --project, but a project that cannot be opened is shown in the welcome screen with the reason "
-            "instead of ending the editor. The editor starts itself with this when you switch projects."
+            "instead of ending the editor. The editor starts itself with this when you switch projects. With "
+            "--smoke-frames there is nobody to answer the welcome screen, so the project must open (or the test fails)."
         ),
         QStringLiteral("dir")
     );
@@ -179,7 +180,7 @@ int main(int argc, char** argv)
     const QCommandLineOption expectAssetsOption(
         QStringLiteral("expect-project-assets"),
         QStringLiteral(
-            "With --project and --smoke-frames: fail unless the scene ends up drawing with the project's own "
+            "With --project or --open and --smoke-frames: fail unless the scene ends up drawing with the project's own "
             "shader and texture (none fell back to a built-in)."
         )
     );
@@ -201,8 +202,9 @@ int main(int argc, char** argv)
         return 64; // EX_USAGE
     }
 
-    if (parser.isSet(expectAssetsOption) && (!parser.isSet(projectOption) || smokeFrames == 0)) {
-        qCritical() << "--expect-project-assets only works together with --project and --smoke-frames";
+    if (parser.isSet(expectAssetsOption) &&
+        (!(parser.isSet(projectOption) || parser.isSet(openOption)) || smokeFrames == 0)) {
+        qCritical() << "--expect-project-assets only works together with --project or --open, and --smoke-frames";
         return 64; // EX_USAGE
     }
 
@@ -232,9 +234,8 @@ int main(int argc, char** argv)
         return parser.isSet(smokeShellOption) ? editor::RunShellSmokeTest() : editor::RunSettingsSmokeTest();
     }
 
-    if (parser.isSet(openOption) &&
-        (parser.isSet(projectOption) || smokeFrames != 0 || parser.isSet(noWelcomeOption))) {
-        qCritical() << "--open cannot be combined with --project, --smoke-frames or --no-welcome";
+    if (parser.isSet(openOption) && (parser.isSet(projectOption) || parser.isSet(noWelcomeOption))) {
+        qCritical() << "--open cannot be combined with --project or --no-welcome";
         return exit_code::kUsage;
     }
 
@@ -306,8 +307,24 @@ int main(int argc, char** argv)
         editor::WelcomeDialog welcome(projectService);
         bool picked = false;
         if (parser.isSet(openOption)) {
-            welcome.openProject(parser.value(openOption));
-            picked = welcome.result() == QDialog::Accepted;
+            const QString openPath = parser.value(openOption);
+            const bool opened = welcome.openProject(openPath);
+            if (smokeFrames != 0) {
+                // A smoke test has nobody to answer the welcome screen: the project opens (warnings are logged below,
+                // as for
+                // --project) or the test fails. This is the path the editor takes after a project switch, so it is
+                // tested too.
+                if (!opened) {
+                    qCritical().noquote() << "cannot open the project" << openPath << "-" << welcome.statusText();
+                    return exit_code::kNoInput;
+                }
+                if (welcome.isShowingWarnings()) {
+                    welcome.continueWithProject();
+                }
+                picked = true;
+            } else {
+                picked = welcome.result() == QDialog::Accepted;
+            }
         }
         if (!picked && welcome.exec() != QDialog::Accepted) {
             return 0;

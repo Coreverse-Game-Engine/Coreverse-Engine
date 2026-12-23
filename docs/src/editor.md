@@ -127,17 +127,42 @@ every editor window.
   window, the renderer and the project are torn down (so the two editors never share the project's `Logs/` folder), `main()`
   starts the editor again with `--open <path>` - or with no project for Close Project, which shows the welcome screen - and the
   options that decide where the list of recent projects lives (`--recents-file` / `--no-recents`). Opening the project this editor
-  is already on does nothing and says so in the status bar. There is no "unsaved changes" question yet because the editor has
-  nothing to save yet; that guard comes with project switching being finished (E7).
+  is already on does nothing and says so in the status bar. Before any of this, unsaved changes are asked about (next section).
 * **`--open <dir>`** is `--project` for people: a project that cannot be opened is *not* the end of the editor. The welcome
   screen opens with the reason (or the warnings page) and the list, so a failed switch never leaves nothing on the screen. If the
-  project opens clean the screen is not shown at all. `--project` stays strict for scripts: it ends with an exit code.
+  project opens clean the screen is not shown at all. `--project` stays strict for scripts: it ends with an exit code. Together
+  with `--smoke-frames` nobody can answer the screen, so there the project must open (warnings are only logged, as for
+  `--project`) or the run ends with exit code 66 and the project system's message - which lets the path the editor takes after a
+  switch be tested like any other (`--open <dir> --smoke-frames N --expect-project-assets`).
 * **New Project from the menu** creates the project - which also opens it in the project manager, closing the manager's current
   project - and then restarts the editor for it. The panel and the status bar do not follow the manager to the new project (the
   tree would list the old project's files under the new name); they stay on this editor's project until it is gone.
 
 Without a project service (`--no-welcome` and no project) New Project, Open Recent, Project Settings and Close Project are disabled;
 Open Folder and Open Project File still work, by restarting with `--open`.
+
+### Unsaved changes and the project's life
+
+* **One question for everything that leaves.** `ui/UnsavedChangesGuard` (`ProjectShell::guard()`) keeps the *sources* of unsaved changes:
+  things that can hold edits register a name, an `isDirty` and a `save`. Exit, the window's close button, and every way to another
+  project (New Project, Open ..., Open Recent, Close Project) ask `confirmProceed()` first. With nothing unsaved it answers yes without
+  asking. Otherwise one message box names every source with changes: **Save** saves them all - and if any cannot be saved the editor
+  stays and the status bar names it, so nothing is lost silently -, **Discard** goes on, **Cancel** stays exactly as it was (nothing is
+  set in motion: no restart request, no quit). The question is replaceable, which is how the tests answer it.
+* **Project Settings is not modal any more.** It opens next to the editor (a second call brings it to the front) and registers as a
+  source for as long as it exists, so leaving the editor with edits in it asks. Closing the dialog itself still asks on its own.
+  A closed dialog is deleted and no longer guarded. The scene and other editors to come register the same way.
+* **The window's close button** goes through the same question (a filter on the main window's close event: Cancel ignores the event
+  and the window stays); the restart and Exit paths do not ask a second time.
+* **Why a restart, not a restartable VFS.** The VFS starts once per process and then serves one project; the project manager, the
+  log files under the project's `Logs/` and the renderer's loaded project assets all belong to that project as well. Making only
+  the VFS restartable would leave all of those pointing at the old project, so the editor keeps the simple rule: *the process
+  belongs to its project*, and every switch is a clean restart (`--open`, with the welcome screen as the way back if the project
+  cannot be opened). If scene editing ever makes restarts too slow to be pleasant, the place to change is the shell's
+  `restartWith`: everything that switches already goes through it.
+* **The project's assets after a switch.** The new editor gets its project through `--open` and the welcome code, then runs
+  exactly the steps `--project` runs (warnings, `StartVfs`, `useProjectAssets`), so the scene draws with the project's own shader and
+  texture - also after a lost device. `editor_open_smoke` and `editor_open_device_loss_smoke` prove it (see below).
 
 ### Project Settings
 
@@ -215,7 +240,14 @@ removing it), the project settings, my settings and the effective settings that 
 while switching, one event per changed platform), the events, a refused value (a scene outside Assets, a package listed twice, a target
 triple with a space, an output folder that leaves `Build/<Platform>`) staying in the dialog with the code in the message and the field marked,
 the status after a partial save, that only the failed tab keeps its edits, Revert, "nothing to save", and every tab rendered once.
-`editor_smoke_screens_conflict` checks that the `--smoke-*` screens cannot be run together; `editor_shell_smoke` also checks that Project
+`editor_smoke_screens_conflict` checks that the `--smoke-*` screens cannot be run together;
+`editor_open_smoke`, `editor_open_device_loss_smoke` (label `gpu;editor`) and `editor_open_smoke_failure` (exit 66, `CV-PROJ-LOCATE-0001`)
+prove the `--open` path described above. `editor_shell_smoke` also checks the guard on its own (clean, dirty, Cancel, Discard, Save, a
+source that cannot be saved, a removed source) and through the shell: the Project Settings dialog is not modal and a second call shows
+the same one, leaving with nothing unsaved asks nothing, with edits it asks naming "Project Settings", Cancel keeps the editor for a
+project request, Exit and Close Project, Discard goes on without writing, Save writes the edit and goes on, an edit that cannot be saved
+keeps the editor open and is named in the status bar, the window's close event can be cancelled, and a closed dialog stops being
+guarded; `editor_shell_smoke` also checks that Project
 Settings is enabled and, once the project manager moved on, refuses to open.
 
 On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
@@ -223,6 +255,6 @@ On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` 
 
 ## Not there yet
 
-Switching projects without restarting (and the "unsaved changes" question before a restart), editing a project's folder layout or
+Switching projects without restarting, editing a project's folder layout or
 adding a platform's build configuration from the editor, scene and asset browsing, native Wayland viewport (the editor runs through
 XWayland/xcb on Linux).

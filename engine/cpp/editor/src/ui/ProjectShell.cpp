@@ -1,6 +1,7 @@
 #include "ui/ProjectShell.hpp"
 
 #include <QAction>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
@@ -56,6 +57,7 @@ ProjectShell::ProjectShell(ProjectService* service, QMainWindow& window, Restart
     }
 
     buildMenus();
+    m_window.installEventFilter(this);
 
     // The Project dock, on the left, when there is a project.
     if (!m_projectId.isEmpty()) {
@@ -234,8 +236,31 @@ void ProjectShell::openProjectSettings()
         say(tr("The project manager has moved on to another project; the editor is about to restart."));
         return;
     }
-    ProjectSettingsDialog dialog(*m_service, &m_window);
-    dialog.exec();
+    if (m_settingsDialog != nullptr) {
+        m_settingsDialog->show();
+        m_settingsDialog->raise();
+        m_settingsDialog->activateWindow();
+        return;
+    }
+    // Not modal: the editor stays usable, which is what makes "unsaved changes" a real question when it is about to
+    // restart or quit. The dialog registers as a source of unsaved changes for as long as it exists.
+    auto* dialog = new ProjectSettingsDialog(*m_service, &m_window);
+    dialog->setModal(false);
+    m_settingsDialog = dialog;
+    const QPointer<ProjectSettingsDialog> weak = dialog;
+    const int sourceId = m_guard.addSource({
+        tr("Project Settings"),
+        [weak] { return weak != nullptr && weak->isDirty(); },
+        [weak] { return weak == nullptr || weak->save(); },
+    });
+    connect(dialog, &QObject::destroyed, this, [this, sourceId] { m_guard.removeSource(sourceId); });
+    connect(dialog, &QDialog::finished, dialog, &QObject::deleteLater);
+    dialog->show();
+}
+
+ProjectSettingsDialog* ProjectShell::settingsDialog() const noexcept
+{
+    return m_settingsDialog;
 }
 
 void ProjectShell::closeProject()
@@ -248,7 +273,15 @@ void ProjectShell::closeProject()
 
 void ProjectShell::exitEditor()
 {
+    if (!m_guard.confirmProceed(&m_window)) {
+        say(m_guard.lastProblem().isEmpty()
+                ? tr("Exit cancelled.")
+                : tr("Not saved: %1. The editor stays open.").arg(m_guard.lastProblem().join(QStringLiteral(", "))));
+        return;
+    }
+    m_leaveConfirmed = true; // a close event that quitting itself might cause must not ask again
     m_quit();
+    m_leaveConfirmed = false;
 }
 
 void ProjectShell::requestOpen(const QString& path)
@@ -272,9 +305,30 @@ bool ProjectShell::isOwnProject(const QString& path) const
 
 void ProjectShell::restartWith(const QStringList& arguments)
 {
+    // Unsaved changes are asked about *before* anything is set in motion: a Cancel (or a source that cannot be saved)
+    // leaves the editor exactly as it was.
+    if (!m_guard.confirmProceed(&m_window)) {
+        say(m_guard.lastProblem().isEmpty()
+                ? tr("Cancelled: the editor stays on %1.")
+                      .arg(m_projectName.isEmpty() ? tr("its project") : m_projectName)
+                : tr("Not saved: %1. The editor stays open.").arg(m_guard.lastProblem().join(QStringLiteral(", "))));
+        return;
+    }
     m_restart.pending = true;
     m_restart.arguments = arguments;
     m_quit();
+}
+
+bool ProjectShell::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == &m_window && event->type() == QEvent::Close && !m_leaveConfirmed && !m_restart.pending) {
+        if (!m_guard.confirmProceed(&m_window)) {
+            event->ignore();
+            return true;
+        }
+        m_leaveConfirmed = true;
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void ProjectShell::setQuitFunction(std::function<void()> quit)
