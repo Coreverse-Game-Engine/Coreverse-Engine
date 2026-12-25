@@ -4,7 +4,7 @@
 engine/
 ├── rust/            Rust 2024 workspace
 │   ├── common/      small structures shared by several crates (today: `root`, the file system root enum)
-│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, and placeholder crates for future systems
+│   ├── crates/      ccore, fs, log-core, log-sinks, vfs, ffi, math, platform, memory, threading, event, reflection, serialization, project-system, object-system, oop, ecs, and placeholder crates for future systems
 │   └── macros/      proc macros (vfs-macros, math-macros, reflection-macros)
 └── cpp/             C++23
     ├── math/        cv-math: header-only mirror of the Rust math crate
@@ -34,6 +34,27 @@ engine/
   and from there to JSON text or a compact checksummed binary format, with versions and migrations, files through the
   `vfs` and diagnostics; see [Serialization](serialization.md)). Reflection knows no format and the formats know no
   reflection; `Value` is the hub between them. Neither has an FFI surface yet.
+* **`project-system`** is what a project is: the validated manifest (`ProjectManifest`), the `.coreproject` file
+  (plain JSON with a `format_version`, read with the migrations of `serialization`), `Project::open` and
+  `Project::create` (the nine folders of the layout, checked against the running engine), the project settings, per-user
+  settings, the per-platform `Build.toml` files, the recent projects list and a `ProjectManager` that announces its
+  changes as events. It works on any `fs::FileSystem` and does not start the VFS; see [Project system](project-system.md).
+* **`object-system`** is the minimal surface that the two object models, ECS and classic OOP (chosen per project),
+  have in common: `ObjectId` / `ObjectUuid`, the object-safe `Scene` trait, the `Transform` component, scene
+  events, and the model-neutral `SceneData` (`capture` / `apply`), plus a conformance suite and a reference scene
+  behind the `testing` feature. `ecs` (and later `oop`) implement it and never depend on each other; see
+  [Object system](object-system.md).
+* **`oop`** is the classic object model: a tree of objects with components, where a component that implements
+  `Behaviour` is updated every frame. At milestone O2 it is a spike that implements `object-system`'s `Scene` and
+  passes its conformance suite, to test the surface before it is frozen; see [Classic object model](oop.md).
+* **`ecs`** is the entity-component-system world: entities, components stored in archetypes (one column per type),
+  and the component registry. At milestones E1-E8 it has the storage core, queries (`&T`, `&mut T`, `Entity`,
+  `Option`, tuples, `With`/`Without` filters, and the access sets a scheduler will compare) and deferred commands
+  (`Commands`: spawn, despawn, insert, remove recorded during a query and applied in order, with a report of what
+  failed), and systems: functions of typed parameters (`Query`, `SystemCommands`, `Frame`, `Res`, `ResMut`, `EventReader`, `EventWriter`, `Hierarchy`), exclusive systems, a read-only hierarchy view, `GlobalTransform` propagation, atomic scene save and load (`save_scene`, `load_scene`), and change detection (`Added`/`Changed` filters, `Mut`/`Ref`, incremental transform propagation) in a `Schedule` of stages,
+  where systems that cannot interfere run at the same time on a `threading` pool, in safe code, by taking the world's
+  columns apart for each wave. `World` implements `object-system`'s `Scene` (its `update` runs the schedule) and passes
+  its conformance suite and differential tests against the reference scene. See [ECS world](ecs.md).
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.

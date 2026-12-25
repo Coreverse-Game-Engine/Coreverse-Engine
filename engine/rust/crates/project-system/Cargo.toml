@@ -1,11 +1,40 @@
 [package]
 name = "project-system"
+description = "Coreverse's project system (milestones P1-P7): the project manifest, the `.coreproject` file, opening and creating a project, project settings and per-platform build configurations, per-user settings, the recent projects list, a project manager with events, and (feature `vfs`) starting the virtual file system for a project; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Starting the virtual file system for a project (`Project::start_vfs`); needs the `vfs` crate.
+vfs = ["dep:vfs"]
+# `ProjectManager::with_event_bus`: the events of the project system published on an `event::EventBus` (P7).
+events = ["dep:event"]
+# `default_recent_projects_path`: where the list of recent projects of the current user lives (P7).
+user-dirs = ["dep:platform"]
+
 [dependencies]
+camino.workspace = true
+ccore = { path = "../ccore" }
+event = { path = "../event", optional = true }
+fs = { path = "../fs" }
+platform = { path = "../platform", optional = true }
+reflection = { path = "../reflection" }
+root = { path = "../../common/root" }
+serde.workspace = true
+serialization = { path = "../serialization" }
+thiserror.workspace = true
+time.workspace = true
+toml.workspace = true
+uuid.workspace = true
+vfs = { path = "../vfs", optional = true }
+
+[dev-dependencies]
+# `tests/layout_matches_vfs.rs` compares the folder names of this crate with the root registry of `vfs`.
+inventory.workspace = true
+tempfile.workspace = true
+vfs = { path = "../vfs" }
 
 [lints]
 workspace = true

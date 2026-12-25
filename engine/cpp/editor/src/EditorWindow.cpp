@@ -28,9 +28,13 @@ namespace {
 /// call across the boundary + its matching free, both handled inside
 /// cv_ffi::BuildInfoString() — see engine/cpp/ffi-cpp/src/BuildInfo.cpp)
 /// rather than just proving the crate links.
-QString MakeWindowTitle()
+///
+/// With a project open its name leads the title: "<project> — Coreverse Editor — <build info>".
+QString MakeWindowTitle(const QString& projectName = {})
 {
-    return QStringLiteral("Coreverse Editor — %1").arg(QString::fromStdString(cv_ffi::BuildInfoString()));
+    const QString editorTitle =
+        QStringLiteral("Coreverse Editor — %1").arg(QString::fromStdString(cv_ffi::BuildInfoString()));
+    return projectName.isEmpty() ? editorTitle : QStringLiteral("%1 — %2").arg(projectName, editorTitle);
 }
 
 /// The producer code every diagnostic ViewportRenderer emits on this
@@ -66,8 +70,7 @@ EditorWindow::EditorWindow()
     if (auto logger = cv_ffi::Logger::Create()) {
         m_logger = std::move(*logger);
         m_logger.AddConsoleSink();
-        // No file sink yet: it needs a project root, and this editor has no
-        // "open project" flow to get one from yet (PROGRESS.md).
+        // The file sink needs a project root: setProject() attaches it once main() has opened a project.
     } else {
         qCritical().noquote() << "editor: logger unavailable:" << QString::fromStdString(logger.error());
     }
@@ -116,6 +119,19 @@ EditorWindow::~EditorWindow()
     // and before the logger it was routing messages into is shut down.
     shutdownRenderer();
     m_logger.Shutdown();
+}
+
+void EditorWindow::setProject(const QString& name, const QString& rootDir)
+{
+    m_projectName = name;
+    setWindowTitle(MakeWindowTitle(m_projectName));
+    if (!m_logger.IsValid()) {
+        return;
+    }
+    if (auto sink = m_logger.AddFileSink(rootDir.toStdString()); !sink) {
+        qWarning().noquote() << "editor: no log file under the project's Logs folder:"
+                             << QString::fromStdString(sink.error());
+    }
 }
 
 void EditorWindow::enableDeviceLossTest()

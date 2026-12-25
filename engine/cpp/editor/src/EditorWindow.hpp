@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QString>
 #include <memory>
 
 #include <QtGlobal>
@@ -45,8 +46,7 @@ inline constexpr int kProjectAssetsNotUsed = 7;
 ///
 /// Phase 7c: owns the cv_ffi::Logger every diagnostic in this process goes
 /// through — a console sink always, a file sink under the project root once
-/// one is open (not yet wired up to an actual "open project" flow; see
-/// PROGRESS.md). Registers the `"CV-RENDERER"` producer once at
+/// one is open (setProject()). Registers the `"CV-RENDERER"` producer once at
 /// construction and hands `&m_logger` to ViewportRenderer, which routes the
 /// renderer's own validation/log messages through it (see
 /// ViewportRenderer::initialize()'s doc comment). m_logger is declared
@@ -75,10 +75,16 @@ public:
     /// kept rendering.md until the end (exit code kNoDeviceRecovery otherwise).
     void enableDeviceLossTest();
 
+    /// Tells the window which project is open (main() opened it through cv_ffi::project and started the VFS): the name
+    /// goes into the window title and the logger gets a file sink under `<rootDir>/Logs`, so everything logged from
+    /// now on is also written there. A sink that cannot be attached is reported on the console and is not fatal.
+    /// Call it before the window is shown.
+    void setProject(const QString& name, const QString& rootDir);
+
     /// Makes the viewport load the scene's shader (`shaders/textured_mesh*.spv` + reflection) and texture
     /// (`textures/checker.cvtex`) through the VFS (Root::Assets of the open project) instead of using the
     /// renderer's built-ins only; a file that is missing or unusable still falls back to the built-in one.
-    /// The VFS must be initialized first (cv_ffi::vfs::Init - main() does that for `--project <dir>`), and
+    /// The VFS must be started first (cv_ffi::project::StartVfs - main() does that for `--project <dir>`), and
     /// this must be called before the window is shown. Also covers every rebuild after a lost device.
     void useProjectAssets();
 
@@ -118,6 +124,7 @@ private:
     std::unique_ptr<ViewportRenderer> m_renderer;
     bool m_rendererStartScheduled = false;
     double m_framesPerSecond = 0.0; ///< Last measurement, 0 until the first one.
+    QString m_projectName;          ///< Empty when no project is open.
 
     quint64 m_smokeFrames = 0; ///< 0 = not in smoke-test mode.
     bool m_smokeResized = false;

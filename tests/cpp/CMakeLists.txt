@@ -80,6 +80,30 @@ target_link_libraries(cv_ffi_platform_test PRIVATE cv-ffi::cv-ffi compiler_warni
 add_test(NAME cv_ffi_platform_test COMMAND cv_ffi_platform_test)
 set_tests_properties(cv_ffi_platform_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 
+# Editor milestone E1 proof: cv-ffi's project wrappers -- cv_ffi::project::* -- against the real Rust
+# library: Init/Shutdown, create/open/close, manifest, project and user settings, build configurations,
+# recent projects, starting the VFS and the project events, with the stable CV-PROJ-* codes of the failures.
+# Works on the real file system under the temporary directory; the list of recent projects is kept in memory.
+add_executable(cv_ffi_project_test cv_ffi_project_test.cpp)
+target_link_libraries(cv_ffi_project_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
+
+add_test(NAME cv_ffi_project_test COMMAND cv_ffi_project_test)
+set_tests_properties(cv_ffi_project_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+
+# Editor milestone E3 proof: editor::ProjectService and editor::RecentProjectsModel against the real project system:
+# project events as Qt signals in order, state current when a signal is emitted, a failed call signals nothing, an event
+# from another thread delivered on the service's thread, and the recent projects as a model. QtCore only (a
+# QCoreApplication: no display, no GPU); the list of recent projects is in memory or in a file under the temporary
+# directory.
+if(TARGET editor_project)
+    find_package(Qt6 REQUIRED COMPONENTS Core)
+    add_executable(editor_project_service_test editor_project_service_test.cpp)
+    target_link_libraries(editor_project_service_test PRIVATE editor_project compiler_warnings Qt6::Core)
+
+    add_test(NAME editor_project_service_test COMMAND editor_project_service_test)
+    set_tests_properties(editor_project_service_test PROPERTIES LABELS "editor" TIMEOUT 60)
+endif()
+
 # Memory (M5) proof: cv-ffi's memory wrappers -- the per-tag counters,
 # TrackedAllocation, the TrackingResource (std::pmr) allocation hook, budgets,
 # the text report and the leak/budget report as log diagnostics -- against the
@@ -429,29 +453,152 @@ if(BUILD_RENDERER)
             set_property(TEST editor_device_loss_smoke APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
         endif()
 
-        # Renderer M7 proof, the editor side: the editor opens a project (`--project`, the real VFS) whose
+        # Renderer M7 proof, the editor side: the editor opens a project (`--project`, through the project system
+        # and then the real VFS; E2 - m7_project_tool creates it with cv_ffi::project::Create) whose
         # Assets hold the textured-mesh shaders and a texture - written by m7_project_tool as a ctest fixture,
         # so no binary file lives in the repository - and must end up drawing with the shader AND the texture
         # from those files (--expect-project-assets: none fell back to a built-in). The second entry also
         # loses the device: the rebuild has to load the files again. On a device without dynamic rendering
         # there is no scene to check and both pass without exercising the files.
         add_executable(m7_project_tool m7_project_tool.cpp)
-        target_link_libraries(m7_project_tool PRIVATE compiler_warnings renderer::renderer)
+        target_link_libraries(m7_project_tool PRIVATE compiler_warnings renderer::renderer cv-ffi::cv-ffi)
         set(CV_M7_PROJECT_DIR ${CMAKE_CURRENT_BINARY_DIR}/m7_project)
         add_test(NAME m7_project_setup COMMAND m7_project_tool ${CV_M7_PROJECT_DIR})
         set_tests_properties(m7_project_setup PROPERTIES LABELS "unit" FIXTURES_SETUP m7_project)
 
+        # --no-recents: the tests must not read or write the user's own list of recent projects. The tests that
+        # open the fixture project share its folder (and, since E2, its Logs/ folder, where the editor's file log
+        # goes), so they hold one lock and never run at the same time.
         add_test(NAME editor_project_smoke
-                COMMAND editor --project ${CV_M7_PROJECT_DIR} --smoke-frames 120 --expect-project-assets)
+                COMMAND editor --project ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --expect-project-assets)
         add_test(NAME editor_project_device_loss_smoke
-                COMMAND editor --project ${CV_M7_PROJECT_DIR} --smoke-frames 120 --simulate-device-loss --expect-project-assets)
+                COMMAND editor --project ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --simulate-device-loss --expect-project-assets)
         foreach(_cv_project_test editor_project_smoke editor_project_device_loss_smoke)
-            set_tests_properties(${_cv_project_test} PROPERTIES LABELS "gpu;editor" TIMEOUT 120 FIXTURES_REQUIRED m7_project)
+            set_tests_properties(${_cv_project_test} PROPERTIES LABELS "gpu;editor" TIMEOUT 120 FIXTURES_REQUIRED m7_project
+                    RESOURCE_LOCK m7_project_dir)
             if(UNIX AND NOT APPLE)
                 set_property(TEST ${_cv_project_test} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
             endif()
         endforeach()
         unset(_cv_project_test)
+
+        # Editor milestone E2 proof: how the editor starts with `--project` through the project system. These check
+        # the exit code AND the message (ExpectRun.cmake): a project that cannot be opened ends the process with the
+        # stable CV-PROJ-* code in the message and an exit code that says what kind of failure it was (64 usage,
+        # 65 the project's files are wrong or too new, 66 no such project or unreadable). The first five never get as
+        # far as a window or a device; the last also needs the fixture project and a GPU: it opens it with an explicit
+        # file for the list of recent projects and checks that the list was written and that the project's Logs/
+        # folder (the editor's file log sink) exists afterwards.
+        set(CV_E2_DIR ${CMAKE_CURRENT_BINARY_DIR}/e2_projects)
+        file(MAKE_DIRECTORY ${CV_E2_DIR}/empty)
+        file(WRITE ${CV_E2_DIR}/broken/Broken.coreproject "this is not a manifest\n")
+
+        function(cv_add_editor_run_test name)
+            cmake_parse_arguments(ARG "" "EXIT;OUTPUT;LABELS;TIMEOUT" "ARGS;CLEAN;EXPECT_PATHS;FIXTURES;LOCK" ${ARGN})
+            string(JOIN "|" _command $<TARGET_FILE:editor> ${ARG_ARGS})
+            set(_options "-DCOMMAND=${_command}" "-DEXPECT_EXIT=${ARG_EXIT}")
+            if(ARG_OUTPUT)
+                list(APPEND _options "-DEXPECT_OUTPUT=${ARG_OUTPUT}")
+            endif()
+            if(ARG_CLEAN)
+                string(JOIN "|" _clean ${ARG_CLEAN})
+                list(APPEND _options "-DCLEAN_PATHS=${_clean}")
+            endif()
+            if(ARG_EXPECT_PATHS)
+                string(JOIN "|" _paths ${ARG_EXPECT_PATHS})
+                list(APPEND _options "-DEXPECT_PATHS=${_paths}")
+            endif()
+            add_test(NAME ${name}
+                    COMMAND ${CMAKE_COMMAND} ${_options} -P ${CMAKE_CURRENT_SOURCE_DIR}/ExpectRun.cmake)
+            if(NOT ARG_LABELS)
+                set(ARG_LABELS "editor")
+            endif()
+            if(NOT ARG_TIMEOUT)
+                set(ARG_TIMEOUT 60)
+            endif()
+            set_tests_properties(${name} PROPERTIES LABELS "${ARG_LABELS}" TIMEOUT ${ARG_TIMEOUT})
+            if(ARG_FIXTURES)
+                set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "${ARG_FIXTURES}")
+            endif()
+            if(ARG_LOCK)
+                set_tests_properties(${name} PROPERTIES RESOURCE_LOCK "${ARG_LOCK}")
+            endif()
+            if(UNIX AND NOT APPLE)
+                set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
+            endif()
+        endfunction()
+
+        cv_add_editor_run_test(editor_project_missing
+                EXIT 66 OUTPUT "does not exist"
+                ARGS --project ${CV_E2_DIR}/no-such-project --no-recents)
+        cv_add_editor_run_test(editor_project_not_a_project
+                EXIT 66 OUTPUT "CV-PROJ-LOCATE-0001"
+                ARGS --project ${CV_E2_DIR}/empty --no-recents)
+        cv_add_editor_run_test(editor_project_bad_manifest
+                EXIT 65 OUTPUT "CV-PROJ-FORMAT"
+                ARGS --project ${CV_E2_DIR}/broken --no-recents)
+        cv_add_editor_run_test(editor_project_recents_options_conflict
+                EXIT 64 OUTPUT "cannot be used together"
+                ARGS --project ${CV_E2_DIR}/empty --no-recents --recents-file ${CV_E2_DIR}/recents-never.json)
+        cv_add_editor_run_test(editor_recents_option_without_project
+                EXIT 64 OUTPUT "need a project to open"
+                ARGS --no-recents --smoke-frames 5)
+        # Editor milestone E4 proof: the welcome screen and the New Project dialog, driven the way their buttons do
+        # (WelcomeSmokeTest.cpp): input rules, create and its failure, opening a project (missing, not a project, clean,
+        # with warnings and Continue / Back), forget / remove missing / clear, and both dialogs rendered once. Needs a Qt
+        # platform but no GPU; the list of recent projects is in memory and the work is in a temporary folder.
+        cv_add_editor_run_test(editor_welcome_smoke
+                EXIT 0 OUTPUT "welcome smoke: all checks passed"
+                ARGS --smoke-welcome)
+        # Editor milestone E5 proof: the project shell (ShellSmokeTest.cpp) on a project in a temporary folder with the VFS
+        # started: the File and View menus, the Project dock listing the project's folders through the VFS one level at a
+        # time, the status bar, Open Recent, and every way to another project filling in the restart request (never switching
+        # in place) - including New Project, where the project manager has moved on and the panel must not. Needs a Qt
+        # platform, no GPU. It starts the VFS, so it is a process of its own.
+        cv_add_editor_run_test(editor_shell_smoke
+                EXIT 0 OUTPUT "shell smoke: all checks passed"
+                ARGS --smoke-shell)
+        # Editor milestone E6 proof: the Project Settings dialog (SettingsSmokeTest.cpp) on a project in a temporary folder: what each
+        # tab shows and saves (manifest, project and user settings, the effective settings, the build configuration of each
+        # platform), the project events, edits kept and the wrong field marked (with the CV-PROJ-* code) when a value is refused,
+        # a failing tab not stopping the others, edits of one platform surviving a switch to another, Revert, and every tab rendered.
+        # Needs a Qt platform, no GPU, no VFS.
+        cv_add_editor_run_test(editor_settings_smoke
+                EXIT 0 OUTPUT "settings smoke: all checks passed"
+                ARGS --smoke-settings)
+        cv_add_editor_run_test(editor_smoke_screens_conflict
+                EXIT 64 OUTPUT "cannot be combined with each other"
+                ARGS --smoke-settings --smoke-shell)
+        cv_add_editor_run_test(editor_open_option_conflict
+                EXIT 64 OUTPUT "--open cannot be combined"
+                ARGS --open ${CV_E2_DIR}/empty --project ${CV_E2_DIR}/empty)
+        # Editor milestone E7 proof, part 1: --open is what the editor starts itself with after a project switch, so it must work
+        # without a person too. With --smoke-frames nobody can answer the welcome screen: a project that cannot be opened ends the
+        # test with the project system's code (exit 66).
+        cv_add_editor_run_test(editor_open_smoke_failure
+                EXIT 66 OUTPUT "CV-PROJ-LOCATE-0001"
+                ARGS --open ${CV_E2_DIR}/empty --no-recents --smoke-frames 5)
+        cv_add_editor_run_test(editor_welcome_smoke_options_conflict
+                EXIT 64 OUTPUT "cannot be combined"
+                ARGS --smoke-welcome --no-welcome)
+        cv_add_editor_run_test(editor_project_recents_and_logs
+                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                ARGS --project ${CV_M7_PROJECT_DIR} --recents-file ${CV_E2_DIR}/recents.json --smoke-frames 30
+                CLEAN ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
+                EXPECT_PATHS ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
+                FIXTURES m7_project LOCK m7_project_dir)
+
+        # Editor milestone E7 proof, part 2: the project that a switch opens - through --open and the welcome code, not --project -
+        # renders with its own shader and texture (the editor exits with code 7 if the scene fell back to a built-in one), also after a
+        # lost device, in the window with the menus and the Project dock.
+        cv_add_editor_run_test(editor_open_smoke
+                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --expect-project-assets
+                FIXTURES m7_project LOCK m7_project_dir)
+        cv_add_editor_run_test(editor_open_device_loss_smoke
+                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --simulate-device-loss --expect-project-assets
+                FIXTURES m7_project LOCK m7_project_dir)
     endif()
 
 endif()

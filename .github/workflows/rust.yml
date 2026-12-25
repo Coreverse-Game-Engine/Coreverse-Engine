@@ -56,7 +56,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [windows-2025, macos-15]
+                os: [windows-2025, macos-26]
 
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -85,7 +85,7 @@ jobs:
                     - os: ubuntu-24.04
                       target: aarch64-linux-android
                       features: android-native-activity
-                    - os: macos-15
+                    - os: macos-26
                       target: aarch64-apple-ios
                       features: winit
 

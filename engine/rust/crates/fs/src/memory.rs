@@ -102,15 +102,15 @@ impl FileSystem for MemoryFileSystem {
     }
 
     fn remove_dir_all(&self, path: &Utf8Path) -> io::Result<()> {
-        let prefix_owned = format!("{path}/");
+        // Compared by path components, not by text: on Windows the same path is stored with a backslash when it was
+        // built with `join` and with a slash when it was typed, so a text prefix would miss files that are in fact
+        // inside the folder. `starts_with` is true for the path itself and everything below it, and false for
+        // `a/bc` next to `a/b`.
         self.files
             .write()
             .unwrap()
-            .retain(|p, _| !(p.as_str() == path.as_str() || p.as_str().starts_with(&prefix_owned)));
-        self.dirs
-            .write()
-            .unwrap()
-            .retain(|p| !(p.as_str() == path.as_str() || p.as_str().starts_with(&prefix_owned)));
+            .retain(|p, _| !p.starts_with(path));
+        self.dirs.write().unwrap().retain(|p| !p.starts_with(path));
         Ok(())
     }
 

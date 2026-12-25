@@ -32,6 +32,57 @@ if(NOT TARGET cv-ffi::cv-ffi)
     message(FATAL_ERROR "The editor talks to the VFS/logger through cv-ffi, which BUILD_EDITOR should have already added (see the root CMakeLists.txt).")
 endif()
 
+# Editor milestone E3: the editor's door to the project system - ProjectService (the project manager, the open
+# project's state, the project events as Qt signals) and RecentProjectsModel (the list of recent projects) - is a
+# library of its own: it needs QtCore and cv-ffi only, so its test (tests/cpp/editor_project_service_test) runs
+# without a display or a GPU.
+add_library(editor_project STATIC
+        src/project/ProjectService.cpp
+        src/project/ProjectService.hpp
+        src/project/RecentProjectsModel.cpp
+        src/project/RecentProjectsModel.hpp
+)
+set_target_properties(editor_project PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(editor_project PUBLIC src)
+target_compile_features(editor_project PUBLIC cxx_std_23)
+target_link_libraries(editor_project
+        PUBLIC
+        cv-ffi::cv-ffi
+        Qt6::Core
+        PRIVATE
+        compiler_warnings
+)
+
+# Editor milestones E4 to E7: the project screens - WelcomeDialog (recent projects, New Project, Open Folder, Open Project File),
+# NewProjectDialog and the delegate that draws the list; ProjectShell (File and View menus, status bar entry, switching
+# projects by restarting) and ProjectPanel (the Project dock) and ProjectSettingsDialog - on top of ProjectService. QtWidgets, no renderer, no GPU.
+add_library(editor_ui STATIC
+        src/ui/NewProjectDialog.cpp
+        src/ui/NewProjectDialog.hpp
+        src/ui/RecentProjectDelegate.cpp
+        src/ui/RecentProjectDelegate.hpp
+        src/ui/UnsavedChangesGuard.cpp
+        src/ui/UnsavedChangesGuard.hpp
+        src/ui/ProjectPanel.cpp
+        src/ui/ProjectPanel.hpp
+        src/ui/ProjectSettingsDialog.cpp
+        src/ui/ProjectSettingsDialog.hpp
+        src/ui/ProjectShell.cpp
+        src/ui/ProjectShell.hpp
+        src/ui/WelcomeDialog.cpp
+        src/ui/WelcomeDialog.hpp
+)
+set_target_properties(editor_ui PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(editor_ui PUBLIC src)
+target_compile_features(editor_ui PUBLIC cxx_std_23)
+target_link_libraries(editor_ui
+        PUBLIC
+        editor_project
+        Qt6::Widgets
+        PRIVATE
+        compiler_warnings
+)
+
 set(EDITOR_SOURCES
         src/main.cpp
         src/EditorWindow.cpp
@@ -41,6 +92,12 @@ set(EDITOR_SOURCES
         src/ViewportRenderer.hpp
         src/ViewportWidget.cpp
         src/ViewportWidget.hpp
+        src/SettingsSmokeTest.cpp
+        src/SettingsSmokeTest.hpp
+        src/ShellSmokeTest.cpp
+        src/ShellSmokeTest.hpp
+        src/WelcomeSmokeTest.cpp
+        src/WelcomeSmokeTest.hpp
 )
 
 # Exactly one NativeWindowBridge implementation per platform. Each keeps its
@@ -83,6 +140,8 @@ target_compile_features(editor PUBLIC cxx_std_23)
 target_link_libraries(editor
         PRIVATE
         compiler_warnings
+        editor_project
+        editor_ui
         renderer::renderer
         renderer::vfs
         cv-ffi::cv-ffi
