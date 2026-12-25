@@ -17,6 +17,8 @@
 #include "ViewportWidget.hpp"
 #include "cv-ffi/BuildInfo.hpp"
 #include "cv-ffi/Diagnostic.hpp"
+#include "renderer_vfs/VfsShaderReader.hpp"
+#include "renderer_vfs/VfsTextureReader.hpp"
 
 namespace editor {
 
@@ -121,6 +123,18 @@ void EditorWindow::enableDeviceLossTest()
     m_lossTest = true;
 }
 
+void EditorWindow::useProjectAssets()
+{
+    if (m_renderer != nullptr) {
+        m_renderer->setAssetSource({renderer_vfs::MakeVfsShaderReader(), renderer_vfs::MakeVfsTextureReader()});
+    }
+}
+
+void EditorWindow::requireProjectAssets()
+{
+    m_requireProjectAssets = true;
+}
+
 void EditorWindow::enableSmokeTest(quint64 frames)
 {
     m_smokeFrames = frames;
@@ -209,6 +223,9 @@ void EditorWindow::showRendererStatus()
                           .arg(extent.width())
                           .arg(extent.height())
                           .arg(m_renderer->swapchainImageCount());
+    if (const QString scene = m_renderer->sceneDescription(); !scene.isEmpty()) {
+        message += QStringLiteral(" — ") + scene;
+    }
     if (m_framesPerSecond > 0.0) {
         message += tr(" — %1 fps").arg(m_framesPerSecond, 0, 'f', 1);
     }
@@ -241,6 +258,22 @@ void EditorWindow::onFrameRendered(quint64 totalFrames)
                         << m_renderer->deviceRecoveries();
             QApplication::exit(smoke_exit::kNoDeviceRecovery);
             return;
+        }
+        if (m_requireProjectAssets) {
+            const renderer::TexturedMeshPass* pass = m_renderer->scenePass();
+            if (pass == nullptr) {
+                // A device without dynamic rendering draws no scene (initialize() would have failed for any
+                // other reason): there is nothing to load the files into, so nothing to check.
+                qWarning() << "editor smoke test: no scene pass on this device, the project's files were not exercised";
+            } else if (
+                pass->GetShaderOrigin() != renderer::ShaderOrigin::Loaded ||
+                pass->GetTextureOrigin() != renderer::TextureOrigin::Loaded || !pass->GetFallbackReasons().empty()
+            ) {
+                qCritical().noquote() << "editor smoke test: the scene is not drawing with the project's own shader and"
+                                      << "texture:" << m_renderer->sceneDescription();
+                QApplication::exit(smoke_exit::kProjectAssetsNotUsed);
+                return;
+            }
         }
         if (m_smokeRebuilds == 0) {
             qCritical() << "editor smoke test: the window was resized but the swapchain was never rebuilt";

@@ -100,6 +100,17 @@ target_link_libraries(cv_ffi_window_test PRIVATE cv-ffi::cv-ffi compiler_warning
 add_test(NAME cv_ffi_window_test COMMAND cv_ffi_window_test)
 set_tests_properties(cv_ffi_window_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 
+# Renderer M7 proof, part 1: the `.cvtex` texture file format and the built-in checker texture
+# (renderer/TextureFile.hpp) - round trips, every way a file can be damaged, a header that lies about a
+# huge size. Pure CPU: links the renderer library but never creates a device, so it needs no Vulkan
+# ICD and is a plain unit test (it still only exists when the renderer is built).
+if(BUILD_RENDERER)
+    add_executable(texture_file_test texture_file_test.cpp)
+    target_link_libraries(texture_file_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME texture_file_test COMMAND texture_file_test)
+    set_tests_properties(texture_file_test PROPERTIES ${CV_UNIT_TEST_PROPERTIES})
+endif()
+
 # Everything below needs the renderer library (and a Vulkan ICD at run time),
 # so it is skipped when the renderer is not built (-DBUILD_RENDERER=OFF).
 if(BUILD_RENDERER)
@@ -144,6 +155,15 @@ if(BUILD_RENDERER)
     target_link_libraries(image_test PRIVATE compiler_warnings renderer::renderer)
     add_test(NAME image_test COMMAND image_test)
     set_tests_properties(image_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
+    # Renderer M7 proof, part 2: TextureLoader on a real device (no window, no VFS - the reader is an
+    # in-memory map): built-in textures, `.cvtex` files in every format and with a stored mip chain read
+    # back byte for byte, a missing/corrupt/truncated file falling back to the built-in texture with its
+    # reason, invalid names, DeviceLost after a simulated loss (an error, not a fallback).
+    add_executable(texture_loader_test texture_loader_test.cpp)
+    target_link_libraries(texture_loader_test PRIVATE compiler_warnings renderer::renderer)
+    add_test(NAME texture_loader_test COMMAND texture_loader_test)
+    set_tests_properties(texture_loader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
 
     # Renderer M2 proof: the same loader behind renderer_vfs::MakeVfsShaderReader()
     # against the real Rust VFS (Development mode, temporary project) -- the
@@ -298,6 +318,43 @@ if(BUILD_RENDERER)
             ${CV_GPU_TEST_PROPERTIES}
             ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
 
+    # Renderer M7 proof, part 3: renderer::TexturedMeshPass - the textured cube the editor viewport and the
+    # runtime draw with - on the bound and on the picked (bindless where available) descriptor path,
+    # verified pixel by pixel and required to draw identical images; shader files handed in by a reader are
+    # used when they fit and replaced by the built-in pair, with a reason, when they do not; a texture file
+    # that cannot be used falls back to the built-in checker; a lost device and the rebuild on a new device.
+    # The _no_bindless entry forces the bound path on any device (the legacy-barrier entry is added below).
+    add_executable(textured_mesh_pass_test textured_mesh_pass_test.cpp)
+    target_link_libraries(textured_mesh_pass_test PRIVATE compiler_warnings renderer::renderer cv-math::cv-math)
+    if(WIN32)
+        target_link_libraries(textured_mesh_pass_test PRIVATE user32)
+    elseif(UNIX AND NOT APPLE)
+        find_package(X11 REQUIRED)
+        target_link_libraries(textured_mesh_pass_test PRIVATE X11::X11)
+    endif()
+    add_test(NAME textured_mesh_pass_test COMMAND textured_mesh_pass_test)
+    set_tests_properties(textured_mesh_pass_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    add_test(NAME textured_mesh_pass_test_no_bindless COMMAND textured_mesh_pass_test)
+    set_tests_properties(textured_mesh_pass_test_no_bindless PROPERTIES
+            ${CV_GPU_TEST_PROPERTIES}
+            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+
+    # Renderer M7 proof, part 4: the same pass with its shader and texture loaded through the REAL Rust VFS
+    # (renderer_vfs readers, a temporary project): no VFS / an empty project fall back to the built-ins, the
+    # project's files are used on both paths and verified pixel by pixel, damaged files fall back with a
+    # reason, and the rebuild after a lost device loads the files again. Needs the Rust library, a Vulkan ICD
+    # and a display, like the other windowed renderer tests.
+    add_executable(textured_mesh_vfs_test textured_mesh_vfs_test.cpp)
+    target_link_libraries(textured_mesh_vfs_test PRIVATE compiler_warnings renderer::vfs cv-math::cv-math)
+    if(WIN32)
+        target_link_libraries(textured_mesh_vfs_test PRIVATE user32)
+    elseif(UNIX AND NOT APPLE)
+        find_package(X11 REQUIRED)
+        target_link_libraries(textured_mesh_vfs_test PRIVATE X11::X11)
+    endif()
+    add_test(NAME textured_mesh_vfs_test COMMAND textured_mesh_vfs_test)
+    set_tests_properties(textured_mesh_vfs_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+
     # Renderer M3 proof: the legacy barrier path. The renderer records its barriers with
     # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
     # feature takes the legacy vkCmdPipelineBarrier path, which a 1.3 driver would never
@@ -305,7 +362,7 @@ if(BUILD_RENDERER)
     # executables that cover every barrier site (buffer and image uploads, mip generation,
     # ClearColor, the graphics pass, the swapchain readback of descriptor_cube_test) run once
     # more through the fallback.
-    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test descriptor_cube_test bindless_cube_test)
+    foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test descriptor_cube_test bindless_cube_test textured_mesh_pass_test)
         add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
         set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
                 ${CV_GPU_TEST_PROPERTIES}
@@ -371,6 +428,30 @@ if(BUILD_RENDERER)
         if(UNIX AND NOT APPLE)
             set_property(TEST editor_device_loss_smoke APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
         endif()
+
+        # Renderer M7 proof, the editor side: the editor opens a project (`--project`, the real VFS) whose
+        # Assets hold the textured-mesh shaders and a texture - written by m7_project_tool as a ctest fixture,
+        # so no binary file lives in the repository - and must end up drawing with the shader AND the texture
+        # from those files (--expect-project-assets: none fell back to a built-in). The second entry also
+        # loses the device: the rebuild has to load the files again. On a device without dynamic rendering
+        # there is no scene to check and both pass without exercising the files.
+        add_executable(m7_project_tool m7_project_tool.cpp)
+        target_link_libraries(m7_project_tool PRIVATE compiler_warnings renderer::renderer)
+        set(CV_M7_PROJECT_DIR ${CMAKE_CURRENT_BINARY_DIR}/m7_project)
+        add_test(NAME m7_project_setup COMMAND m7_project_tool ${CV_M7_PROJECT_DIR})
+        set_tests_properties(m7_project_setup PROPERTIES LABELS "unit" FIXTURES_SETUP m7_project)
+
+        add_test(NAME editor_project_smoke
+                COMMAND editor --project ${CV_M7_PROJECT_DIR} --smoke-frames 120 --expect-project-assets)
+        add_test(NAME editor_project_device_loss_smoke
+                COMMAND editor --project ${CV_M7_PROJECT_DIR} --smoke-frames 120 --simulate-device-loss --expect-project-assets)
+        foreach(_cv_project_test editor_project_smoke editor_project_device_loss_smoke)
+            set_tests_properties(${_cv_project_test} PROPERTIES LABELS "gpu;editor" TIMEOUT 120 FIXTURES_REQUIRED m7_project)
+            if(UNIX AND NOT APPLE)
+                set_property(TEST ${_cv_project_test} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
+            endif()
+        endforeach()
+        unset(_cv_project_test)
     endif()
 
 endif()
