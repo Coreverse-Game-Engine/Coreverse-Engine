@@ -7,6 +7,12 @@
 
 #include "ffi.h"
 
+// The generated ffi.h only has the project functions when the `ffi` crate has its `project` module (the `ffi_project_*`
+// surface over `project-system`). Say so once, instead of one error per missing name.
+#ifndef FFI_PROJECT_ERROR_NONE
+#error "ffi.h has no ffi_project_* declarations: the ffi crate needs `pub mod project;` and the project-system dependency (see engine/rust/crates/ffi/src/project.rs)"
+#endif
+
 namespace cv_ffi::project {
 
 namespace {
