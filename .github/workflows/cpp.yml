@@ -49,11 +49,15 @@ permissions:
 #                         restored everywhere, saved by the default branch only.
 #                         Pull requests use a cheaper Rust profile (no LTO), the
 #                         Cargo cache is kept per profile.
-#   4. Test             - `ctest --preset ...`. Tests are labelled `ffi` or
-#                         `gpu` (tests/cpp/CMakeLists.txt). Linux runs both
-#                         (software Vulkan + a virtual X server); Windows and
-#                         macOS runners have no Vulkan ICD, so they run the
-#                         `*-nogpu` presets, i.e. the `ffi` tests only.
+#   4. Test             - `ctest --preset ...`. Tests are labelled `ffi`,
+#                         `gpu` or `editor` (tests/cpp/CMakeLists.txt); the
+#                         editor tests also carry `qt` (they need the Qt
+#                         runtime) and, when they open a window, `gui`. Linux
+#                         runs everything (software Vulkan + a virtual X
+#                         server); Windows and macOS runners have no Vulkan
+#                         ICD and the editor is only proven on Linux so far,
+#                         so they run the `*-nogpu` presets, which skip `gpu`
+#                         and `qt`, i.e. the `ffi` tests only.
 
 jobs:
     linux:

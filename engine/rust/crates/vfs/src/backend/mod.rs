@@ -2,7 +2,7 @@
 pub mod hybrid;
 /// Loose files on disk via an injected [`fs::FileSystem`] ([`loose::LooseBackend`]).
 pub mod loose;
-/// Memory-mapped, read-only `.coreproject` archive backend ([`packed::PackedBackend`]).
+/// Memory-mapped, read-only `.cvpack` archive backend ([`packed::PackedBackend`]).
 pub mod packed;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -15,7 +15,7 @@ use crate::error::VfsError;
 ///
 /// Implementations: [`loose::LooseBackend`] (files via an injected
 /// [`fs::FileSystem`], read/write), [`packed::PackedBackend`] (memory-mapped
-/// `.coreproject` slice, read-only), and [`hybrid::HybridBackend`] (packed
+/// `.cvpack` slice, read-only), and [`hybrid::HybridBackend`] (packed
 /// base + loose writable overlay, used in `Release` mode for packed roots).
 ///
 /// Metadata uses [`fs::FsMetadata`] directly rather than a duplicate VFS-level

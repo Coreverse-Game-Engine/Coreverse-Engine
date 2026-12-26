@@ -40,7 +40,7 @@ pub enum VfsError {
     #[error("invalid vfs path: {0}")]
     InvalidPath(String),
 
-    /// A `.coreproject` archive's index or layout could not be read.
+    /// A `.cvpack` archive's index or layout could not be read.
     #[error("packed archive is corrupt: {0}")]
     CorruptArchive(String),
 

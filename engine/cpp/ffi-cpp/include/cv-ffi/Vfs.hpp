@@ -46,7 +46,7 @@ struct Metadata {
 /// Initializes the global VFS context against the real OS filesystem (see
 /// `vfs_crate::VfsContext::init`). `projectRoot` is the directory each
 /// registered root's dev path is relative to; `archivePath` is the
-/// `.coreproject` file to serve packed roots from — leave it unset unless
+/// `.cvpack` file to serve packed roots from — leave it unset unless
 /// `mode` is `Mode::Release` and at least one registered root is packed.
 ///
 /// **Can only succeed once per process** (see `vfs_crate::VfsContext`'s

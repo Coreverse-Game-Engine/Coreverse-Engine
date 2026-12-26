@@ -12,11 +12,21 @@
 #        tests, a display server (Win32, an X server such as Xvfb,
 #        or — for the Wayland test — a compositor).
 #
-# The editor smoke test additionally carries `editor`: it also needs a Qt
-# platform plugin that can open a window (on Linux, "xcb" — see the test
-# below), which is more than the renderer tests need, so CI can run it
-# separately (`ctest -L editor`) and hold it back from the main run
-# (`ctest -LE editor`) while that setup is being proven out.
+# The editor tests additionally carry `editor`, and with it:
+#
+#   qt   Need the Qt runtime. The `*-nogpu` presets exclude `gpu|qt`, so
+#        Windows and macOS - where the editor is not run yet - keep running
+#        the `ffi` tests only.
+#   gui  Need a Qt platform plugin that can open a window (on Linux, "xcb":
+#        see cv_add_editor_run_test below) and so a display. validation.yml
+#        (sanitizers, debugger) excludes `gui` as well as `gpu`, because its
+#        runners have no display; the one editor test that needs only QtCore
+#        (editor_project_service_test: `editor;qt`) does run there.
+#
+# CI runs the editor tests separately (`ctest -L editor`, under a virtual X
+# server) and holds them back from the main run (`ctest -LE editor`). The loop
+# at the end of this file refuses a test whose labels would send it to the
+# wrong job: `editor` or `gui` without `qt`, and `gui` without `editor`.
 #
 # Set CV_REQUIRE_VALIDATION=1 when running the gpu tests to make the ones
 # that check for validation errors (frame_sync_test, editor_render_smoke)
@@ -101,7 +111,7 @@ if(TARGET editor_project)
     target_link_libraries(editor_project_service_test PRIVATE editor_project compiler_warnings Qt6::Core)
 
     add_test(NAME editor_project_service_test COMMAND editor_project_service_test)
-    set_tests_properties(editor_project_service_test PROPERTIES LABELS "editor" TIMEOUT 60)
+    set_tests_properties(editor_project_service_test PROPERTIES LABELS "editor;qt" TIMEOUT 60)
 endif()
 
 # Memory (M5) proof: cv-ffi's memory wrappers -- the per-tag counters,
@@ -439,7 +449,7 @@ if(BUILD_RENDERER)
     # the test that says so.
     if(TARGET editor)
         add_test(NAME editor_render_smoke COMMAND editor --smoke-frames 120)
-        set_tests_properties(editor_render_smoke PROPERTIES LABELS "gpu;editor" TIMEOUT 120)
+        set_tests_properties(editor_render_smoke PROPERTIES LABELS "gpu;editor;qt;gui" TIMEOUT 120)
         if(UNIX AND NOT APPLE)
             set_property(TEST editor_render_smoke APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
         endif()
@@ -448,7 +458,7 @@ if(BUILD_RENDERER)
         # a driver reset): the renderer must rebuild everything on a new device exactly once and
         # keep rendering to the end.
         add_test(NAME editor_device_loss_smoke COMMAND editor --smoke-frames 120 --simulate-device-loss)
-        set_tests_properties(editor_device_loss_smoke PROPERTIES LABELS "gpu;editor" TIMEOUT 120)
+        set_tests_properties(editor_device_loss_smoke PROPERTIES LABELS "gpu;editor;qt;gui" TIMEOUT 120)
         if(UNIX AND NOT APPLE)
             set_property(TEST editor_device_loss_smoke APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
         endif()
@@ -474,7 +484,7 @@ if(BUILD_RENDERER)
         add_test(NAME editor_project_device_loss_smoke
                 COMMAND editor --project ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --simulate-device-loss --expect-project-assets)
         foreach(_cv_project_test editor_project_smoke editor_project_device_loss_smoke)
-            set_tests_properties(${_cv_project_test} PROPERTIES LABELS "gpu;editor" TIMEOUT 120 FIXTURES_REQUIRED m7_project
+            set_tests_properties(${_cv_project_test} PROPERTIES LABELS "gpu;editor;qt;gui" TIMEOUT 120 FIXTURES_REQUIRED m7_project
                     RESOURCE_LOCK m7_project_dir)
             if(UNIX AND NOT APPLE)
                 set_property(TEST ${_cv_project_test} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
@@ -511,7 +521,7 @@ if(BUILD_RENDERER)
             add_test(NAME ${name}
                     COMMAND ${CMAKE_COMMAND} ${_options} -P ${CMAKE_CURRENT_SOURCE_DIR}/ExpectRun.cmake)
             if(NOT ARG_LABELS)
-                set(ARG_LABELS "editor")
+                set(ARG_LABELS "editor;qt;gui")
             endif()
             if(NOT ARG_TIMEOUT)
                 set(ARG_TIMEOUT 60)
@@ -582,7 +592,7 @@ if(BUILD_RENDERER)
                 EXIT 64 OUTPUT "cannot be combined"
                 ARGS --smoke-welcome --no-welcome)
         cv_add_editor_run_test(editor_project_recents_and_logs
-                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                EXIT 0 LABELS "gpu;editor;qt;gui" TIMEOUT 120
                 ARGS --project ${CV_M7_PROJECT_DIR} --recents-file ${CV_E2_DIR}/recents.json --smoke-frames 30
                 CLEAN ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
                 EXPECT_PATHS ${CV_E2_DIR}/recents.json ${CV_M7_PROJECT_DIR}/Logs
@@ -592,11 +602,11 @@ if(BUILD_RENDERER)
         # renders with its own shader and texture (the editor exits with code 7 if the scene fell back to a built-in one), also after a
         # lost device, in the window with the menus and the Project dock.
         cv_add_editor_run_test(editor_open_smoke
-                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                EXIT 0 LABELS "gpu;editor;qt;gui" TIMEOUT 120
                 ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --expect-project-assets
                 FIXTURES m7_project LOCK m7_project_dir)
         cv_add_editor_run_test(editor_open_device_loss_smoke
-                EXIT 0 LABELS "gpu;editor" TIMEOUT 120
+                EXIT 0 LABELS "gpu;editor;qt;gui" TIMEOUT 120
                 ARGS --open ${CV_M7_PROJECT_DIR} --no-recents --smoke-frames 120 --simulate-device-loss --expect-project-assets
                 FIXTURES m7_project LOCK m7_project_dir)
     endif()
@@ -615,6 +625,15 @@ foreach(_cv_test IN LISTS _cv_all_tests)
     get_test_property(${_cv_test} LABELS _cv_labels)
     if(_cv_labels MATCHES "(^|;)gpu(;|$)")
         set_property(TEST ${_cv_test} APPEND PROPERTY ENVIRONMENT ${CV_VULKAN_TEST_ENVIRONMENT})
+    endif()
+
+    # The label policy (see the top of this file): a test that needs Qt and does not say so would run - and fail - on the
+    # Windows/macOS `*-nogpu` jobs; a window-opening test that does not say `gui` would run - and fail - in validation.yml.
+    if(_cv_labels MATCHES "(^|;)(editor|gui)(;|$)" AND NOT _cv_labels MATCHES "(^|;)qt(;|$)")
+        message(FATAL_ERROR "tests/cpp: test '${_cv_test}' is labelled 'editor' or 'gui' but not 'qt' (labels: ${_cv_labels})")
+    endif()
+    if(_cv_labels MATCHES "(^|;)gui(;|$)" AND NOT _cv_labels MATCHES "(^|;)editor(;|$)")
+        message(FATAL_ERROR "tests/cpp: test '${_cv_test}' is labelled 'gui' but not 'editor' (labels: ${_cv_labels})")
     endif()
 endforeach()
 unset(_cv_all_tests)

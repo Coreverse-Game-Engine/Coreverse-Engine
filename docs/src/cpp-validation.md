@@ -22,7 +22,7 @@ python devkit/scripts/run_cpp_validation.py --self-test          # unit tests of
 
 ## In CI
 
-`.github/workflows/validation.yml` runs the tool with `--exclude-label gpu --no-validation`: Linux on every C++ change,
+`.github/workflows/validation.yml` runs the tool with `--exclude-label gpu --exclude-label gui --no-validation`: Linux on every C++ change,
 Windows and macOS every night. Details: [Continuous integration](ci.md#c-validation-jobs).
 
 ## Per-platform defaults
@@ -61,7 +61,7 @@ permission the first time (Developer Tools access).
 | `--compiler auto\|clang\|gcc` | Linux compiler |
 | `--config NAME` | CMake configuration (default `RelWithDebInfo`) |
 | `--validation` / `--no-validation` | request / skip the Vulkan validation layers |
-| `--exclude-label LABEL` | skip the CTest tests with this label (repeatable), for example `gpu` on a machine without a Vulkan device |
+| `--exclude-label LABEL` | skip the CTest tests with this label (repeatable), for example `gpu` on a machine without a Vulkan device, or `gui` where there is no display for the editor tests |
 | `--no-editor` | do not build the Qt editor |
 | `--keep-build` | keep `build/validation-*` of earlier runs |
 | `--clean-vcpkg` | delete `vcpkg_installed` first (full dependency rebuild) |

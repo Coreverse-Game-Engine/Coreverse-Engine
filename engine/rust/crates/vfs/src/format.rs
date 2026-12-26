@@ -188,7 +188,7 @@ const MIN_ENTRY_BYTES: u64 = 1 + 2 + 8 + 8;
 /// the header claims.
 const MAX_PREALLOCATED_ENTRIES: usize = 4096;
 
-/// Reads and parses just the header/index of a `.coreproject` file - does
+/// Reads and parses just the header/index of a `.cvpack` file - does
 /// not touch the (potentially large) data section. [`crate::backend::packed::PackedBackend`]
 /// maps that separately via `fs.mmap_read`.
 ///

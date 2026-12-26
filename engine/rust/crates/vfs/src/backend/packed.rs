@@ -11,7 +11,7 @@ use crate::path::is_root_rel;
 
 use super::Backend;
 
-/// An opened `.coreproject` archive: its parsed index plus the memory map
+/// An opened `.cvpack` archive: its parsed index plus the memory map
 /// of its data.
 ///
 /// One archive serves several roots (every `packed` root lives in the same
@@ -55,7 +55,7 @@ impl PackedArchive {
 }
 
 /// Read-only backend serving files straight out of a memory-mapped
-/// `.coreproject` archive. Used in `Release` mode for every root whose
+/// `.cvpack` archive. Used in `Release` mode for every root whose
 /// [`crate::root_registry::RootDescriptor::packed`] is `true`.
 ///
 /// The actual memory-mapping is delegated to the injected [`FileSystem`]
@@ -73,7 +73,7 @@ pub struct PackedBackend {
 }
 
 impl PackedBackend {
-    /// Opens the `.coreproject` archive at `archive_path` for `root`.
+    /// Opens the `.cvpack` archive at `archive_path` for `root`.
     ///
     /// Convenience for a single root; when several roots share the archive
     /// open it once with [`PackedArchive::open`] and use

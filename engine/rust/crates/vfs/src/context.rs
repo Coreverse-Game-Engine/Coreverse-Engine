@@ -20,7 +20,7 @@ use crate::root_registry::RootDescriptor;
 pub enum VfsMode {
     /// Every root is a plain [`LooseBackend`] pointed at `dev_path`.
     Development,
-    /// `packed` roots are served from the `.coreproject` archive (with a
+    /// `packed` roots are served from the `.cvpack` archive (with a
     /// loose overlay for overrides); non-packed roots stay loose.
     Release,
 }
@@ -98,7 +98,7 @@ impl VfsContext {
     ///
     /// - `project_root`: directory that each descriptor's `dev_path` is
     ///   relative to.
-    /// - `archive_path`: path to the exported `.coreproject` file. Only
+    /// - `archive_path`: path to the exported `.cvpack` file. Only
     ///   opened if `mode == Release` and at least one registered root is
     ///   `packed`.
     pub fn init_with_fs(

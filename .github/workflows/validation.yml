@@ -13,10 +13,14 @@ name: C++ validation
 # stay cheap); cache-warm.yml calls it with all-platforms=true every night, so Windows and
 # macOS are covered without a pull request waiting for them.
 #
-# Every job passes `--exclude-label gpu --no-validation`: the GitHub-hosted runners have
+# Every job passes `--exclude-label gpu --exclude-label gui --no-validation`: the GitHub-hosted runners have
 # no Vulkan device (Linux only a software one, and ASan under a software rasterizer is
 # unreliable), and the Vulkan validation layers are only needed by the GPU tests. The
-# tests labelled `gpu` keep running in cpp.yml (Linux, with validation) and locally.
+# tests labelled `gpu` keep running in cpp.yml (Linux, with validation) and locally. `gui`
+# is the same for the editor tests that open a Qt window (there is no display here): they
+# run in cpp.yml on Linux under a virtual X server. The editor tests that only need QtCore
+# (label `qt` without `gui`, the project service) do run here, under ASan, UBSan and the
+# debugger.
 
 on:
     workflow_call:
@@ -41,7 +45,7 @@ permissions:
     packages: read
 
 env:
-    VALIDATION_ARGS: --exclude-label gpu --no-validation
+    VALIDATION_ARGS: --exclude-label gpu --exclude-label gui --no-validation
 
 jobs:
     selftest:
