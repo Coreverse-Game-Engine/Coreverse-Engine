@@ -128,3 +128,9 @@ messages (including Vulkan validation output) to the Rust logger.
 `math` is *not* exposed through the FFI: the C++ side has its own header-only implementation with an identical
 memory layout, so matrices can cross the boundary as plain floats. The golden test keeps both in sync
 (see [Math](math.md)).
+
+## The ECS world is not exposed
+
+The `ecs` crate has no C interface. The C++ side will reach worlds through a model-neutral C ABI over the `Scene`
+trait of `object-system`, built once when `oop` exists, not through ECS types; queries, systems and change ticks stay
+Rust-only. The reasons and the constraints for that API are in [ECS](ecs.md), "The FFI decision".

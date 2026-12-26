@@ -306,7 +306,14 @@ fn incremental_propagation_equals_the_definition_after_random_changes() {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut world = World::new();
         let mut alive: Vec<Entity> = Vec::new();
-        for _ in 0..(if cfg!(miri) { 8 } else { 25 }) {
+        // Small worlds (where many changes mean the full walk takes over) and larger ones (where they stay
+        // incremental).
+        let initial = if cfg!(miri) {
+            8
+        } else {
+            20 + (seed as usize % 3) * 60
+        };
+        for _ in 0..initial {
             let parent =
                 (!alive.is_empty() && rng.below(4) != 0).then(|| alive[rng.below(alive.len())]);
             let transform = (rng.below(5) != 0).then(|| random_transform(&mut rng));
@@ -373,5 +380,25 @@ fn incremental_propagation_equals_the_definition_after_random_changes() {
         let mark = world.checkpoint();
         world.propagate_transforms_full().unwrap();
         assert!(rewritten(&world, mark).is_empty(), "seed {seed}");
+    }
+}
+
+#[test]
+fn moving_most_of_the_world_gives_what_moving_a_little_gives() {
+    // More than a third changed: the walk over everything takes over, with the same result.
+    let (mut world, all) = forest();
+    world.propagate_transforms().unwrap();
+    let mark = world.checkpoint();
+    for &entity in &all[..6] {
+        world.get_mut::<Transform>(entity).unwrap().translation.z += 1.0;
+    }
+    world.propagate_transforms().unwrap();
+    let moved: HashSet<Entity> = rewritten(&world, mark);
+    assert_eq!(moved, all[..6].iter().copied().collect());
+    for entity in world.entities() {
+        assert!(
+            world.get::<GlobalTransform>(entity).unwrap().matrix
+                == world.compute_global_transform(entity).unwrap().matrix
+        );
     }
 }

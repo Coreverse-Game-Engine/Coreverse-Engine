@@ -2,7 +2,7 @@
 
 `engine/rust/crates/ecs` is the entity-component-system model of the engine, the one a project chooses with
 `object_model = "ecs"` (see [Object system](object-system.md)). It is built in milestones; this page describes **E1**,
-the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, **E6**, the hierarchy view and transforms, and **E7**, saving and loading scenes, and **E8**, change detection. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
+the storage core, **E2**, queries, **E3**, deferred commands, **E4**, systems and the schedule, **E5**, resources and events, **E6**, the hierarchy view and transforms, and **E7**, saving and loading scenes, **E8**, change detection, and **E9**, benchmarks, hardening and the FFI decision. The crate depends on `object-system` (and `ccore`, `event`, `reflection`), never on `oop`, and has no
 `unsafe` code.
 
 ## What E1 contains
@@ -412,13 +412,125 @@ children are queued only if its matrix really changed (an object without a `Tran
 | D42 | **Row filters are masks.** `QueryFilter::row_mask` gives a `Vec<bool>` per archetype, computed before the data takes its columns, and the iterator skips runs of rows that fail with `nth`. A mask allocation per archetype per walk is the price; `Query::len` and `is_empty` count through it. |
 | D43 | **Time moves only through `checkpoint` and system runs.** World-level writes stamp the current tick without advancing it; a system's run or a `checkpoint` advances it. So a write made after a checkpoint is newer than it, and a write made before a system's run but after its previous one is seen by it. |
 | D44 | Resources get ticks too (D27 promised it): `Res`/`ResMut` carry them, `ResMut` records on a mutable deref. Replacing a resource keeps its `added` tick and counts as a change. |
-| D45 | Propagation is incremental and writes only differing matrices; its safety net is `propagate_transforms_full`, needed only after changes that bypass detection (`Mut::bypass_change_detection`). |
+| D45 | Propagation is incremental and writes only differing matrices; its safety net is `propagate_transforms_full`, needed only after changes that bypass detection (`Mut::bypass_change_detection`). E9 added a fallback to the full walk when more than a third of the objects changed (D49). |
 | D46 | Not in E8: `RemovedComponents`, `Or` filters, `Changed` on `Option<&T>`, `Added`/`Changed` for the hierarchy as a queryable thing, a `Tick` for events, per-field change detection, benchmarks (E9). |
+
+## Benchmarks, hardening and the FFI decision (E9)
+
+### Benchmarks
+
+`cargo bench -p ecs` runs `benches/ecs_bench.rs` (criterion, also available as the manual `Benchmarks` workflow);
+`cargo bench -p ecs -- --quick despawn` runs one group quickly (criterion takes one filter). Groups: `world`
+(spawn, insert, despawn), `archetype_move`, `query`, `change_detection`, `schedule`, `commands`, `events`, `scene`
+(against the generic `capture` / `apply`) and `transform_propagation`.
+
+The figures below are **a `--quick` run on a single-core container** (so the pool rows say nothing about scaling), in
+the `bench` profile, repeated once: the two runs agree within a few percent. Read them as orders of magnitude and as
+ratios inside one table, not as figures to compare with another machine.
+
+| Benchmark | Size | Result |
+|:----------|:-----|:-------|
+| `world/spawn` | 100 000 | 29.9 ms (about 0.3 µs per entity) |
+| `world/spawn_and_insert_3` | 100 000 | 69 ms |
+| `world/despawn_all` (one `despawn` per entity, all roots) | 10 000 / 100 000 | 17.6 ms / **1.64 s** (quadratic) |
+| `world/despawn_many` | 10 000 / 100 000 | 2.0 ms / 32 ms |
+| `archetype_move/insert_one_component` | 50 000 | 6.9 ms (about 140 ns per move) |
+| `query/read_1` (`&Position`) | 100 000 | 210 µs (about 2 ns per entity) |
+| `query/read_3` | 100 000 | 297 µs |
+| `change_detection/write_recording` against `write_bypassing` | 100 000 | 441 µs against 363 µs (recording costs about a fifth more on a loop that only writes) |
+| `change_detection/changed_filter` with 1 % / 10 % / 100 % changed, nothing changed | 100 000 | 69 µs / 91 µs / 347 µs / 56 µs |
+| `schedule/empty_systems_no_pool` | 1 / 10 / 100 systems | 0.27 µs / 2.9 µs / 60 µs per run |
+| `schedule/three_independent_systems` | 100 000 each | no pool 1.20 ms, pool of one 1.21 ms |
+| `commands/spawn_with_two_components` | 10 000 | 6.2 ms |
+| `events/send_and_read_10k_counters` | 10 000 | 2.2 µs: the floor, events that are a counter, both loops vectorized |
+| `events/one_event_per_entity_10k` | 10 000 | 49 µs (a query, one send per entity, a reader that looks at each: about 5 ns per event) |
+| `scene/save_scene` against `capture_generic` | 10 000 objects, 4 components | 23.0 ms against 28.2 ms |
+| `scene/load_scene` against `apply_generic` | same | 33.3 ms against 35.9 ms |
+| `scene/json_text_load` | same | 128 ms (about 95 ms of it is reading the text) |
+| `transform_propagation/full_walk_nothing_changed` | 100 000 | 9.4 ms |
+| `transform_propagation/incremental_nothing_changed` | 100 000 | 0.42 ms |
+| `transform_propagation/incremental_1_percent_of_subtrees_moved` | 100 000 | 0.70 ms |
+| `transform_propagation/incremental_every_object_moved` against `full_walk_every_object_moved` | 100 000 | 14.9 ms against 13.6 ms (moving the objects alone: 2.4 ms) |
+
+What the numbers showed, and what changed because of them:
+
+* **`despawn` of many siblings is quadratic.** Taking an entity out of its parent's list of children (or the roots)
+  is a pass over that list, because the order of children is part of the contract. 100 000 roots despawned one by one
+  take 1.6 s. `World::despawn_many` (and `Commands::despawn_many`) clean each list once: 33 ms for the same job.
+  `despawn` itself is unchanged and documented as O(siblings).
+* **The first incremental propagation was about three times slower than a full walk when every object moved** (35 ms
+  against about 12 ms in the first measurement). E8 said they were the same; that comparison was wrong (it compared
+  with the first full walk, which also adds the components). Propagation now falls back to the full walk when more than
+  a third of the objects changed, and the two are within about 10 % of each other (14.9 ms and 13.6 ms).
+* **Queueing deep hierarchies would have been quadratic** (the depth of every queued object was found by walking up).
+  This one was found by reading the code, not measured before the fix. Depths are remembered now, and the test that
+  propagates, saves, loads and despawns a chain of 100 000 levels takes about a second.
+* Left as they are, measured: recording a change costs about a fifth more than writing without recording on a loop that
+  only writes (under 1 ns per entity); the machinery of a schedule costs about 0.6 µs per system per run (60 µs for 100
+  systems, so the wave plan is recomputed every run and is not free; at 60 frames per second that is 0.4 % of a frame
+  for 100 systems); `Changed` over unchanged data costs a mask pass (56 µs for 100 000 entities).
+* Not explained: `query/write_1_through_mut`, which only adds a constant to one field, takes about 2.6 times as long
+  per entity as `query/write_2_read_1`, which reads two more columns. It is reproducible, so it is not noise; it is not
+  in the table and I have not found the reason.
+
+### Hardening
+
+| What | How it is covered |
+|:-----|:------------------|
+| A system panics | The panic goes on to the caller, but `World::update` puts the schedule back first (it used to be lost), resources and the entity table are intact, the commands that the stage had recorded are dropped and the entity count is unchanged (`tests/hardening.rs`). On a pool the other systems of the wave finish; without one the ones after the panicking system do not run. |
+| Entity slots | The slot index is a `u32`; running out is a clear panic (`expect`), not a silent wrap. A slot whose generation counter is used up is retired, as before. |
+| Deep hierarchies | Every walk is iterative; propagation remembers depths. 100 000 levels are propagated (full and incremental), queried, reparented (a cycle is refused), saved, loaded and despawned; 20 000 children of one parent likewise. |
+| Hostile scene data | 600 random byte-level mutations of a valid scene document (flipped, cut, doubled, inserted structure characters, repeated persistent ids, out-of-range digits) never panic; when the load is refused nothing of it remains: not an object, not an archetype. |
+| Long mixed runs | 80 frames of spawning, despawning, reparenting, events, change-driven reactions and propagation on no pool, on one worker and on three give the same world after every frame (compared by names, since persistent ids are random) and pass `check_integrity` each frame. |
+| Miri | See below. |
+
+Known limits, not fixed: the events that wait in the inbox of `receive_events` and in a queue that no frame advances are
+not bounded (a flood of bus events with no frames running grows memory); `despawn` of one sibling is O(siblings); the
+wave plan is recomputed on every run; the masks of `Added`/`Changed` allocate per archetype per walk.
+
+### Miri
+
+`cargo miri test -p ecs` for the library tests and every test file but one passes (see `PROGRESS.md` for the exact
+list and the toolchain); random tests use small worlds under `cfg(miri)`. The one left out is
+`conformance::passes_the_conformance_suite`: the suite of `object-system`, run on `World`, takes longer than fifteen
+minutes under Miri on the machine used here; the other tests of that file were run. The `Miri` workflow lists the crate.
+
+### The FFI decision
+
+**Decision (D52): the ECS world gets no C ABI now.** The C++ side (editor, renderer) will reach worlds through the
+model-neutral object surface, once, after `oop` exists, and not through ECS types.
+
+* What C++ needs is what `Scene` and `SceneData` already say: objects, names, flags, hierarchy, components as values
+  (for an inspector), and for drawing the world matrix of each object and what to draw with it. All of that is
+  independent of the model, so one C ABI over `Scene` (an opaque handle, `cv_scene_*` functions, component values as
+  JSON text or `SceneData` chunks, a batch export of ids and matrices) serves ECS and `oop` worlds. Building it now
+  for `World` alone would be built twice.
+* What is specific to ECS (queries, systems, commands, change ticks, resources, events) is made of Rust generics and
+  closures. A C ABI would need runtime type descriptors for all of it, and a C++ function running over a query would
+  run outside the scheduler's access sets, which breaks the guarantee that two running systems never share a column.
+  So there are **no C++ systems**; native extension goes through the `plugin` and `scripting` crates later.
+* Frames: the renderer should read a per-frame, read-only *extract* of what to draw (ids, matrices, mesh and material
+  references) that Rust produces after propagation, not pointers into columns, which move whenever an entity changes
+  archetype. How that extract looks is decided when the renderer is joined to the world.
+* Constraints for the later API: a handle is used from one thread at a time (the thread that runs `update`, between
+  updates); no pointer into a world outlives the call that returned it; values cross as text or copied buffers.
+
+### Decisions of E9
+
+| # | Decision |
+|:--|:---------|
+| D47 | Benchmarks are criterion, in `benches/ecs_bench.rs`, run by hand or by the manual `Benchmarks` workflow; no number is asserted in a test except one generous bound (100 000 siblings despawned in a second), because timings on shared machines are not stable. |
+| D48 | `World::despawn_many` and `Commands::despawn_many` are the linear way to remove many siblings. Children stay in a `Vec` because their order is part of the contract; a single `despawn` stays O(siblings) and says so. |
+| D49 | `propagate_transforms` falls back to the full walk when more than a third of the objects are dirty; the incremental path stays the default for sparse change. |
+| D50 | A panicking system does not take the schedule with it; the pending commands of the failed stage are dropped, not applied (a half-applied stage would be worse than a missing one). |
+| D51 | Under `cfg(miri)` the random tests shrink to what Miri can finish in minutes; the full sizes run natively. |
+| D52 | No FFI for `ecs` now (above). |
+| D53 | Not in E9: caching the wave plan, a bounded inbox for bus events, an O(1) removal from the list of children (it needs another representation of the order), a typed scene codec without `Value`, `RemovedComponents`, `Or` filters, `oop`. |
 
 ## Not yet
 
-Benchmarks, Miri runs for every milestone's tests and the FFI decision, including a faster codec for scenes (E9);
-`Or` filters and removal detection if they turn out to be needed.
+`oop` in full, after `ecs` is settled; the model-neutral C ABI over `Scene` (D52); the renderer's extract of the world;
+`Or` filters, removal detection, a faster scene codec and a cached wave plan if they turn out to be needed.
 
 ## Tests
 
@@ -427,6 +539,8 @@ cargo test -p ecs
 ```
 
 * `tests/conformance.rs` runs the suite of `object-system` against `World`.
+* `tests/hardening.rs` covers E9: a panicking system (on a pool and without), 100 000-level hierarchies, damaged scene
+  text, a long mixed run on a pool, and `despawn_many`.
 * `tests/change_detection.rs` and `tests/incremental_transform.rs` cover E8: added versus changed since a checkpoint,
   `Mut` marking only written rows, `Ref`, `bypass_change_detection`, ticks surviving archetype moves, filters
   combined with `With`/`Without` and with each other, `Changed<T>` next to `&mut T`, a reader before and after a

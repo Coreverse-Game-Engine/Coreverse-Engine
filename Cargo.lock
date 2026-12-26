@@ -531,6 +531,7 @@ name = "ecs"
 version = "0.1.0"
 dependencies = [
  "ccore",
+ "criterion",
  "event",
  "math",
  "object-system",
