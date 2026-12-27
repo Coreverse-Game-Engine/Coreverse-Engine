@@ -5,7 +5,6 @@
 #include <expected>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 /// A small JSON reader, private to the renderer. It exists for one job - reading Slang's
@@ -25,13 +24,15 @@ enum class Kind {
 
 /// One JSON value. Members are public data; the accessors are conveniences for the common
 /// "look something up without caring whether it is there" pattern.
+struct Member;
+
 struct Value {
     Kind kind = Kind::Null;
     bool boolean = false;
     double number = 0.0;
     std::string string;
     std::vector<Value> array;
-    std::vector<std::pair<std::string, Value>> object;
+    std::vector<Member> object;
 
     [[nodiscard]] bool IsObject() const noexcept
     {
@@ -58,6 +59,12 @@ struct Value {
 
     /// The number as an unsigned integer, or `fallback` if this is not a non-negative number that fits.
     [[nodiscard]] std::uint32_t Uint32Or(std::uint32_t fallback) const noexcept;
+};
+
+/// One "name": value member of an object.
+struct Member {
+    std::string name;
+    Value value;
 };
 
 /// Parses a complete JSON document. The error string names the byte offset of the problem.

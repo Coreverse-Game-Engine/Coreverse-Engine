@@ -333,8 +333,8 @@ const Value* Value::Find(std::string_view key) const noexcept
         return nullptr;
     }
     for (const auto& member : object) {
-        if (member.first == key) {
-            return &member.second;
+        if (member.name == key) {
+            return &member.value;
         }
     }
     return nullptr;

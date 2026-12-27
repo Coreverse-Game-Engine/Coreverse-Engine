@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from . import toolchain
+from . import tidy, toolchain
 from .common import print_status, remove_tree, run_logged, which_tool
 from .context import Context
 from .ctest_tools import discover_tests, run_ctest_phase
@@ -20,6 +20,7 @@ PHASES = (
     ("debugger", "Debugger"),
     ("asan", "AddressSanitizer"),
     ("ubsan", "UndefinedBehaviorSanitizer"),
+    ("tidy", "clang-tidy"),
 )
 PHASE_ALIASES = {"lldb": "debugger", "gdb": "debugger"}   # --phase lldb is the old spelling
 
@@ -48,8 +49,8 @@ def repo_root() -> Path:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="run_cpp_validation.py",
-        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer and UBSan "
-                    "(Windows, Linux, macOS).",
+        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, UBSan and "
+                    "clang-tidy (Windows, Linux, macOS).",
     )
     parser.add_argument("--phase", action="append",
                         choices=[name for name, _ in PHASES] + sorted(PHASE_ALIASES),
@@ -76,6 +77,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--strict-debugger", action="store_true",
                         help="a test whose debugger session crashed or hung counts as failed "
                              "(also CV_DEBUGGER_STRICT=1)")
+    parser.add_argument("--update-tidy-baseline", action="store_true",
+                        help="record the current clang-tidy findings as the accepted baseline")
     parser.add_argument("--dry-run", action="store_true",
                         help="print what would run (commands, directories) without running anything")
     parser.add_argument("--self-test", action="store_true", help="run the unit tests of this package and exit")
@@ -204,7 +207,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Clean only this runner's build trees and logs; regular build presets stay untouched.
     if not ctx.keep_build:
-        for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan")]:
+        for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan"),
+                     ctx.build_dir("tidy")]:
             if path.exists():
                 print_status(f"Cleaning: {path}")
                 if not ctx.dry_run:
@@ -243,6 +247,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         result.built = toolchain.build_phase(ctx, phase, env, run_logged)
         if not result.built:
             result.detail = "Build failed; see build log."
+            continue
+
+        if phase == "tidy":
+            print_status(f"{position}: analyse the C++ sources")
+            outcome = tidy.run_tidy_phase(ctx, env, update_baseline=args.update_tidy_baseline)
+            result.tested = outcome.ran
+            result.test_count = outcome.files
+            result.failures = outcome.new_findings
+            if not outcome.ran or outcome.new_findings:
+                result.detail = outcome.detail
             continue
 
         print_status(f"{position}: execute the complete CTest suite")

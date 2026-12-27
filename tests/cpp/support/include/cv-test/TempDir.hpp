@@ -20,14 +20,14 @@ public:
         // create_directory() returns false for an existing directory: try the next name then.
         do {
             const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            path_ = base / ("cv-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
-        } while (!std::filesystem::create_directory(path_));
+            m_path = base / ("cv-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
+        } while (!std::filesystem::create_directory(m_path));
     }
 
     ~TempDir()
     {
         std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
+        std::filesystem::remove_all(m_path, ignored);
     }
 
     TempDir(const TempDir&) = delete;
@@ -37,11 +37,11 @@ public:
 
     [[nodiscard]] const std::filesystem::path& path() const noexcept
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    std::filesystem::path path_;
+    std::filesystem::path m_path;
 };
 
 } // namespace cv_test

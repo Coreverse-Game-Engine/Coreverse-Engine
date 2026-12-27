@@ -19,7 +19,8 @@ Checks: >
     clang-analyzer-*
 
 WarningsAsErrors: ''
-HeaderFilterRegex: '^.*/engine/cpp/.*'
+# Both separators: clang-tidy reports Windows paths with backslashes.
+HeaderFilterRegex: '.*[/\\](engine|tests)[/\\]cpp[/\\].*'
 FormatStyle: file
 
 CheckOptions:
@@ -27,12 +28,31 @@ CheckOptions:
       value: CamelCase
     - key: readability-identifier-naming.StructCase
       value: CamelCase
+    # Functions are PascalCase in the engine libraries and camelBack in Qt-style and math code;
+    # both are accepted, snake_case is not.
     - key: readability-identifier-naming.FunctionCase
       value: camelBack
+    - key: readability-identifier-naming.FunctionIgnoredRegexp
+      value: '^[A-Z][A-Za-z0-9]*$'
+    - key: readability-identifier-naming.MethodCase
+      value: camelBack
+    - key: readability-identifier-naming.MethodIgnoredRegexp
+      value: '^[A-Z][A-Za-z0-9]*$'
+    - key: readability-identifier-naming.GlobalVariableCase
+      value: camelBack
+    - key: readability-identifier-naming.GlobalVariablePrefix
+      value: 'g_'
     - key: readability-identifier-naming.VariableCase
       value: camelBack
-    - key: readability-identifier-naming.PrivateMemberSuffix
-      value: _
+    # Constants are kName.
+    - key: readability-identifier-naming.GlobalConstantCase
+      value: CamelCase
+    - key: readability-identifier-naming.GlobalConstantPrefix
+      value: k
+    - key: readability-identifier-naming.PrivateMemberPrefix
+      value: 'm_'
+    - key: readability-identifier-naming.PrivateMemberCase
+      value: camelBack
     - key: readability-identifier-naming.EnumCase
       value: CamelCase
     - key: readability-identifier-naming.EnumConstantCase

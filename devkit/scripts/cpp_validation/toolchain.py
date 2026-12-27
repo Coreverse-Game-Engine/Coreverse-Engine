@@ -107,6 +107,8 @@ def required_tools(ctx: Context, phases: set[str]) -> list[str]:
         tools.append("mt.exe")
     if "debugger" in phases and profile.debugger:
         tools.append(profile.debugger)
+    if "tidy" in phases:
+        tools.append("clang-tidy")
     return tools
 
 
@@ -330,6 +332,9 @@ def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bo
         args.append("-DCV_SANITIZE=address")
     elif phase == "ubsan":
         args.append("-DCV_SANITIZE=undefined")
+    elif phase == "tidy":
+        # No C++ module scanning: its compiler flags in compile_commands.json are not clang-tidy's.
+        args.append("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF")
     log_path = ctx.logs / f"{phase}_configure.log"
     code = runner(args, log_path, cwd=ctx.root, env=env, dry_run=ctx.dry_run)
     if code != 0:

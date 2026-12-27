@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from cpp_validation import host, toolchain
+from cpp_validation import host, tidy, toolchain
 from cpp_validation.common import find_on_path
 from cpp_validation.context import Context
 from cpp_validation.debugger import Backend, as_int_set, run_tests_under_debugger, session_timeout_seconds
@@ -121,6 +121,36 @@ class CMakeArgumentTests(unittest.TestCase):
         toolchain.sanitizer_env("ubsan", env)
         self.assertIn("halt_on_error=1", env["UBSAN_OPTIONS"])
         self.assertNotIn("ASAN_OPTIONS", env)
+
+
+class TidyTests(unittest.TestCase):
+    ROOT = Path(os.path.abspath("repo"))
+
+    def test_one_command_per_project_source(self):
+        source = str(self.ROOT / "engine" / "cpp" / "a.cpp")
+        database = [
+            {"file": source, "output": "x/Debug/a.obj"},
+            {"file": source, "output": "x/Release/a.obj"},
+            {"file": str(self.ROOT / "build" / "moc_a.cpp")},
+            {"file": str(self.ROOT / "third_party" / "b.cpp")},
+        ]
+        chosen = tidy.select_commands(self.ROOT, database, "Release")
+        self.assertEqual([entry["output"] for entry in chosen], ["x/Release/a.obj"])
+
+    def test_only_findings_beyond_the_baseline_are_new(self):
+        source = self.ROOT / "tests" / "cpp" / "a.cpp"
+        output = "\n".join([
+            f"{source}:3:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:9:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:9:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:12:2: error: no such file [clang-diagnostic-error]",
+            "note: not a finding",
+        ])
+        findings = tidy.parse_findings(self.ROOT, output)
+        self.assertEqual(len(findings), 3)
+        key = "tests/cpp/a.cpp|readability-identifier-naming|bad name"
+        new = tidy.new_findings(findings, {key: 1})
+        self.assertEqual([finding.line for finding in new], [9, 12])
 
 
 class LabelExclusionTests(unittest.TestCase):

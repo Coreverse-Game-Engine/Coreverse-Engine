@@ -111,3 +111,23 @@ programs (`ExpectRun.cmake`, the editor smoke runs) stay plain CTest tests.
 becomes a CTest test named `<target>.<Suite>.<Case>`, so the validation phases run them one by one.
 Shared test code is in `tests/cpp/support` (`cv_test::TempDir`, a `main()` for tests that need a Qt
 event loop, the Vulkan device fixtures).
+
+## clang-tidy
+
+`--phase tidy` configures and builds `build/validation-tidy` (for the generated headers and
+`compile_commands.json`), then runs clang-tidy with the repository's `.clang-tidy` on every source of
+`engine/cpp` and `tests/cpp`. Third-party and generated files are left out.
+
+Findings recorded in `devkit/scripts/cpp_validation/baselines/clang-tidy.json` are accepted; any other
+finding, and every compile error, fails the phase. The report is `logs/tidy_report.txt`.
+
+Create or refresh the baseline, then commit it:
+
+```
+python devkit/scripts/run_cpp_validation.py --phase tidy --update-tidy-baseline
+```
+
+The baseline depends on the platform and the clang-tidy version: create it on the host and with the
+LLVM release that run the check. It stores no line numbers, so moving code does not create new findings;
+renaming a file does.
+

@@ -1,0 +1,9 @@
+---
+# Tests: the repository configuration, without the checks that GoogleTest's own macros trigger.
+InheritParentConfig: true
+Checks: >
+    -cppcoreguidelines-avoid-non-const-global-variables,
+    -cppcoreguidelines-owning-memory,
+    -cppcoreguidelines-non-private-member-variables-in-classes,
+    -cppcoreguidelines-special-member-functions,
+    -readability-function-cognitive-complexity

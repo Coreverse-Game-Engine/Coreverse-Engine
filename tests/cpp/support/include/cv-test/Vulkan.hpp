@@ -32,17 +32,17 @@ class ValidationTest : public testing::Test
 protected:
     void SetUp() override
     {
-        errorsBefore_ = renderer::ValidationErrorCount();
+        m_errorsBefore = renderer::ValidationErrorCount();
     }
 
     void TearDown() override
     {
-        EXPECT_EQ(renderer::ValidationErrorCount(), errorsBefore_)
+        EXPECT_EQ(renderer::ValidationErrorCount(), m_errorsBefore)
             << "the validation layer reported errors (see the [vulkan] lines above)";
     }
 
 private:
-    std::uint64_t errorsBefore_ = 0;
+    std::uint64_t m_errorsBefore = 0;
 };
 
 /// A ValidationTest with a Vulkan device, shut down before the errors are counted.
@@ -55,29 +55,29 @@ protected:
         ValidationTest::SetUp();
         auto created = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
         ASSERT_TRUE(created) << "CreateRenderDevice failed: " << created.error().detail;
-        device_ = std::move(*created);
+        m_device = std::move(*created);
         if (EnvFlag("CV_REQUIRE_VALIDATION")) {
-            ASSERT_TRUE(device_->IsValidationEnabled())
+            ASSERT_TRUE(m_device->IsValidationEnabled())
                 << "CV_REQUIRE_VALIDATION is set but the validation layer is not running";
         }
     }
 
     void TearDown() override
     {
-        if (device_) {
-            device_->Shutdown();
-            device_.reset();
+        if (m_device) {
+            m_device->Shutdown();
+            m_device.reset();
         }
         ValidationTest::TearDown();
     }
 
     [[nodiscard]] renderer::RenderDevice& Device() noexcept
     {
-        return *device_;
+        return *m_device;
     }
 
 private:
-    std::unique_ptr<renderer::RenderDevice> device_;
+    std::unique_ptr<renderer::RenderDevice> m_device;
 };
 
 } // namespace cv_test
