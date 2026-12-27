@@ -1,9 +1,51 @@
-//! The error type of the project system.
+//! The error type of the project system, and the stable code of each error.
+//!
+//! [`ProjectError::code`] gives `CV-PROJ-<CATEGORY>-<number>`. The codes are for logs, support and the FFI: once
+//! published, a number is not reused.
+//!
+//! | Code | Errors |
+//! |---|---|
+//! | `FIELD-0001` | `InvalidField` |
+//! | `FORMAT-0001` .. `0009` | `MissingFormatVersion`, `UnsupportedFormatVersion`, `Read`, `Write`, `ManifestTooLarge`, `ManifestNotUtf8`, `Toml`, `TomlWrite`, `FileTooLarge` |
+//! | `FORMAT-0010` | `FileNotUtf8` |
+//! | `LOCATE-0001` .. `0003` | `ManifestNotFound`, `MultipleManifests`, `NotAProject` |
+//! | `ENGINE-0001`, `0002` | `ProjectNewerThanEngine`, `EngineMajorMismatch` |
+//! | `LAYOUT-0001`, `0002` | `RootNotADirectory`, `MissingRoot` |
+//! | `CREATE-0001`, `0002` | `DirectoryNotEmpty`, `NotADirectory` |
+//! | `VFS-0001` .. `0003` | `Vfs`, `VfsAlreadyInitialized`, `VfsAlreadyStarted` |
+//! | `STATE-0001` | `NoProjectOpen` |
+//! | `SYSTEM-0001`, `0002` | `Io`, `UserDirs` |
 
 use camino::Utf8PathBuf;
 use ccore::Version;
 use root::Root;
 use serialization::{DeserializeError, SerializeError};
+
+/// The stable code of an error or warning: `CV-PROJ-<category>-<number>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ErrorCode {
+    /// The group, in capitals (`LOCATE`, `FORMAT`, ...).
+    pub category: &'static str,
+    /// The number inside the group.
+    pub number: u16,
+}
+
+impl ErrorCode {
+    pub(crate) const fn new(category: &'static str, number: u16) -> Self {
+        Self { category, number }
+    }
+
+    /// The code as text, e.g. `CV-PROJ-LOCATE-0001`.
+    pub fn as_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CV-PROJ-{}-{:04}", self.category, self.number)
+    }
+}
 
 /// Why a project could not be read, written, validated or opened.
 ///
@@ -215,6 +257,43 @@ pub enum ProjectError {
 }
 
 impl ProjectError {
+    /// The stable code of this error (see the table in the module documentation).
+    pub fn code(&self) -> ErrorCode {
+        let (category, number) = match self {
+            Self::InvalidField { .. } => ("FIELD", 1),
+            Self::MissingFormatVersion(_) => ("FORMAT", 1),
+            Self::UnsupportedFormatVersion { .. } => ("FORMAT", 2),
+            Self::Read { .. } => ("FORMAT", 3),
+            Self::Write { .. } => ("FORMAT", 4),
+            Self::ManifestTooLarge { .. } => ("FORMAT", 5),
+            Self::ManifestNotUtf8(_) => ("FORMAT", 6),
+            Self::Toml { .. } => ("FORMAT", 7),
+            Self::TomlWrite { .. } => ("FORMAT", 8),
+            Self::FileTooLarge { .. } => ("FORMAT", 9),
+            Self::FileNotUtf8(_) => ("FORMAT", 10),
+            Self::ManifestNotFound(_) => ("LOCATE", 1),
+            Self::MultipleManifests { .. } => ("LOCATE", 2),
+            Self::NotAProject(_) => ("LOCATE", 3),
+            Self::ProjectNewerThanEngine { .. } => ("ENGINE", 1),
+            Self::EngineMajorMismatch { .. } => ("ENGINE", 2),
+            Self::RootNotADirectory { .. } => ("LAYOUT", 1),
+            Self::MissingRoot { .. } => ("LAYOUT", 2),
+            Self::DirectoryNotEmpty(_) => ("CREATE", 1),
+            Self::NotADirectory(_) => ("CREATE", 2),
+            #[cfg(feature = "vfs")]
+            Self::Vfs(_) => ("VFS", 1),
+            #[cfg(feature = "vfs")]
+            Self::VfsAlreadyInitialized => ("VFS", 2),
+            #[cfg(feature = "vfs")]
+            Self::VfsAlreadyStarted { .. } => ("VFS", 3),
+            Self::NoProjectOpen => ("STATE", 1),
+            Self::Io { .. } => ("SYSTEM", 1),
+            #[cfg(feature = "user-dirs")]
+            Self::UserDirs(_) => ("SYSTEM", 2),
+        };
+        ErrorCode::new(category, number)
+    }
+
     pub(crate) fn field(field: &'static str, reason: impl Into<String>) -> Self {
         Self::InvalidField {
             field,
