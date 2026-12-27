@@ -15,7 +15,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
-#include <iostream>
+#include <gtest/gtest.h>
 #include <map>
 #include <sstream>
 #include <string>
@@ -41,20 +41,17 @@ static_assert(std::is_standard_layout_v<Mat4> && std::is_trivially_copyable_v<Ma
 static_assert(sizeof(Vec2) == 8 && sizeof(Vec3) == 12 && sizeof(Vec4) == 16);
 static_assert(sizeof(Quat) == 16 && sizeof(Mat4) == 64);
 
-int g_failures = 0;
 std::map<std::string, std::vector<std::string>> g_golden;
 
 void fail(const std::string& message)
 {
-    std::cerr << "FAIL: " << message << '\n';
-    ++g_failures;
+    ADD_FAILURE() << message;
 }
 
 bool loadGolden()
 {
     std::ifstream file(CV_MATH_GOLDEN_FILE);
     if (!file) {
-        std::cerr << "cannot open " << CV_MATH_GOLDEN_FILE << '\n';
         return false;
     }
     std::string line;
@@ -145,14 +142,33 @@ std::array<float, 3> arrayOf(Vec3 v)
     return {v.x, v.y, v.z};
 }
 
+// ---- inputs (mirrors generate() in cpp_golden.rs) ----
+const Vec3 kAxis{0.26726124f, 0.5345225f, 0.8017837f};
+
+Quat inputQ1()
+{
+    return Quat::fromAxisAngle(kAxis, 0.9f);
+}
+
+Mat4 inputSrt()
+{
+    return Mat4::fromScaleRotationTranslation({2.0f, 1.0f, 0.5f}, inputQ1(), {1.0f, -2.0f, 3.0f});
+}
+
+class MathGolden : public testing::Test
+{
+protected:
+    static void SetUpTestSuite()
+    {
+        g_golden.clear();
+        ASSERT_TRUE(loadGolden()) << "cannot read " << CV_MATH_GOLDEN_FILE;
+    }
+};
+
 } // namespace
 
-int main()
+TEST_F(MathGolden, Layout)
 {
-    if (!loadGolden()) {
-        return 2;
-    }
-
     expectLayout("Vec2", sizeof(Vec2), alignof(Vec2), {offsetof(Vec2, x), offsetof(Vec2, y)});
     expectLayout("Vec3", sizeof(Vec3), alignof(Vec3), {offsetof(Vec3, x), offsetof(Vec3, y), offsetof(Vec3, z)});
     expectLayout(
@@ -176,12 +192,13 @@ int main()
          offsetof(Mat4, cols) + 2 * sizeof(Vec4),
          offsetof(Mat4, cols) + 3 * sizeof(Vec4)}
     );
+}
 
-    // ---- inputs (mirrors generate() in cpp_golden.rs) ----
-    const Vec3 axis{0.26726124f, 0.5345225f, 0.8017837f};
-    const Quat q1 = Quat::fromAxisAngle(axis, 0.9f);
-    const Quat q2 = Quat::fromRotationY(-1.1f);
-    const Mat4 srt = Mat4::fromScaleRotationTranslation({2.0f, 1.0f, 0.5f}, q1, {1.0f, -2.0f, 3.0f});
+TEST_F(MathGolden, Matrices)
+{
+    const Vec3 axis = kAxis;
+    const Quat q1 = inputQ1();
+    const Mat4 srt = inputSrt();
     const Mat4 proj = Mat4::perspectiveRh(1.0471976f, 16.0f / 9.0f, 0.1f, 100.0f);
     const Mat4 view = Mat4::lookAtRh({3.0f, 4.0f, 5.0f}, {0.5f, -0.25f, 1.0f}, {0.0f, 1.0f, 0.0f});
 
@@ -196,6 +213,15 @@ int main()
     expectFloats("mat4_from_quat", arrayOf(Mat4::fromQuat(q1)));
     expectFloats("mat4_srt", arrayOf(srt));
     expectFloats("mat4_mvp", arrayOf(proj * view * srt));
+    expectFloats("mat4_transpose_srt", arrayOf(transpose(srt)));
+    expectFloats("mat4_transform_point3", arrayOf(transformPoint3(srt, {1.0f, 1.0f, 1.0f})));
+    expectFloats("mat4_project_point3", arrayOf(projectPoint3(proj * view, {0.0f, 0.0f, 0.0f})));
+}
+
+TEST_F(MathGolden, Inverse)
+{
+    const Mat4 srt = inputSrt();
+
     const auto inv = inverse(srt);
     if (!inv) {
         fail("srt must be invertible");
@@ -214,22 +240,23 @@ int main()
     if (inverse(Mat4::fromScale({1.0f, 0.0f, 1.0f}))) {
         fail("a singular matrix must not have an inverse");
     }
-    expectFloats("mat4_transpose_srt", arrayOf(transpose(srt)));
+}
+
+TEST_F(MathGolden, Quaternions)
+{
+    const Quat q1 = inputQ1();
+    const Quat q2 = Quat::fromRotationY(-1.1f);
+
     expectFloats("quat_from_axis_angle", arrayOf(q1));
     expectFloats("quat_mul", arrayOf(q1 * q2));
     expectFloats("quat_slerp", arrayOf(slerp(q1, q2, 0.3f)));
     expectFloats("quat_normalize", arrayOf(normalize(Quat{1.0f, 2.0f, 3.0f, 4.0f})));
     expectFloats("quat_rotate_vec3", arrayOf(rotate(q1, {1.0f, 2.0f, 3.0f})));
+}
+
+TEST_F(MathGolden, Vectors)
+{
     expectFloats("vec3_cross", arrayOf(cross({1.0f, 2.0f, 3.0f}, {-2.0f, 0.5f, 4.0f})));
     expectFloats("vec3_normalize", arrayOf(normalize(Vec3{3.0f, 4.0f, 12.0f})));
     expectFloats("vec3_dot", std::array<float, 1>{dot(Vec3{1.0f, 2.0f, 3.0f}, Vec3{-2.0f, 0.5f, 4.0f})});
-    expectFloats("mat4_transform_point3", arrayOf(transformPoint3(srt, {1.0f, 1.0f, 1.0f})));
-    expectFloats("mat4_project_point3", arrayOf(projectPoint3(proj * view, {0.0f, 0.0f, 0.0f})));
-
-    if (g_failures != 0) {
-        std::cerr << g_failures << " check(s) failed\n";
-        return 1;
-    }
-    std::cout << "cv-math matches the Rust math crate (" << g_golden.size() << " golden entries)\n";
-    return 0;
 }

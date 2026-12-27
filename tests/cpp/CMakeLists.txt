@@ -42,24 +42,44 @@ set(CV_FFI_TEST_PROPERTIES LABELS "ffi")
 set(CV_UNIT_TEST_PROPERTIES LABELS "unit")
 set(CV_GPU_TEST_PROPERTIES LABELS "gpu" TIMEOUT 120)
 
+# ------------------------------------------------------------------
+# GoogleTest
+# ------------------------------------------------------------------
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+add_subdirectory(support)
+
+# Registers every TEST of <target> as its own CTest test, named "<target>.<Suite>.<Case>" (so
+# `ctest -R <target>` still selects them all), with one label.
+# PRE_TEST: the binary is listed when ctest starts, not as a post-build step, which would have to run
+# it during the build without the DLL search path (Qt, ASan runtime) that the test run sets up.
+# The label check at the end of this file does not see discovered tests. `editor`/`gui` tests need
+# more than one label, which this function does not handle yet, so it refuses them.
+function(cv_discover_gtests target label)
+    if(label MATCHES "^(editor|gui)$")
+        message(FATAL_ERROR "cv_discover_gtests(${target}): '${label}' needs the qt label too")
+    endif()
+    target_link_libraries(${target} PRIVATE compiler_warnings cv_test::support)
+    gtest_discover_tests(${target}
+            TEST_PREFIX "${target}."
+            DISCOVERY_MODE PRE_TEST
+            PROPERTIES LABELS "${label}" TIMEOUT 60)
+endfunction()
+
 # cv-math vs. the Rust `math` crate: same layout and same results as
 # tests/math_golden/golden.txt (written by the Rust test cpp_golden).
 add_executable(math_layout_test math_layout_test.cpp)
-target_link_libraries(math_layout_test PRIVATE cv-math::cv-math compiler_warnings)
+target_link_libraries(math_layout_test PRIVATE cv-math::cv-math GTest::gtest_main)
 target_compile_definitions(math_layout_test PRIVATE
         CV_MATH_GOLDEN_FILE="${CMAKE_SOURCE_DIR}/tests/math_golden/golden.txt")
-
-add_test(NAME math_layout_test COMMAND math_layout_test)
-set_tests_properties(math_layout_test PROPERTIES ${CV_UNIT_TEST_PROPERTIES})
+cv_discover_gtests(math_layout_test unit)
 
 # Proves the full pipeline end to end: ffi (Rust) -> Corrosion ->
 # cbindgen-generated header -> a linked, running C++ executable.
 add_executable(ffi_smoke_test ffi_smoke_test.cpp)
-target_link_libraries(ffi_smoke_test PRIVATE compiler_warnings)
+target_link_libraries(ffi_smoke_test PRIVATE GTest::gtest_main)
 link_ffi(ffi_smoke_test)
-
-add_test(NAME ffi_smoke_test COMMAND ffi_smoke_test)
-set_tests_properties(ffi_smoke_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+cv_discover_gtests(ffi_smoke_test ffi)
 
 # Phase 7a proof: log-core/log-sinks FFI surface -- opaque Logger and
 # DiagnosticBuilder handles, console + file sinks, runtime producer

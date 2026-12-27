@@ -3,22 +3,15 @@
 // back across the FFI boundary — proof the whole chain (Corrosion,
 // cbindgen, static linking) actually works, not just that it configures.
 
-#include <cstdio>
 #include <cstring>
+#include <gtest/gtest.h>
+#include <memory>
 
 #include "ffi.h"
 
-int main()
+TEST(FfiSmoke, BuildInfoStringIsNotEmpty)
 {
-    char* info = ffi_build_info_string();
-    if (info == nullptr) {
-        std::fprintf(stderr, "ffi_build_info_string() returned null\n");
-        return 1;
-    }
-
-    std::printf("ffi build info: %s\n", info);
-    const bool ok = std::strlen(info) > 0;
-
-    ffi_free_string(info);
-    return ok ? 0 : 1;
+    const std::unique_ptr<char, decltype(&ffi_free_string)> info(ffi_build_info_string(), &ffi_free_string);
+    ASSERT_NE(info, nullptr) << "ffi_build_info_string() returned null";
+    EXPECT_GT(std::strlen(info.get()), 0U);
 }

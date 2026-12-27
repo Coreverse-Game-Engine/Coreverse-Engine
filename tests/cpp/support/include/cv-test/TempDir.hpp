@@ -1,0 +1,47 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <system_error>
+
+namespace cv_test {
+
+/// A new, empty directory under the system temporary directory, removed (with its contents) on destruction.
+/// Unique across test processes, so `ctest -j` can run the same fixture in several of them.
+class TempDir
+{
+public:
+    TempDir()
+    {
+        static std::atomic<unsigned> counter{0};
+        const auto base = std::filesystem::temp_directory_path();
+        // create_directory() returns false for an existing directory: try the next name then.
+        do {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            path_ = base / ("cv-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
+        } while (!std::filesystem::create_directory(path_));
+    }
+
+    ~TempDir()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+    }
+
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept
+    {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+} // namespace cv_test

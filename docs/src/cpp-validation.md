@@ -102,3 +102,11 @@ The exit code is 0 only when every selected phase passed (2 when a prerequisite 
   cannot cause `0xC0000139`.
 * On clang-cl, UBSan's `object-size` check is off by default: it reports empty lambda base classes
   (`std::visit` over an overload set) as "insufficient space". `-DCV_SANITIZE_OBJECT_SIZE=ON` re-enables it.
+
+## GoogleTest
+
+GoogleTest (from vcpkg) is the framework for the C++ tests; the older tests are being moved to it.
+`tests/cpp/CMakeLists.txt` registers a binary with `cv_discover_gtests(<target> <label>)`: each `TEST`
+becomes a CTest test named `<target>.<Suite>.<Case>`, so the validation phases run them one by one.
+Shared test code is in `tests/cpp/support` (`cv_test::TempDir`, a `main()` for tests that need a Qt
+event loop).
