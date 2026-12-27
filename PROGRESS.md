@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (oop plan, O7: the behaviour API)
+- `engine/rust/crates/oop`: new `src/scene/query.rs` (`find`, `find_all`, `find_in_children`, `find_in_parents`, `find_by_name`, `find_child`), `resources.rs` (`insert_resource`, `resource`, `resource_mut`, `remove_resource`, `contains_resource`, `resource_scope`) and `events.rs` (`send_event`, `events`, `receive_bus_events`, `stop_receiving_bus_events`).
+- `UpdateContext` has `get`, `get_mut`, `resource`, `resource_mut`, `send_event`, `events`; `Behaviour::update` now has an empty default like the other methods.
+- events: what is sent during an update is readable by every behaviour during the next one.
+- tests: new `tests/behaviour_api.rs` and `tests/mini_game.rs` (public API only).
+- docs: `oop.md`, `introduction.md`, `architecture.md`.
+
 ## What happened compared to the previous commit? (oop plan, O6: update phases)
 - `engine/rust/crates/oop`: `Behaviour` has `fixed_update`, `late_update` (empty by default) and `const PRIORITY: i32` (higher runs first, then hierarchy order); new `src/scene/clock.rs`; `OopScene::set_fixed_timestep`, `fixed_timestep`, `set_max_fixed_steps`, `fixed_alpha`.
 - an update is: `on_enable`, `on_start`, `fixed_update` once per due step (default 1/60 s, at most 8), `update`, `late_update`, then the deferred commands.

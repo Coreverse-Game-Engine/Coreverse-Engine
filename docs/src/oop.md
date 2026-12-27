@@ -1,10 +1,10 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O6**: the O2 spike, which
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O7**: the O2 spike, which
 tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
-behaviour, a self-check), the life of a behaviour, deferred commands, and update phases with fixed steps and
-priorities. The rest of the behaviour API comes in later milestones.
+behaviour, a self-check), the life of a behaviour, deferred commands, update phases with fixed steps and
+priorities, and searches, resources and events for behaviours. Transforms and hardening come in later milestones.
 
 The crate depends on `object-system` (and `event`, `reflection`), never on `ecs`. It has no `unsafe` code.
 
@@ -19,7 +19,7 @@ pub trait Behaviour: Component {
     fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_start(&mut self, cx: &mut UpdateContext<'_>) {}
     fn fixed_update(&mut self, cx: &mut UpdateContext<'_>) {}
-    fn update(&mut self, cx: &mut UpdateContext<'_>);
+    fn update(&mut self, cx: &mut UpdateContext<'_>) {}
     fn late_update(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_destroy(&mut self, cx: &mut UpdateContext<'_>) {}
@@ -36,12 +36,15 @@ which keeps converting between the models mechanical (`aose`).
 | `Behaviour` | A component with `update(&mut self, &mut UpdateContext)`. |
 | `OopScene::check_integrity` | Checks the scene's bookkeeping, for tests and diagnostics; linear in the size of the scene. |
 | `OopScene::set_fixed_timestep`, `set_max_fixed_steps`, `fixed_alpha` | The fixed steps of `fixed_update`. |
+| `find`, `find_all`, `find_in_children`, `find_in_parents`, `find_by_name`, `find_child` | Searches, on `OopScene`. |
+| `insert_resource`, `resource`, `resource_mut`, `remove_resource`, `resource_scope` | Resources, on `OopScene`. |
+| `send_event`, `events`, `receive_bus_events` | Events, on `OopScene`. |
 | `Commands`, `ObjectTarget`, `CommandError` | Changes recorded to be made later (`cx.commands()`, `OopScene::commands`). |
-| `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`), `commands()` (changes to make later). |
+| `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`), `commands()` (changes to make later), and short forms `get`, `get_mut` (own object), `resource`, `resource_mut`, `send_event`, `events`. |
 
 ## The life of a behaviour
 
-All methods but `update` have an empty default. **Nothing is called until the scene is updated**, so a scene that is
+All methods have an empty default. **Nothing is called until the scene is updated**, so a scene that is
 only edited (in the editor) runs no game code.
 
 | Method | When | Then |
@@ -115,16 +118,33 @@ never adds one:
 | an object is moved in the hierarchy | keeps its place in the order; whether it is active is read when its turn comes |
 
 * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene still lists the
-<<<<<<< HEAD
   component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). For the same reason a
   scene cannot be captured from inside a behaviour.
 * A behaviour cannot call `update`: it is refused with `SceneError::Unsupported`.
 * **A panic** in a behaviour reaches the caller of `update`. The component is put back first, with whatever it had
   changed; the rest of that update does not run; the scene stays usable. This needs unwinding (not `panic = "abort"`).
-=======
-  component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). It is back when the
-  behaviour returns, unless the behaviour removed it or its object.
->>>>>>> 77c39d358ef6b6613accf1345397858a831df1bf
+
+## Working with other objects
+
+**Typed access.** `scene.get::<T>(id)`, `get_mut`, `add`, `remove` and `has` come from `object-system`'s `SceneExt`;
+`cx.get::<T>()` and `cx.get_mut::<T>()` reach the other components of the behaviour's own object.
+
+**Searches** go in hierarchy order and also find disabled objects. They walk the objects they cover: keep the result
+as an `ObjectRef` instead of searching in every update.
+
+**Resources** hold what belongs to no object, such as a score, the input or a service: one value per type, not saved
+with the scene. `resource_scope` lends one out together with the scene, to change both at once.
+
+**Events.** `send_event` puts an event aside; during the **next** update every behaviour can read it with
+`events::<E>()`, and then it is gone. So who hears it does not depend on who runs first. Read events in `update` or
+`late_update`: `fixed_update` runs any number of times per update and would see them that often.
+
+A handler of an `EventBus` cannot reach the scene, so the scene collects for it: after
+`receive_bus_events::<E>(&bus)`, what is published on the bus (the scene's own events included) is readable from the
+next update on. Dropping the scene, or `stop_receiving_bus_events`, unsubscribes. Unlike the ECS, where each reader
+keeps its own place in a buffer of two frames, an event here is readable for exactly one update.
+
+`tests/mini_game.rs` is a small game that uses the public API only.
 
 ## What the spike found
 
@@ -144,7 +164,7 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What is still missing: the rest of the behaviour API, transforms, and performance work (every phase visits every
+What is still missing: transforms, and performance work (every phase visits every
 behaviour, also one that does not have that method). They belong to the later milestones.
 
 ## Tests
@@ -160,6 +180,8 @@ cargo test -p oop
 | `tests/update_rules.rs` | The table above, the refused nested update and the panicking behaviour. |
 | `tests/lifecycle.rs` | The life of a behaviour and deferred commands. |
 | `tests/phases.rs` | Phases, priorities and fixed steps. |
+| `tests/behaviour_api.rs` | Searches, resources and events. |
+| `tests/mini_game.rs` | A small game written with the public API. |
 | `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
 | `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
 | `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

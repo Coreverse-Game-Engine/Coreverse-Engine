@@ -1,9 +1,12 @@
 //! The scene of the classic object model.
 
 mod clock;
+mod events;
 mod integrity;
 mod lifecycle;
+mod query;
 mod registry;
+mod resources;
 mod update;
 
 use std::collections::HashMap;
@@ -20,8 +23,10 @@ use object_system::{
 use reflection::{Reflect, TypeKey};
 
 use self::clock::FixedClock;
+use self::events::EventQueues;
 use self::lifecycle::{Life, Runtime};
 use self::registry::{Registered, Registry};
+use self::resources::Resources;
 use crate::behaviour::Behaviour;
 
 /// A component of an object. `value` is `None` only while the component's own behaviour is running.
@@ -67,6 +72,8 @@ pub struct OopScene {
     /// What running behaviours need.
     run: Runtime,
     clock: FixedClock,
+    resources: Resources,
+    events: EventQueues,
 }
 
 impl OopScene {
@@ -84,6 +91,8 @@ impl OopScene {
             serial: 0,
             run: Runtime::default(),
             clock: FixedClock::default(),
+            resources: Resources::default(),
+            events: EventQueues::default(),
         }
     }
 

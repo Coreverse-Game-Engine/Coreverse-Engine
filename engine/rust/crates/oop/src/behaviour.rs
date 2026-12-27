@@ -1,6 +1,6 @@
 //! Behaviours: the classic object model's way to run code.
 
-use object_system::{Component, FrameContext, ObjectId};
+use object_system::{Component, FrameContext, ObjectId, SceneExt, SceneResult};
 
 use crate::commands::Commands;
 use crate::scene::OopScene;
@@ -8,7 +8,7 @@ use crate::scene::OopScene;
 /// A component that runs code: once per update, and at the turning points of its life.
 ///
 /// A behaviour is an ordinary reflected component (so it is saved, shown by the inspector and moved to the other
-/// model like any other) that also has an [`update`](Self::update) method. Register it with
+/// model like any other) that also has methods the scene calls, such as [`update`](Self::update); all of them have an empty default. Register it with
 /// [`OopScene::register_behaviour`]. This is the whole of the OOP model's "virtual method": there is no class
 /// hierarchy, and a behaviour is what the ECS would call one system over one component, which is what makes
 /// converting between the models mechanical.
@@ -52,7 +52,9 @@ pub trait Behaviour: Component {
     /// Called once per [`Scene::update`](object_system::Scene::update), for every behaviour of every active
     /// object, in order of [`PRIORITY`](Self::PRIORITY), then in hierarchy order (an object before its children,
     /// siblings in the order they were attached, the behaviours of one object in the order they were added).
-    fn update(&mut self, cx: &mut UpdateContext<'_>);
+    fn update(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
 
     /// Called once per update, after every `update` of it has run: for what follows other objects, such as a
     /// camera.
@@ -125,5 +127,47 @@ impl UpdateContext<'_> {
     /// Records changes that are made after the update, not now.
     pub fn commands(&mut self) -> Commands<'_> {
         self.scene.commands()
+    }
+
+    /// Another component of this object; short for `cx.scene().get(cx.object())`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SceneExt::get`]; the running behaviour's own component is
+    /// [`ComponentBusy`](object_system::SceneError::ComponentBusy).
+    pub fn get<T: Component>(&self) -> SceneResult<&T> {
+        self.scene.get(self.object)
+    }
+
+    /// Another component of this object, to change.
+    ///
+    /// # Errors
+    ///
+    /// As [`get`](Self::get).
+    pub fn get_mut<T: Component>(&mut self) -> SceneResult<&mut T> {
+        self.scene.get_mut(self.object)
+    }
+
+    /// A resource of the scene; see [`OopScene::insert_resource`].
+    #[must_use]
+    pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.scene.resource()
+    }
+
+    /// A resource of the scene, to change.
+    pub fn resource_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        self.scene.resource_mut()
+    }
+
+    /// Sends an event that behaviours can read during the next update.
+    pub fn send_event<E: Send + Sync + 'static>(&mut self, event: E) {
+        self.scene.send_event(event);
+    }
+
+    /// The events of this type that can be read in this update; see [`OopScene::events`]. Read them in `update`
+    /// or `late_update`: `fixed_update` runs any number of times per update and would see them that often.
+    #[must_use]
+    pub fn events<E: Send + Sync + 'static>(&self) -> &[E] {
+        self.scene.events()
     }
 }

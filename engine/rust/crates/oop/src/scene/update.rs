@@ -64,6 +64,7 @@ impl OopScene {
             });
         }
         self.run.errors.clear();
+        self.events.advance();
         self.run.frame = *frame;
         let schedule = self.schedule();
         let steps = self.clock.advance(frame.delta_seconds);
