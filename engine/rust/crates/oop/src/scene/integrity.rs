@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use object_system::ObjectId;
+use object_system::{ObjectId, Scene};
 
 use super::OopScene;
 
@@ -73,13 +73,36 @@ impl OopScene {
                     Some(value) if value.type_info().key() != slot.key => {
                         return Err(format!("{id}: `{path}` holds another type"));
                     }
-                    None if !self.updating => {
+                    None if self.run.depth == 0 => {
                         return Err(format!("{id}: the value of `{path}` is missing"));
                     }
                     _ => {}
                 }
             }
+            let active = self.is_active(id).unwrap_or(false);
+            for slot in &object.components {
+                let life = slot.life;
+                let broken = (life.enabled || life.started) && !life.woken && self.run.depth == 0
+                    || life.enabled && !active && self.run.depth == 0
+                    || slot.removing && self.run.depth == 0;
+                if broken {
+                    return Err(format!(
+                        "{id}: the life of `{}` is in a wrong state",
+                        slot.key.path()
+                    ));
+                }
+            }
             stack.extend(object.children.iter().map(|&child| (child, Some(id))));
+        }
+        if self.run.depth == 0 && !(self.run.dying.is_empty() && self.run.pending.is_empty()) {
+            return Err("a destroy or remove was left undone".to_owned());
+        }
+        if self.run.depth == 0
+            && !self.run.updating
+            && !self.run.applying
+            && !self.run.commands.is_empty()
+        {
+            return Err("commands were left unapplied".to_owned());
         }
         if seen.len() != self.live {
             return Err(format!(
@@ -94,7 +117,7 @@ impl OopScene {
 
 #[cfg(test)]
 mod tests {
-    use object_system::{ComponentRegistrar, ObjectDesc, Scene, SceneExt, Transform};
+    use object_system::{ComponentRegistrar, ObjectDesc, SceneExt, Transform};
 
     use super::*;
 

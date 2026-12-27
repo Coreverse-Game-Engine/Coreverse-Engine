@@ -1,7 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
-<<<<<<< HEAD
+## What happened compared to the previous commit? (oop plan, O5: the life of a behaviour)
+- `engine/rust/crates/oop`: `Behaviour` has `on_enable`, `on_start`, `on_disable`, `on_destroy` (empty by default); new `src/commands.rs` (`Commands`, `ObjectTarget`, `CommandError`) and `src/scene/lifecycle.rs`; `cx.commands()`, `OopScene::commands`, `OopScene::take_command_errors`.
+- rules: nothing is called until the first update; destroying the object of a running method takes effect after it returns; an object being destroyed is frozen; a panic in `on_disable` / `on_destroy` does not stop the operation; long callback chains do not recurse without bound.
+- tests: new `tests/lifecycle.rs`; `tests/chaos.rs` now also checks that the calls of every behaviour pair up.
+- docs: `oop.md`, `introduction.md`, `architecture.md`.
+- not in O5: update phases and priorities (O6).
+
 ## What happened compared to the previous commit? (oop plan, O4: the solid core)
 - `engine/rust/crates/oop`: `src/scene.rs` is split into `src/scene/` (`mod.rs`, `registry.rs`, `update.rs`, `integrity.rs`); the registry is a map by type key; new `OopScene::check_integrity`.
 - fixed: (1) a panicking behaviour lost its component for good; it is put back and the panic reaches the caller of `update`. (2) A behaviour added during an update to an object that had not run yet ran in the same update; (3) an object that disabled itself still ran its later behaviours; (4) a behaviour could start a nested `update`. What an update runs is now listed when it starts (table in `docs/src/oop.md`).
@@ -9,8 +15,6 @@ Last changed 19.12.2026 by KING-MASTER2012.
 - docs: `oop.md`, `introduction.md`, `architecture.md`.
 - not in O4: lifecycle callbacks and deferred commands (O5), update phases and priorities (O6).
 
-=======
->>>>>>> 77c39d358ef6b6613accf1345397858a831df1bf
 ## What happened compared to the previous commit? (oop plan, O3: the common contract in object-system)
 - `engine/rust/crates/object-system`: new `src/object_ref.rs` (`ObjectRef`, a saveable reference to another object, held as its persistent id); `GlobalTransform` moved here from `ecs` (`src/transform.rs`), now `transient` in its reflection metadata and named `object_system::GlobalTransform`; new error `SceneError::ComponentBusy` (becomes `CoreError::InvalidState`); the conformance suite has a new fixture `Link` and a new check `object_references`.
 - `engine/rust/crates/ecs`: re-exports `GlobalTransform`, so `ecs::GlobalTransform` keeps working.

@@ -12,6 +12,9 @@ use reflection::Reflect;
 #[reflect(name = "oop_chaos::Chaos")]
 struct Chaos {
     state: u64,
+    enabled: bool,
+    woken: bool,
+    started: bool,
 }
 
 impl Chaos {
@@ -28,21 +31,27 @@ fn pick(chaos: &mut Chaos, scene: &OopScene) -> ObjectId {
     objects[chaos.below(objects.len())]
 }
 
-impl Behaviour for Chaos {
-    fn update(&mut self, cx: &mut UpdateContext<'_>) {
+impl Chaos {
+    /// One random change to the scene. Any of them may be refused (the target is going away) or be about a
+    /// component that is not there.
+    fn act(&mut self, cx: &mut UpdateContext<'_>) {
         let me = cx.object();
         let frame = *cx.frame();
+        let choice = self.below(14);
+        let other = pick(self, cx.scene());
+        let state = self.below(usize::MAX) as u64 | 1;
+        let fresh = Chaos {
+            state,
+            ..Chaos::default()
+        };
         let scene = cx.scene();
-        let choice = self.below(12);
-        let other = pick(self, scene);
         match choice {
             0 | 1 if scene.object_count() < 40 => {
                 let parent = if scene.contains(me) { me } else { other };
-                let child = scene
-                    .create_object(ObjectDesc::new("child").with_parent(parent))
-                    .unwrap();
-                let state = self.below(usize::MAX) as u64 | 1;
-                scene.add(child, Chaos { state }).unwrap();
+                if let Ok(child) = scene.create_object(ObjectDesc::new("child").with_parent(parent))
+                {
+                    let _ = scene.add(child, fresh);
+                }
             }
             2 if scene.object_count() > 4 => scene.destroy_object(other).unwrap(),
             3 => {
@@ -51,25 +60,64 @@ impl Behaviour for Chaos {
             }
             4 => {
                 let moved = pick(self, scene);
-                // A move that would make a loop is refused, which is fine.
                 let _ = scene.set_parent(moved, Some(other));
             }
             5 => {
-                // `Err` when the target is the running component's object and it was removed before.
                 let _ = scene.remove::<Chaos>(other);
             }
             6 => {
-                let state = self.below(usize::MAX) as u64 | 1;
-                let _ = scene.add(other, Chaos { state });
+                let _ = scene.add(other, fresh);
             }
             7 => assert!(matches!(
                 scene.update(&frame),
                 Err(SceneError::Unsupported { .. })
             )),
             8 if self.below(4) == 0 => panic!("chaos"),
+            9 => cx.commands().destroy(other),
+            10 => cx.commands().add(other, fresh),
+            11 if scene.object_count() < 40 => {
+                let mut commands = cx.commands();
+                let uuid = commands.spawn(ObjectDesc::new("spawned"));
+                commands.add(uuid, fresh);
+            }
             _ => {}
         }
-        scene.check_integrity().unwrap();
+        cx.scene().check_integrity().unwrap();
+    }
+}
+
+impl Behaviour for Chaos {
+    fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(!self.enabled, "enabled twice");
+        (self.enabled, self.woken) = (true, true);
+        self.act(cx);
+    }
+
+    fn on_start(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(self.enabled && !self.started, "started wrongly");
+        self.started = true;
+        self.act(cx);
+    }
+
+    fn update(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(self.enabled && self.started, "updated before its start");
+        self.act(cx);
+    }
+
+    fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(self.enabled, "disabled without being enabled");
+        self.enabled = false;
+        let me = cx.object();
+        assert!(cx.scene().contains(me));
+        self.act(cx);
+    }
+
+    fn on_destroy(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(self.woken && !self.enabled, "destroyed wrongly");
+        self.woken = false;
+        let me = cx.object();
+        assert!(cx.scene().contains(me));
+        self.act(cx);
     }
 }
 
@@ -85,11 +133,31 @@ fn random_behaviours_never_break_the_scene() {
             while scene.object_count() < 4 || update % 10 == 0 && scene.object_count() < 8 {
                 let object = scene.create_object(ObjectDesc::new("actor")).unwrap();
                 let state = (seed * 1_000 + scene.object_count() as u64 + update) | 1;
-                scene.add(object, Chaos { state }).unwrap();
+                scene
+                    .add(
+                        object,
+                        Chaos {
+                            state,
+                            ..Chaos::default()
+                        },
+                    )
+                    .unwrap();
             }
             frame = frame.next(0.016);
             // A panic ends that update; the scene must be as consistent as after any other.
             let _ = catch_unwind(AssertUnwindSafe(|| scene.update(&frame).unwrap()));
+            // The host changes things too, which also calls behaviours.
+            if let Some(&target) = scene.objects().first()
+                && update % 3 == 0
+            {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    if update % 2 == 0 {
+                        scene.destroy_object(target).unwrap();
+                    } else {
+                        scene.set_enabled(target, false).unwrap();
+                    }
+                }));
+            }
             scene
                 .check_integrity()
                 .unwrap_or_else(|error| panic!("seed {seed}, update {update}: {error}"));

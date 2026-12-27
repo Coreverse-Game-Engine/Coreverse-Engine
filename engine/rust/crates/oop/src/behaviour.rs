@@ -2,38 +2,82 @@
 
 use object_system::{Component, FrameContext, ObjectId};
 
+use crate::commands::Commands;
 use crate::scene::OopScene;
 
-/// A component that runs code once per update.
+/// A component that runs code: once per update, and at the turning points of its life.
 ///
 /// A behaviour is an ordinary reflected component (so it is saved, shown by the inspector and moved to the other
 /// model like any other) that also has an [`update`](Self::update) method. Register it with
 /// [`OopScene::register_behaviour`]. This is the whole of the OOP model's "virtual method": there is no class
 /// hierarchy, and a behaviour is what the ECS would call one system over one component, which is what makes
 /// converting between the models mechanical.
+///
+/// # Life
+///
+/// Nothing is called on a behaviour until its scene is updated, so a scene that is only edited runs no code.
+///
+/// 1. [`on_enable`](Self::on_enable) at the start of an update in which its object is active, the first time and
+///    every time after it was disabled.
+/// 2. [`on_start`](Self::on_start) once, after `on_enable` and before the first `update`.
+/// 3. [`update`](Self::update) on every update while active.
+/// 4. [`on_disable`](Self::on_disable) when its object stops being active, or before it goes away. It pairs with
+///    `on_enable`.
+/// 5. [`on_destroy`](Self::on_destroy) before the component or its object goes away, if it was ever enabled.
+///
+/// Dropping the scene calls nothing. Whether a behaviour has started is not saved: after loading, its life begins
+/// again.
 pub trait Behaviour: Component {
+    /// Called when the behaviour becomes active: at the start of an update, before `on_start` and `update`.
+    fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
+
+    /// Called once in the behaviour's life, before its first `update`. Every behaviour that became active in the
+    /// same update has had its `on_enable` by then.
+    fn on_start(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
+
     /// Called once per [`Scene::update`](object_system::Scene::update), for every behaviour of every active
     /// object, in hierarchy order (an object before its children, siblings in the order they were attached,
     /// the behaviours of one object in the order they were added).
     fn update(&mut self, cx: &mut UpdateContext<'_>);
+
+    /// Called when the behaviour stops being active: its object or an ancestor was disabled, or it is about to
+    /// be removed or destroyed.
+    fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
+
+    /// Called last, while the object is still alive.
+    fn on_destroy(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
 }
 
-/// What a behaviour is given while it updates: which object it is on, the frame, and the whole scene.
+/// Which method of a behaviour to call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hook {
+    Enable,
+    Start,
+    Update,
+    Disable,
+    Destroy,
+}
+
+/// What a behaviour is given in each of its methods: which object it is on, the frame, and the whole scene.
 ///
 /// Through [`scene`](Self::scene) a behaviour can do anything the scene allows: read and change other objects
-/// and their components, create and destroy objects (also its own), add and remove components. Two rules keep
-/// that safe:
+/// and their components, create and destroy objects (also its own), add and remove components. Through
+/// [`commands`](Self::commands) it can record such changes to be made later. Three rules keep that safe:
 ///
 /// * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene refuses to
 ///   hand that component out ([`SceneError::ComponentBusy`](object_system::SceneError::ComponentBusy)).
-<<<<<<< HEAD
+/// * Destroying the object of a behaviour that is running takes effect when that method has returned.
 /// * What an update runs is fixed when it starts. A behaviour that appears during it (a new object or
-///   component, an object that gets enabled) is first updated in the next one; one that goes away (destroyed,
+///   component, an object that gets enabled) is first run in the next one; one that goes away (destroyed,
 ///   removed, disabled) is skipped from then on.
-=======
-/// * The order of an update is fixed when it starts. An object created during an update is first updated in
-///   the next one; an object destroyed during an update is skipped from then on.
->>>>>>> 77c39d358ef6b6613accf1345397858a831df1bf
 pub struct UpdateContext<'a> {
     pub(crate) object: ObjectId,
     pub(crate) frame: &'a FrameContext,
@@ -47,7 +91,7 @@ impl UpdateContext<'_> {
         self.object
     }
 
-    /// The frame being updated.
+    /// The frame being updated; outside an update (the host destroys or disables something), the last one.
     #[must_use]
     pub fn frame(&self) -> &FrameContext {
         self.frame
@@ -56,5 +100,10 @@ impl UpdateContext<'_> {
     /// The scene.
     pub fn scene(&mut self) -> &mut OopScene {
         self.scene
+    }
+
+    /// Records changes that are made after the update, not now.
+    pub fn commands(&mut self) -> Commands<'_> {
+        self.scene.commands()
     }
 }
