@@ -50,11 +50,16 @@ never adds one:
 | an object is moved in the hierarchy | keeps its place in the order; whether it is active is read when its turn comes |
 
 * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene still lists the
+<<<<<<< HEAD
   component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). For the same reason a
   scene cannot be captured from inside a behaviour.
 * A behaviour cannot call `update`: it is refused with `SceneError::Unsupported`.
 * **A panic** in a behaviour reaches the caller of `update`. The component is put back first, with whatever it had
   changed; the rest of that update does not run; the scene stays usable. This needs unwinding (not `panic = "abort"`).
+=======
+  component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). It is back when the
+  behaviour returns, unless the behaviour removed it or its object.
+>>>>>>> 77c39d358ef6b6613accf1345397858a831df1bf
 
 ## What the spike found
 
