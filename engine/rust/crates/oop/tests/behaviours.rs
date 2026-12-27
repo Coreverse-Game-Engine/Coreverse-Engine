@@ -154,7 +154,7 @@ impl Behaviour for Peek {
         let me = cx.object();
         self.refused = matches!(
             cx.scene().get::<Peek>(me),
-            Err(SceneError::Unsupported { .. })
+            Err(SceneError::ComponentBusy { .. })
         ) && cx.scene().has::<Peek>(me).unwrap();
     }
 }

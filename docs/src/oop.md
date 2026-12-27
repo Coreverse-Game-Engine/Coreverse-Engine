@@ -1,10 +1,10 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O2**, which is a **spike**: a
-small, simple implementation (a table of slots with generations, components in a `Vec`) written to test the surface
-of `object-system` against a model that is not the ECS **before that surface is frozen**. It is not fast and not
-finished; the full `oop` crate comes after `ecs` is settled.
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O4**: the O2 spike, which
+tested the surface of `object-system` before it was frozen, now has a solid core (fixed update rules, safety against a
+panicking behaviour, a self-check). Lifecycle callbacks, update phases and the rest of the behaviour API come in later
+milestones.
 
 The crate depends on `object-system` (and `event`, `reflection`), never on `ecs`. It has no `unsafe` code.
 
@@ -27,20 +27,34 @@ which keeps converting between the models mechanical (`aose`).
 |:-----|:--------|
 | `OopScene` | The scene. Implements `Scene` and `ComponentRegistrar`; reports `ObjectModel::Oop`. `register_behaviour::<T>()` registers a type and makes it a behaviour (registering it again, also first as a plain component, is fine). |
 | `Behaviour` | A component with `update(&mut self, &mut UpdateContext)`. |
+| `OopScene::check_integrity` | Checks the scene's bookkeeping, for tests and diagnostics; linear in the size of the scene. |
 | `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`). |
 
 ## What `Scene::update` does
 
 Behaviours run in **hierarchy order**: an object before its children, siblings in the order they were attached, the
 behaviours of one object in the order they were added. Objects that are not active (disabled, or below a disabled
-object) are skipped. Through `cx.scene()` a behaviour may do anything the scene allows (change other objects, create
-and destroy objects, also its own, add and remove components), under these rules:
+object) are skipped. Through `cx.scene()` a behaviour may change other objects, create and destroy objects (also its
+own) and add and remove components.
 
-* The order is fixed when the update starts. An object created during an update is first updated in the next one; an
-  object destroyed during an update, or a component removed, is skipped from then on.
+**What an update runs is listed when it starts.** A change made during the update can take entries from that list but
+never adds one:
+
+| During an update | Effect on this update |
+|:-----------------|:----------------------|
+| an object or a behaviour component is added | first runs in the next update |
+| a component is removed and added again | it is a new component: first runs in the next update |
+| an object is destroyed or a component removed | skipped from then on |
+| an object (or an ancestor) is disabled | skipped from then on, also the object's own later behaviours |
+| an object is enabled | first runs in the next update |
+| an object is moved in the hierarchy | keeps its place in the order; whether it is active is read when its turn comes |
+
 * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene still lists the
-  component (`has_component` is true) but refuses to hand it out (`SceneError::Unsupported`). It is back when the
-  behaviour returns, unless the behaviour removed it or its object.
+  component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). For the same reason a
+  scene cannot be captured from inside a behaviour.
+* A behaviour cannot call `update`: it is refused with `SceneError::Unsupported`.
+* **A panic** in a behaviour reaches the caller of `update`. The component is put back first, with whatever it had
+  changed; the rest of that update does not run; the scene stays usable. This needs unwinding (not `panic = "abort"`).
 
 ## What the spike found
 
@@ -60,10 +74,8 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What the spike does **not** cover: a behaviour that is added or removed in the middle of the hierarchy while an
-update walks it beyond the rules above, start/destroy callbacks (`on_start`, `on_destroy`), update groups or
-priorities, fixed-step updates, and performance (the slot table and the `Vec`s are the simplest thing that works).
-They belong to the full crate.
+What is still missing: start/destroy callbacks (`on_start`, `on_destroy`), update phases and priorities,
+fixed-step updates, and performance work. They belong to the later milestones.
 
 ## Tests
 
@@ -71,8 +83,11 @@ They belong to the full crate.
 cargo test -p oop
 ```
 
-`tests/conformance.rs` runs the suite of `object-system` against `OopScene`. `tests/behaviours.rs` covers the order of
-an update, active and inactive objects, the frame, objects made and destroyed during an update (also an object's own,
-and one that has not run yet), a behaviour removing its own component, the refusal to read the running component,
-registration as a plain component and then as a behaviour, moving a scene to the other model and back, and the host
-registering on the concrete scene before boxing it.
+| File | What it covers |
+|:-----|:---------------|
+| `tests/conformance.rs` | The suite of `object-system` against `OopScene`. |
+| `tests/behaviours.rs` | The order of an update, active and inactive objects, the frame, changes made by behaviours, moving a scene to the other model and back. |
+| `tests/update_rules.rs` | The table above, the refused nested update and the panicking behaviour. |
+| `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
+| `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
+| `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

@@ -25,9 +25,10 @@ pub trait Behaviour: Component {
 /// that safe:
 ///
 /// * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene refuses to
-///   hand that component out ([`SceneError::Unsupported`](object_system::SceneError::Unsupported)).
-/// * The order of an update is fixed when it starts. An object created during an update is first updated in
-///   the next one; an object destroyed during an update is skipped from then on.
+///   hand that component out ([`SceneError::ComponentBusy`](object_system::SceneError::ComponentBusy)).
+/// * What an update runs is fixed when it starts. A behaviour that appears during it (a new object or
+///   component, an object that gets enabled) is first updated in the next one; one that goes away (destroyed,
+///   removed, disabled) is skipped from then on.
 pub struct UpdateContext<'a> {
     pub(crate) object: ObjectId,
     pub(crate) frame: &'a FrameContext,

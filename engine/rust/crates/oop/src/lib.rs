@@ -1,4 +1,4 @@
-//! `oop` — the classic object model of the Coreverse Engine (milestone O2, a spike).
+//! `oop` — the classic object model of the Coreverse Engine (plan milestone O4: the solid core).
 //!
 //! In this model the world is a tree of **objects**; an object has a name, a persistent id, an enabled flag, and
 //! **components**; a component that also implements [`Behaviour`] is updated every frame. That is the whole model:
@@ -10,9 +10,10 @@
 //! `object_system::conformance` suite, which is what the spike set out to show: the common
 //! surface fits a model that is not the ECS. It deliberately does **not** depend on the `ecs` crate.
 //!
-//! This is a spike: it is small and simple (a table of slots, components in a `Vec`), written to test the
-//! surface of `object-system` before that surface is frozen, not to be fast. See `docs/src/oop.md` for what it
-//! found.
+//! The crate is built in milestones. O2 was a spike that tested the surface of `object-system`; O4 made its core
+//! solid: fixed update rules, safety against a panicking behaviour, and
+//! [`check_integrity`](OopScene::check_integrity). Lifecycle callbacks and update phases are not there yet. See
+//! `docs/src/oop.md`.
 
 mod behaviour;
 mod scene;

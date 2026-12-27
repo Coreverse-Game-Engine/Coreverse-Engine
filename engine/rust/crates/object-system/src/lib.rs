@@ -38,6 +38,7 @@ pub mod events;
 pub mod frame;
 pub mod id;
 pub mod model;
+pub mod object_ref;
 pub mod scene;
 pub mod transform;
 
@@ -54,7 +55,8 @@ pub use error::{SceneError, SceneResult};
 pub use frame::FrameContext;
 pub use id::{ObjectId, ObjectUuid};
 pub use model::{ObjectModel, UnknownObjectModel};
+pub use object_ref::ObjectRef;
 pub use scene::{
     Component, ComponentRegistrar, ObjectDesc, Scene, SceneExt, register_standard_components,
 };
-pub use transform::Transform;
+pub use transform::{GlobalTransform, Transform};

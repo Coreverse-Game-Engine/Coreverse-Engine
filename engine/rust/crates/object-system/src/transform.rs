@@ -1,4 +1,4 @@
-//! The one component both models agree on: where an object is.
+//! The components both models agree on: where an object is, locally and in the world.
 
 use math::{Mat4, Quat, Vec3};
 use reflection::Reflect;
@@ -126,6 +126,57 @@ impl Default for Transform {
     }
 }
 
+/// The matrix that takes a point of an object's local space to the world: the product of the transforms of the
+/// object and all its ancestors. It is derived data: each model computes it from the
+/// [`Transform`]s in its own way (the ECS with `World::propagate_transforms`), and between a change of a
+/// `Transform` or of the hierarchy and that computation it is stale. The type is `transient`, so it is never
+/// saved with a scene.
+#[derive(Copy, Clone, Debug, PartialEq, Reflect)]
+#[reflect(name = "object_system::GlobalTransform", transient)]
+pub struct GlobalTransform {
+    /// The world matrix.
+    pub matrix: Mat4,
+}
+
+impl GlobalTransform {
+    /// The world matrix of an object that is not moved at all.
+    pub const IDENTITY: Self = Self {
+        matrix: Mat4::IDENTITY,
+    };
+
+    /// A global transform from a world matrix.
+    #[must_use]
+    pub const fn from_matrix(matrix: Mat4) -> Self {
+        Self { matrix }
+    }
+
+    /// The position of the object in the world.
+    #[must_use]
+    pub fn translation(&self) -> Vec3 {
+        self.matrix.w_axis.xyz()
+    }
+
+    /// Moves a point from the object's local space to the world.
+    #[must_use]
+    pub fn transform_point(&self, point: Vec3) -> Vec3 {
+        self.matrix.transform_point3(point)
+    }
+
+    /// The world matrix taken apart as a [`Transform`]; `None` for a flattened axis or a non-finite value (see
+    /// [`Transform::from_matrix`]). A matrix with shear (a rotated child under an unevenly scaled parent) gives a
+    /// result that is not the same matrix again.
+    #[must_use]
+    pub fn to_transform(&self) -> Option<Transform> {
+        Transform::from_matrix(self.matrix)
+    }
+}
+
+impl Default for GlobalTransform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +266,17 @@ mod tests {
             Transform::from_rotation(quarter_turn_about_y()).scale,
             Vec3::ONE
         );
+    }
+}
+
+#[cfg(test)]
+mod global_tests {
+    use super::*;
+
+    #[test]
+    fn a_global_transform_is_never_saved() {
+        let info = <GlobalTransform as reflection::Typed>::static_type_info();
+        assert!(info.metadata().is_transient());
+        assert_eq!(GlobalTransform::default(), GlobalTransform::IDENTITY);
     }
 }
