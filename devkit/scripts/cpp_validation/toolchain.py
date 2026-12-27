@@ -109,6 +109,8 @@ def required_tools(ctx: Context, phases: set[str]) -> list[str]:
         tools.append(profile.debugger)
     if "tidy" in phases:
         tools.append("clang-tidy")
+    if "cppcheck" in phases:
+        tools.append("cppcheck")
     return tools
 
 

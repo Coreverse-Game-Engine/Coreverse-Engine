@@ -131,3 +131,18 @@ The baseline depends on the platform and the clang-tidy version: create it on th
 LLVM release that run the check. It stores no line numbers, so moving code does not create new findings;
 renaming a file does.
 
+## cppcheck
+
+`--phase cppcheck` needs no configure or build: it reads the sources and the project's own headers of
+`engine/cpp` and `tests/cpp` (third-party headers are left out) and finishes quickly. `--library=qt`
+applies to the Qt sources only. Suppressions, each with its reason, are in
+`devkit/scripts/cpp_validation/cppcheck-suppressions.txt`.
+
+It works like the clang-tidy phase: the baseline is `baselines/cppcheck.json`, a new finding fails the
+phase, and so does a file cppcheck could not analyse (e.g. `syntaxError`, `unknownMacro`). The reports
+are `logs/cppcheck_report.txt` and `logs/cppcheck_{plain,qt}.xml`.
+
+```
+python devkit/scripts/run_cpp_validation.py --phase cppcheck --update-cppcheck-baseline
+```
+

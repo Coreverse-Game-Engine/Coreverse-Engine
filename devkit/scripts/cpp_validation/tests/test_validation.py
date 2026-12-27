@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from cpp_validation import host, tidy, toolchain
+from cpp_validation import cppcheck, host, tidy, toolchain
 from cpp_validation.common import find_on_path
 from cpp_validation.context import Context
 from cpp_validation.debugger import Backend, as_int_set, run_tests_under_debugger, session_timeout_seconds
@@ -151,6 +151,36 @@ class TidyTests(unittest.TestCase):
         key = "tests/cpp/a.cpp|readability-identifier-naming|bad name"
         new = tidy.new_findings(findings, {key: 1})
         self.assertEqual([finding.line for finding in new], [9, 12])
+
+
+class CppcheckTests(unittest.TestCase):
+    ROOT = Path(os.path.abspath("repo"))
+
+    def test_xml_findings_and_analysis_failures(self):
+        xml = (
+            '<results><errors>'
+            '<error id="useStlAlgorithm" severity="style" msg="m">'
+            '<location file="engine/cpp/a.cpp" line="3" column="1"/></error>'
+            '<error id="syntaxError" severity="error" msg="s">'
+            '<location file="engine/cpp/a.cpp" line="9" column="1"/></error>'
+            '<error id="checkersReport" severity="information" msg="i"/>'
+            '</errors></results>'
+        )
+        findings = cppcheck.parse_xml(self.ROOT, xml)
+        self.assertEqual(len(findings), 2)
+        accepted = {finding.key: 1 for finding in findings}
+        # A file that could not be analysed fails the phase even if it is in the baseline.
+        self.assertEqual([f.check for f in tidy.new_findings(findings, accepted)], ["syntaxError"])
+
+    def test_qt_library_only_for_qt_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("engine/cpp/editor/a.cpp", "engine/cpp/renderer/b.cpp"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            groups = cppcheck.source_groups(root)
+            self.assertEqual(groups["qt"], ["engine/cpp/editor/a.cpp"])
+            self.assertEqual(groups["plain"], ["engine/cpp/renderer/b.cpp"])
 
 
 class LabelExclusionTests(unittest.TestCase):
