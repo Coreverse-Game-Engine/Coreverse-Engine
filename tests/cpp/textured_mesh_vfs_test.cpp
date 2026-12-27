@@ -16,6 +16,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <random>
 
 #include "ProjectAssets.hpp"
@@ -239,7 +240,10 @@ bool RunAll(const DummyWindow& window, const fs::path& project)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "textured_mesh_vfs_test: no dummy window implementation for this platform\n");
@@ -261,4 +265,11 @@ int main()
     std::printf("textured mesh vfs OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(TexturedMeshVfs, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

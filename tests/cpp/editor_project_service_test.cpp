@@ -21,7 +21,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,6 +31,7 @@
 
 #include <QThread>
 
+#include "cv-test/Check.hpp"
 #include "project/ProjectService.hpp"
 #include "project/RecentProjectsModel.hpp"
 
@@ -41,34 +44,24 @@ using editor::RecentProjectsModel;
 using project::ErrorKind;
 using project::Platform;
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool ok, std::string_view what)
+template <typename T>
+void CheckError(
+    const project::Result<T>& result,
+    ErrorKind kind,
+    std::string_view what,
+    std::source_location where = std::source_location::current()
+)
 {
-    if (!ok) {
-        std::fprintf(stderr, "FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
-    }
-}
-
-template <typename T> void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_view what)
-{
+    SCOPED_TRACE(testing::Message() << where.file_name() << ':' << where.line());
     if (result.has_value()) {
-        std::fprintf(stderr, "FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
+        ADD_FAILURE() << what << " (it succeeded)";
         return;
     }
     if (result.error().kind != kind) {
-        std::fprintf(
-            stderr,
-            "FAIL: %.*s (kind %u, wanted %u: %s)\n",
-            static_cast<int>(what.size()),
-            what.data(),
-            static_cast<unsigned>(result.error().kind),
-            static_cast<unsigned>(kind),
-            result.error().ToString().c_str()
-        );
-        ++g_failures;
+        ADD_FAILURE() << what << " (kind " << static_cast<unsigned>(result.error().kind) << ", wanted "
+                      << static_cast<unsigned>(kind) << ": " << result.error().ToString() << ')';
     }
 }
 
@@ -489,21 +482,33 @@ void TestRecentsFile(const TempDir& temp)
 
 } // namespace
 
-int main(int argc, char** argv)
+class EditorProjectService : public testing::Test
 {
-    QCoreApplication app(argc, argv);
+protected:
     TempDir temp;
+};
 
+TEST_F(EditorProjectService, Model)
+{
     TestModel();
-    TestBeforeInit();
-    TestInitialize(temp);
-    TestLifecycle(temp);
-    TestRecentsFile(temp);
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("editor_project_service_test: all checks passed\n");
-    return 0;
+TEST_F(EditorProjectService, BeforeInit)
+{
+    TestBeforeInit();
+}
+
+TEST_F(EditorProjectService, Initialize)
+{
+    TestInitialize(temp);
+}
+
+TEST_F(EditorProjectService, Lifecycle)
+{
+    TestLifecycle(temp);
+}
+
+TEST_F(EditorProjectService, RecentsFile)
+{
+    TestRecentsFile(temp);
 }

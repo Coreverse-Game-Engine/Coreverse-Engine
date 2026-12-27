@@ -16,6 +16,7 @@
 // CV_RENDERER_NO_BINDLESS=1: the pass must then take the bound path on any device.
 
 #include <cstring>
+#include <gtest/gtest.h>
 #include <map>
 
 #include "TexturedMeshHarness.hpp"
@@ -302,7 +303,10 @@ bool RunAll(const DummyWindow& window)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "textured_mesh_pass_test: no dummy window implementation for this platform\n");
@@ -323,4 +327,11 @@ int main()
     std::printf("textured mesh pass OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(TexturedMeshPass, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

@@ -17,12 +17,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BuiltinTextures.hpp"
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
@@ -353,32 +355,25 @@ bool TestDeviceLoss(renderer::RenderDevice& device)
 
 } // namespace
 
-int main()
-{
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        return 1;
-    }
+class TextureLoading : public cv_test::DeviceTest
+{};
 
-    const bool ok = TestBuiltin(*device) && TestFiles(*device) && TestFallbacks(*device) && TestDeviceLoss(*device);
-    device->Shutdown();
-    if (!ok) {
-        return 1;
-    }
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && renderer::ValidationErrorCount() != 0) {
-        std::fprintf(
-            stderr,
-            "the validation layer reported %llu error(s)\n",
-            static_cast<unsigned long long>(renderer::ValidationErrorCount())
-        );
-        return 1;
-    }
-    std::printf("texture loader OK\n");
-    return 0;
+TEST_F(TextureLoading, Builtin)
+{
+    EXPECT_TRUE(TestBuiltin(Device()));
+}
+
+TEST_F(TextureLoading, Files)
+{
+    EXPECT_TRUE(TestFiles(Device()));
+}
+
+TEST_F(TextureLoading, Fallbacks)
+{
+    EXPECT_TRUE(TestFallbacks(Device()));
+}
+
+TEST_F(TextureLoading, DeviceLoss)
+{
+    EXPECT_TRUE(TestDeviceLoss(Device()));
 }

@@ -25,12 +25,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 
@@ -668,43 +670,43 @@ bool TestDeviceLoss()
 
 } // namespace
 
-int main()
+class RenderImage : public cv_test::DeviceTest
+{};
+
+class RenderImageDeviceLoss : public cv_test::ValidationTest
+{};
+
+TEST_F(RenderImage, FormatRoundTrips)
 {
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
+    EXPECT_TRUE(TestFormatRoundTrips(Device()));
+}
 
-    std::printf(
-        "device: %.*s, validation %s\n",
-        static_cast<int>(device->GetDeviceName().size()),
-        device->GetDeviceName().data(),
-        device->IsValidationEnabled() ? "ON" : "off"
-    );
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        device->Shutdown();
-        return 1;
-    }
+TEST_F(RenderImage, LevelsAreIndependent)
+{
+    EXPECT_TRUE(TestLevelsAreIndependent(Device()));
+}
 
-    bool ok = TestFormatRoundTrips(*device) && TestLevelsAreIndependent(*device) && TestGenerateMips(*device) &&
-              TestBandedUpload(*device) && TestSamplers(*device) && TestMisuse(*device);
-    device->Shutdown();
-    ok = ok && TestDeviceLoss();
+TEST_F(RenderImage, GenerateMips)
+{
+    EXPECT_TRUE(TestGenerateMips(Device()));
+}
 
-    if (renderer::ValidationErrorCount() != 0) {
-        std::fprintf(
-            stderr,
-            "FAIL: the validation layer reported %zu error(s)\n",
-            static_cast<std::size_t>(renderer::ValidationErrorCount())
-        );
-        ok = false;
-    }
-    if (!ok) {
-        return 1;
-    }
-    std::printf("image OK\n");
-    return 0;
+TEST_F(RenderImage, BandedUpload)
+{
+    EXPECT_TRUE(TestBandedUpload(Device()));
+}
+
+TEST_F(RenderImage, Samplers)
+{
+    EXPECT_TRUE(TestSamplers(Device()));
+}
+
+TEST_F(RenderImage, Misuse)
+{
+    EXPECT_TRUE(TestMisuse(Device()));
+}
+
+TEST_F(RenderImageDeviceLoss, Recovery)
+{
+    EXPECT_TRUE(TestDeviceLoss());
 }

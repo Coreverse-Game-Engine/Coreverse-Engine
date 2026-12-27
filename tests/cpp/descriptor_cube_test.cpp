@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -816,7 +817,10 @@ bool ReadPixels(Scene& scene, Pixels& out)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "descriptor_cube_test: no dummy window implementation for this platform\n");
@@ -932,4 +936,11 @@ int main()
     std::printf("descriptor cube OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(DescriptorCube, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

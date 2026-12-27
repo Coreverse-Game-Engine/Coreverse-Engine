@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -904,7 +905,10 @@ bool RunHotSwap(
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "bindless_cube_test: no dummy window implementation for this platform\n");
@@ -1025,4 +1029,11 @@ int main()
     std::printf("bindless cube OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(BindlessCube, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

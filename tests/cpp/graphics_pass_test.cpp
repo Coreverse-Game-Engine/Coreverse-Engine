@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -566,7 +567,10 @@ bool CheckMisuse(Scene& scene)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "graphics_pass_test: no dummy window implementation for this platform\n");
@@ -643,4 +647,11 @@ int main()
     std::printf("graphics pass OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(GraphicsPass, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

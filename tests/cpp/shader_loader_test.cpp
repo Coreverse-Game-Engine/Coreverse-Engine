@@ -19,12 +19,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 #include "renderer/ShaderLoader.hpp"
@@ -336,21 +338,20 @@ bool TestReflectionLoader(renderer::RenderDevice& device)
 
 } // namespace
 
-int main()
-{
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
+class ShaderLoading : public cv_test::DeviceTest
+{};
 
-    // Each section keeps its modules in its own scope: they are all gone before Shutdown().
-    const bool ok = TestModules(*device) && TestLoader(*device) && TestReflectionLoader(*device);
-    device->Shutdown();
-    if (!ok) {
-        return 1;
-    }
-    std::printf("shader loader OK\n");
-    return 0;
+TEST_F(ShaderLoading, Modules)
+{
+    EXPECT_TRUE(TestModules(Device()));
+}
+
+TEST_F(ShaderLoading, Loader)
+{
+    EXPECT_TRUE(TestLoader(Device()));
+}
+
+TEST_F(ShaderLoading, ReflectionLoader)
+{
+    EXPECT_TRUE(TestReflectionLoader(Device()));
 }

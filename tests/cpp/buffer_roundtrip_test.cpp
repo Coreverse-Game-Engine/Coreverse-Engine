@@ -8,12 +8,16 @@
 // than passing silently.
 
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <memory>
 #include <utility>
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
     auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
     if (!deviceResult) {
@@ -60,4 +64,11 @@ int main()
     std::printf("buffer round-trip ok (%zu bytes)\n", desc.size);
     device->Shutdown();
     return 0;
+}
+
+} // namespace
+
+TEST(BufferRoundtrip, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

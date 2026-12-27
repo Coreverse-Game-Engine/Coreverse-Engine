@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <memory>
 #include <random>
 #include <string>
@@ -196,7 +197,10 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
     auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
     if (!deviceResult) {
@@ -213,4 +217,11 @@ int main()
     }
     std::printf("renderer vfs shader loading OK\n");
     return 0;
+}
+
+} // namespace
+
+TEST(RendererVfsShader, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

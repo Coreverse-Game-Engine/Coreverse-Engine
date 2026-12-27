@@ -105,8 +105,9 @@ The exit code is 0 only when every selected phase passed (2 when a prerequisite 
 
 ## GoogleTest
 
-GoogleTest (from vcpkg) is the framework for the C++ tests; the older tests are being moved to it.
-`tests/cpp/CMakeLists.txt` registers a binary with `cv_discover_gtests(<target> <label>)`: each `TEST`
+GoogleTest (from vcpkg) is the framework for the C++ tests; the test binaries use it. Command-line checks of
+programs (`ExpectRun.cmake`, the editor smoke runs) stay plain CTest tests.
+`tests/cpp/CMakeLists.txt` registers a binary with `cv_discover_gtests(<target> <labels>)`: each `TEST`
 becomes a CTest test named `<target>.<Suite>.<Case>`, so the validation phases run them one by one.
 Shared test code is in `tests/cpp/support` (`cv_test::TempDir`, a `main()` for tests that need a Qt
-event loop).
+event loop, the Vulkan device fixtures).

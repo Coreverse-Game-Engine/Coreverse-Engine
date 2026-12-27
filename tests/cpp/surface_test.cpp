@@ -5,6 +5,7 @@
 // test, matching Surface.hpp's decision not to wrap the native handle.
 
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <memory>
 #include <utility>
 
@@ -122,7 +123,10 @@ struct DummyWindow {
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "surface_test: no dummy window implementation for this platform\n");
@@ -164,4 +168,11 @@ int main()
     device->Shutdown();
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(SurfaceRoundTrip, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

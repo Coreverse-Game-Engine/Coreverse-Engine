@@ -21,10 +21,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <utility>
 
+#include "cv-test/Check.hpp"
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BindlessTable.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/Diagnostics.hpp"
@@ -33,21 +36,22 @@
 
 namespace {
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool condition, const char* what)
+/// printf-style text for a failure message.
+template <typename... Args> std::string cv_test_format(const char* format, Args... args)
 {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
+    std::snprintf(text.data(), text.size(), format, args...);
+    text.pop_back();
+    return text;
 }
 
 template <typename T> bool CheckOk(const std::expected<T, renderer::RenderError>& result, const char* what)
 {
     if (!result) {
-        std::fprintf(stderr, "FAIL: %s: %s\n", what, result.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: %s: %s\n", what, result.error().detail.c_str());
         return false;
     }
     return true;
@@ -63,13 +67,11 @@ bool Refused(
 )
 {
     if (result) {
-        std::fprintf(stderr, "FAIL: %s was accepted\n", what);
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
         return false;
     }
     if (result.error().code != code || result.error().detail.find(needle) == std::string::npos) {
-        std::fprintf(
-            stderr,
+        ADD_FAILURE() << cv_test_format(
             "FAIL: %s: got '%s' (code %d), wanted code %d mentioning '%s'\n",
             what,
             result.error().detail.c_str(),
@@ -77,7 +79,6 @@ bool Refused(
             static_cast<int>(code),
             needle
         );
-        ++g_failures;
         return false;
     }
     return true;
@@ -108,8 +109,7 @@ renderer::Image MakeImage(renderer::RenderDevice& device, renderer::ImageUsage u
     desc.usage = usage;
     auto image = device.CreateImage(desc);
     if (!image) {
-        std::fprintf(stderr, "FAIL: CreateImage: %s\n", image.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: CreateImage: %s\n", image.error().detail.c_str());
         return {};
     }
     return std::move(*image);
@@ -419,65 +419,45 @@ void TestSlotsAndHandles(renderer::RenderDevice& device, const renderer::Paramet
 
 } // namespace
 
-int main()
+class BindlessTables : public cv_test::DeviceTest
 {
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        return 1;
-    }
-    const renderer::BindlessCapabilities caps = device->GetBindlessCapabilities();
-    std::printf(
-        "device: %s, validation %s, bindless %s (%u textures, %u samplers)\n",
-        device->GetDeviceName().data(),
-        device->IsValidationEnabled() ? "ON" : "off",
-        caps.supported ? "supported" : "not supported",
-        caps.maxTextures,
-        caps.maxSamplers
-    );
-
-    const renderer::ShaderLoader loader(*device);
-    auto loaded = loader.LoadReflection(renderer::kTexturedMeshBindlessShaderName);
-    if (!loaded) {
-        std::fprintf(stderr, "LoadReflection(textured_mesh_bindless) failed: %s\n", loaded.error().detail.c_str());
-        return 1;
-    }
-    const renderer::ParameterLayoutDesc tableLayout = TableLayout(loaded->reflection);
-    if (tableLayout.bindings.empty()) {
-        std::fprintf(stderr, "the bindless shader has no descriptor set %u\n", renderer::kTexturedMeshBindlessTableSet);
-        return 1;
+protected:
+    void SetUp() override
+    {
+        cv_test::DeviceTest::SetUp();
+        if (HasFatalFailure()) {
+            return;
+        }
+        supported = Device().GetBindlessCapabilities().supported;
+        if (cv_test::EnvFlag("CV_RENDERER_NO_BINDLESS")) {
+            Check(!supported, "CV_RENDERER_NO_BINDLESS turns bindless off");
+        }
+        const renderer::ShaderLoader loader(Device());
+        auto loaded = loader.LoadReflection(renderer::kTexturedMeshBindlessShaderName);
+        ASSERT_TRUE(loaded) << "LoadReflection(textured_mesh_bindless) failed: " << loaded.error().detail;
+        tableLayout = TableLayout(loaded->reflection);
+        ASSERT_FALSE(tableLayout.bindings.empty()) << "the bindless shader has no table descriptor set";
     }
 
-    if (EnvFlagSet("CV_RENDERER_NO_BINDLESS")) {
-        Check(!caps.supported, "CV_RENDERER_NO_BINDLESS turns bindless off");
-    }
-    if (!caps.supported) {
-        TestUnsupported(*device, tableLayout);
-        std::printf(
-            "bindless_table_test: bindless is not available on this device - only the fallback signals were checked\n"
-        );
-    } else {
-        TestTableCreation(*device, tableLayout);
-        TestSlotsAndHandles(*device, tableLayout);
-    }
+    bool supported = false;
+    renderer::ParameterLayoutDesc tableLayout;
+};
 
-    device->WaitIdle();
-    device->Shutdown();
-    device.reset();
+// Without bindless support, both check the fallback signals instead.
+TEST_F(BindlessTables, TableCreation)
+{
+    if (!supported) {
+        TestUnsupported(Device(), tableLayout);
+        return;
+    }
+    TestTableCreation(Device(), tableLayout);
+}
 
-    if (renderer::ValidationErrorCount() != 0) {
-        std::fprintf(stderr, "the validation layer reported errors (see the [vulkan] lines above)\n");
-        return 1;
+TEST_F(BindlessTables, SlotsAndHandles)
+{
+    if (!supported) {
+        TestUnsupported(Device(), tableLayout);
+        return;
     }
-    if (g_failures != 0) {
-        std::fprintf(stderr, "bindless_table_test: %d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("bindless table OK\n");
-    return 0;
+    TestSlotsAndHandles(Device(), tableLayout);
 }

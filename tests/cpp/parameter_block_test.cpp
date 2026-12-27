@@ -21,11 +21,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Check.hpp"
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
@@ -34,21 +37,22 @@
 
 namespace {
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool condition, const char* what)
+/// printf-style text for a failure message.
+template <typename... Args> std::string cv_test_format(const char* format, Args... args)
 {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
+    std::snprintf(text.data(), text.size(), format, args...);
+    text.pop_back();
+    return text;
 }
 
 template <typename T> bool CheckOk(const std::expected<T, renderer::RenderError>& result, const char* what)
 {
     if (!result) {
-        std::fprintf(stderr, "FAIL: %s: %s\n", what, result.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: %s: %s\n", what, result.error().detail.c_str());
         return false;
     }
     return true;
@@ -59,15 +63,13 @@ template <typename T>
 bool Refused(const std::expected<T, renderer::RenderError>& result, const char* needle, const char* what)
 {
     if (result) {
-        std::fprintf(stderr, "FAIL: %s was accepted\n", what);
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
         return false;
     }
     if (result.error().detail.find(needle) == std::string::npos) {
-        std::fprintf(
-            stderr, "FAIL: %s: message '%s' does not mention '%s'\n", what, result.error().detail.c_str(), needle
+        ADD_FAILURE() << cv_test_format(
+            "FAIL: %s: message '%s' does not mention '%s'\n", what, result.error().detail.c_str(), needle
         );
-        ++g_failures;
         return false;
     }
     return true;
@@ -101,8 +103,7 @@ renderer::Buffer MakeBuffer(
     desc.memoryUsage = memory;
     auto buffer = device.CreateBuffer(desc);
     if (!buffer) {
-        std::fprintf(stderr, "FAIL: CreateBuffer: %s\n", buffer.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: CreateBuffer: %s\n", buffer.error().detail.c_str());
         return {};
     }
     return std::move(*buffer);
@@ -116,8 +117,7 @@ renderer::Image MakeImage(renderer::RenderDevice& device, renderer::ImageUsage u
     desc.usage = usage;
     auto image = device.CreateImage(desc);
     if (!image) {
-        std::fprintf(stderr, "FAIL: CreateImage: %s\n", image.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: CreateImage: %s\n", image.error().detail.c_str());
         return {};
     }
     return std::move(*image);
@@ -370,51 +370,44 @@ void TestUniformRing(renderer::RenderDevice& device)
 
 } // namespace
 
-int main()
+class ParameterBlocks : public cv_test::DeviceTest
 {
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        return 1;
-    }
-    std::printf(
-        "device: %s, validation %s\n", device->GetDeviceName().data(), device->IsValidationEnabled() ? "ON" : "off"
-    );
-
-    const renderer::ShaderLoader loader(*device);
-    auto loaded = loader.LoadReflection(renderer::kTexturedMeshShaderName);
-    if (!loaded) {
-        std::fprintf(stderr, "LoadReflection(textured_mesh) failed: %s\n", loaded.error().detail.c_str());
-        return 1;
-    }
-    if (loaded->origin != renderer::ShaderOrigin::Builtin || loaded->reflection.FindBlock("frame") == nullptr ||
-        loaded->reflection.FindBlock("material") == nullptr) {
-        std::fprintf(stderr, "unexpected built-in reflection of textured_mesh\n");
-        return 1;
+protected:
+    void SetUp() override
+    {
+        cv_test::DeviceTest::SetUp();
+        if (HasFatalFailure()) {
+            return;
+        }
+        const renderer::ShaderLoader loader(Device());
+        auto loaded = loader.LoadReflection(renderer::kTexturedMeshShaderName);
+        ASSERT_TRUE(loaded) << "LoadReflection(textured_mesh) failed: " << loaded.error().detail;
+        ASSERT_TRUE(
+            loaded->origin == renderer::ShaderOrigin::Builtin && loaded->reflection.FindBlock("frame") != nullptr &&
+            loaded->reflection.FindBlock("material") != nullptr
+        ) << "unexpected built-in reflection of textured_mesh";
+        reflection = std::move(loaded->reflection);
     }
 
-    TestLayouts(*device, loaded->reflection);
-    TestBlockSetters(*device, loaded->reflection);
-    TestPoolGrowth(*device, loaded->reflection);
-    TestUniformRing(*device);
+    renderer::ShaderReflection reflection;
+};
 
-    device->WaitIdle();
-    device->Shutdown();
-    device.reset();
+TEST_F(ParameterBlocks, Layouts)
+{
+    TestLayouts(Device(), reflection);
+}
 
-    if (renderer::ValidationErrorCount() != 0) {
-        std::fprintf(stderr, "the validation layer reported errors (see the [vulkan] lines above)\n");
-        return 1;
-    }
-    if (g_failures != 0) {
-        std::fprintf(stderr, "parameter_block_test: %d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("parameter blocks OK\n");
-    return 0;
+TEST_F(ParameterBlocks, BlockSetters)
+{
+    TestBlockSetters(Device(), reflection);
+}
+
+TEST_F(ParameterBlocks, PoolGrowth)
+{
+    TestPoolGrowth(Device(), reflection);
+}
+
+TEST_F(ParameterBlocks, UniformRing)
+{
+    TestUniformRing(Device());
 }

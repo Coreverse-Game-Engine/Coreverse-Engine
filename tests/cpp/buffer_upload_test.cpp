@@ -19,11 +19,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 
@@ -395,42 +397,23 @@ bool TestDeviceLoss()
 
 } // namespace
 
-int main()
+class BufferUploading : public cv_test::DeviceTest
+{};
+
+class BufferUploadingDeviceLoss : public cv_test::ValidationTest
+{};
+
+TEST_F(BufferUploading, RoundTrips)
 {
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
+    EXPECT_TRUE(TestRoundTrips(Device()));
+}
 
-    std::printf(
-        "device: %.*s, validation %s\n",
-        static_cast<int>(device->GetDeviceName().size()),
-        device->GetDeviceName().data(),
-        device->IsValidationEnabled() ? "ON" : "off"
-    );
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        device->Shutdown();
-        return 1;
-    }
+TEST_F(BufferUploading, Misuse)
+{
+    EXPECT_TRUE(TestMisuse(Device()));
+}
 
-    bool ok = TestRoundTrips(*device) && TestMisuse(*device);
-    device->Shutdown();
-    ok = ok && TestDeviceLoss();
-
-    if (renderer::ValidationErrorCount() != 0) {
-        std::fprintf(
-            stderr,
-            "FAIL: the validation layer reported %zu error(s)\n",
-            static_cast<std::size_t>(renderer::ValidationErrorCount())
-        );
-        ok = false;
-    }
-    if (!ok) {
-        return 1;
-    }
-    std::printf("buffer upload OK\n");
-    return 0;
+TEST_F(BufferUploadingDeviceLoss, Recovery)
+{
+    EXPECT_TRUE(TestDeviceLoss());
 }

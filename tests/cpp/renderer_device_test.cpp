@@ -4,11 +4,15 @@
 // never names a Vulkan type; it only sees renderer::RenderDevice.
 
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <memory>
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
     auto result = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
     if (!result) {
@@ -23,4 +27,11 @@ int main()
 
     device->Shutdown();
     return 0;
+}
+
+} // namespace
+
+TEST(RendererDevice, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

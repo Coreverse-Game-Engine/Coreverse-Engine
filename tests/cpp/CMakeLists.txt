@@ -49,21 +49,53 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 add_subdirectory(support)
 
+include(VulkanValidationLayer)
+cv_vulkan_test_environment(CV_VULKAN_TEST_ENVIRONMENT)
+
+# cv_discover_gtests(<target> <labels> [VARIANT <name>] [ENVIRONMENT <VAR=value>...])
+#
 # Registers every TEST of <target> as its own CTest test, named "<target>.<Suite>.<Case>" (so
-# `ctest -R <target>` still selects them all), with one label.
+# `ctest -R <target>` still selects them all). <labels> is a list, e.g. "editor;qt". A VARIANT registers
+# the same binary again as "<target>_<name>.<Suite>.<Case>", with the extra ENVIRONMENT.
 # PRE_TEST: the binary is listed when ctest starts, not as a post-build step, which would have to run
 # it during the build without the DLL search path (Qt, ASan runtime) that the test run sets up.
-# The label check at the end of this file does not see discovered tests. `editor`/`gui` tests need
-# more than one label, which this function does not handle yet, so it refuses them.
-function(cv_discover_gtests target label)
-    if(label MATCHES "^(editor|gui)$")
-        message(FATAL_ERROR "cv_discover_gtests(${target}): '${label}' needs the qt label too")
+# gtest_discover_tests() cannot pass list values through, so labels and environment are set by a script
+# that ctest includes after the discovery. `gpu` tests get the Vulkan test environment like the others.
+function(cv_discover_gtests target labels)
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "VARIANT" "ENVIRONMENT")
+    if("editor" IN_LIST labels OR "gui" IN_LIST labels)
+        if(NOT "qt" IN_LIST labels)
+            message(FATAL_ERROR "cv_discover_gtests(${target}): 'editor' and 'gui' tests need the qt label too")
+        endif()
     endif()
-    target_link_libraries(${target} PRIVATE compiler_warnings cv_test::support)
+
+    set(name ${target})
+    if(ARG_VARIANT)
+        set(name ${target}_${ARG_VARIANT})
+    else()
+        target_link_libraries(${target} PRIVATE compiler_warnings cv_test::support)
+    endif()
+
+    set(environment ${ARG_ENVIRONMENT})
+    set(timeout 60)
+    if("gpu" IN_LIST labels)
+        list(APPEND environment ${CV_VULKAN_TEST_ENVIRONMENT})
+        set(timeout 120)
+    endif()
+
     gtest_discover_tests(${target}
-            TEST_PREFIX "${target}."
-            DISCOVERY_MODE PRE_TEST
-            PROPERTIES LABELS "${label}" TIMEOUT 60)
+            TEST_PREFIX "${name}."
+            TEST_LIST ${name}_gtests
+            DISCOVERY_MODE PRE_TEST)
+
+    set(properties "LABELS [==[${labels}]==] TIMEOUT ${timeout}")
+    if(environment)
+        string(APPEND properties " ENVIRONMENT [==[${environment}]==]")
+    endif()
+    set(script ${CMAKE_CURRENT_BINARY_DIR}/${name}_properties.cmake)
+    file(WRITE ${script}
+            "if(${name}_gtests)\n  set_tests_properties(\${${name}_gtests} PROPERTIES ${properties})\nendif()\n")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${script})
 endfunction()
 
 # cv-math vs. the Rust `math` crate: same layout and same results as
@@ -128,10 +160,9 @@ cv_discover_gtests(cv_ffi_project_test ffi)
 if(TARGET editor_project)
     find_package(Qt6 REQUIRED COMPONENTS Core)
     add_executable(editor_project_service_test editor_project_service_test.cpp)
-    target_link_libraries(editor_project_service_test PRIVATE editor_project compiler_warnings Qt6::Core)
+    target_link_libraries(editor_project_service_test PRIVATE editor_project Qt6::Core cv_test::qt_core_main)
 
-    add_test(NAME editor_project_service_test COMMAND editor_project_service_test)
-    set_tests_properties(editor_project_service_test PROPERTIES LABELS "editor;qt" TIMEOUT 60)
+    cv_discover_gtests(editor_project_service_test "editor;qt")
 endif()
 
 # Memory (M5) proof: cv-ffi's memory wrappers -- the per-tag counters,
@@ -173,23 +204,23 @@ if(BUILD_RENDERER)
     # (instance/device/queues), selected device name logged, clean teardown.
     add_executable(renderer_device_test renderer_device_test.cpp)
     target_link_libraries(renderer_device_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME renderer_device_test COMMAND renderer_device_test)
-    set_tests_properties(renderer_device_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(renderer_device_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(renderer_device_test gpu)
 
     # Phase 5.2 proof: RenderDevice::CreateBuffer() round-trip through VMA,
     # incl. move semantics, entirely via the Buffer/RenderDevice abstraction.
     add_executable(buffer_roundtrip_test buffer_roundtrip_test.cpp)
     target_link_libraries(buffer_roundtrip_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME buffer_roundtrip_test COMMAND buffer_roundtrip_test)
-    set_tests_properties(buffer_roundtrip_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(buffer_roundtrip_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(buffer_roundtrip_test gpu)
 
     # Renderer M2 proof: RenderDevice::CreateShaderModule() and ShaderLoader --
     # SPIR-V header/stream checks, the file-then-built-in fallback with its
     # reason, name validation -- through an in-memory reader (no window, no VFS).
     add_executable(shader_loader_test shader_loader_test.cpp)
     target_link_libraries(shader_loader_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME shader_loader_test COMMAND shader_loader_test)
-    set_tests_properties(shader_loader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(shader_loader_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(shader_loader_test gpu)
 
     # Renderer M3 proof: RenderDevice::UploadBuffer()/CopyBuffer() and Buffer::Read() -- a
     # GpuOnly buffer filled through the staging buffer and read back byte for byte
@@ -197,8 +228,8 @@ if(BUILD_RENDERER)
     # maximum), every misuse refused with an error, DeviceLost after a simulated loss.
     add_executable(buffer_upload_test buffer_upload_test.cpp)
     target_link_libraries(buffer_upload_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME buffer_upload_test COMMAND buffer_upload_test)
-    set_tests_properties(buffer_upload_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(buffer_upload_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(buffer_upload_test gpu)
 
     # Renderer M4 proof: Image, Sampler and the image side of the staging path --
     # every format round-trips through UploadImage/CopyImageToBuffer, mip levels are
@@ -207,8 +238,8 @@ if(BUILD_RENDERER)
     # refused, DeviceLost after a simulated loss.
     add_executable(image_test image_test.cpp)
     target_link_libraries(image_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME image_test COMMAND image_test)
-    set_tests_properties(image_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(image_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(image_test gpu)
 
     # Renderer M7 proof, part 2: TextureLoader on a real device (no window, no VFS - the reader is an
     # in-memory map): built-in textures, `.cvtex` files in every format and with a stored mip chain read
@@ -216,8 +247,8 @@ if(BUILD_RENDERER)
     # reason, invalid names, DeviceLost after a simulated loss (an error, not a fallback).
     add_executable(texture_loader_test texture_loader_test.cpp)
     target_link_libraries(texture_loader_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME texture_loader_test COMMAND texture_loader_test)
-    set_tests_properties(texture_loader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(texture_loader_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(texture_loader_test gpu)
 
     # Renderer M2 proof: the same loader behind renderer_vfs::MakeVfsShaderReader()
     # against the real Rust VFS (Development mode, temporary project) -- the
@@ -226,8 +257,8 @@ if(BUILD_RENDERER)
     # (the label the "*-nogpu" presets exclude) like the other renderer tests.
     add_executable(renderer_vfs_shader_test renderer_vfs_shader_test.cpp)
     target_link_libraries(renderer_vfs_shader_test PRIVATE compiler_warnings renderer::vfs)
-    add_test(NAME renderer_vfs_shader_test COMMAND renderer_vfs_shader_test)
-    set_tests_properties(renderer_vfs_shader_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(renderer_vfs_shader_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(renderer_vfs_shader_test gpu)
 
     # Phase 5.3 proof: RenderDevice::CreateSurface() from a real native window
     # handle. Uses a dummy window this test creates itself (Win32/Xlib),
@@ -240,8 +271,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(surface_test PRIVATE X11::X11)
     endif()
-    add_test(NAME surface_test COMMAND surface_test)
-    set_tests_properties(surface_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(surface_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(surface_test gpu)
 
     # Phase 5.4 proof: RenderDevice::CreateSwapchain() built from a real
     # Surface's capabilities — image count logged, clean teardown.
@@ -253,8 +284,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(swapchain_test PRIVATE X11::X11)
     endif()
-    add_test(NAME swapchain_test COMMAND swapchain_test)
-    set_tests_properties(swapchain_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(swapchain_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(swapchain_test gpu)
 
     # Phase 5.5 proof: acquire -> record a clear-color command buffer -> submit
     # -> present, entirely through the RenderDevice/Swapchain/CommandBuffer
@@ -267,8 +298,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(render_loop_test PRIVATE X11::X11)
     endif()
-    add_test(NAME render_loop_test COMMAND render_loop_test)
-    set_tests_properties(render_loop_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(render_loop_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(render_loop_test gpu)
 
     # Phase 6.4 proof: FrameSync keeps 1, 2 and more-than-swapchain-images frames
     # in flight through hundreds of acquire/record/submit/present rounds with a
@@ -283,8 +314,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(frame_sync_test PRIVATE X11::X11)
     endif()
-    add_test(NAME frame_sync_test COMMAND frame_sync_test)
-    set_tests_properties(frame_sync_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(frame_sync_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(frame_sync_test gpu)
 
     # Graphics pass proof (Phase 10): depth-buffered swapchain, graphics pipeline from the built-in
     # colored-mesh shaders, vertex/index buffers, cv-math MVP via push constants, resize and
@@ -298,8 +329,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(graphics_pass_test PRIVATE X11::X11)
     endif()
-    add_test(NAME graphics_pass_test COMMAND graphics_pass_test)
-    set_tests_properties(graphics_pass_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(graphics_pass_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(graphics_pass_test gpu)
 
     # Renderer M5 proof, part 1 (needs no GPU work, but links the renderer): Slang reflection
     # -> ParameterLayoutDesc. The built-in shaders' reflection is parsed and its uniform/push
@@ -316,8 +347,8 @@ if(BUILD_RENDERER)
     # of the uniform ring.
     add_executable(parameter_block_test parameter_block_test.cpp)
     target_link_libraries(parameter_block_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME parameter_block_test COMMAND parameter_block_test)
-    set_tests_properties(parameter_block_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(parameter_block_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(parameter_block_test gpu)
 
     # Renderer M5 proof, part 3: the whole descriptor path with pixel verification - the
     # textured_mesh Slang shader, two descriptor sets (a per-frame block over a UniformRing
@@ -333,8 +364,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(descriptor_cube_test PRIVATE X11::X11)
     endif()
-    add_test(NAME descriptor_cube_test COMMAND descriptor_cube_test)
-    set_tests_properties(descriptor_cube_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(descriptor_cube_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(descriptor_cube_test gpu)
 
     # Renderer M6 proof, part 1: BindlessTable on a real device (no window) - capability
     # reporting, a table built from the shader reflection (binding numbers and array lengths come
@@ -344,12 +375,9 @@ if(BUILD_RENDERER)
     # then say Unsupported cleanly (the signal that selects the bound material path).
     add_executable(bindless_table_test bindless_table_test.cpp)
     target_link_libraries(bindless_table_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME bindless_table_test COMMAND bindless_table_test)
-    set_tests_properties(bindless_table_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
-    add_test(NAME bindless_table_test_no_bindless COMMAND bindless_table_test)
-    set_tests_properties(bindless_table_test_no_bindless PROPERTIES
-            ${CV_GPU_TEST_PROPERTIES}
-            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+    target_link_libraries(bindless_table_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(bindless_table_test gpu)
+    cv_discover_gtests(bindless_table_test gpu VARIANT no_bindless ENVIRONMENT CV_RENDERER_NO_BINDLESS=1)
 
     # Renderer M6 proof, part 2: the textured cube through every path the device offers - the
     # bound (M5) material path and, with descriptor indexing, the bindless path (indices into the
@@ -366,12 +394,9 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(bindless_cube_test PRIVATE X11::X11)
     endif()
-    add_test(NAME bindless_cube_test COMMAND bindless_cube_test)
-    set_tests_properties(bindless_cube_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
-    add_test(NAME bindless_cube_test_no_bindless COMMAND bindless_cube_test)
-    set_tests_properties(bindless_cube_test_no_bindless PROPERTIES
-            ${CV_GPU_TEST_PROPERTIES}
-            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+    target_link_libraries(bindless_cube_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(bindless_cube_test gpu)
+    cv_discover_gtests(bindless_cube_test gpu VARIANT no_bindless ENVIRONMENT CV_RENDERER_NO_BINDLESS=1)
 
     # Renderer M7 proof, part 3: renderer::TexturedMeshPass - the textured cube the editor viewport and the
     # runtime draw with - on the bound and on the picked (bindless where available) descriptor path,
@@ -387,12 +412,9 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(textured_mesh_pass_test PRIVATE X11::X11)
     endif()
-    add_test(NAME textured_mesh_pass_test COMMAND textured_mesh_pass_test)
-    set_tests_properties(textured_mesh_pass_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
-    add_test(NAME textured_mesh_pass_test_no_bindless COMMAND textured_mesh_pass_test)
-    set_tests_properties(textured_mesh_pass_test_no_bindless PROPERTIES
-            ${CV_GPU_TEST_PROPERTIES}
-            ENVIRONMENT "CV_RENDERER_NO_BINDLESS=1")
+    target_link_libraries(textured_mesh_pass_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(textured_mesh_pass_test gpu)
+    cv_discover_gtests(textured_mesh_pass_test gpu VARIANT no_bindless ENVIRONMENT CV_RENDERER_NO_BINDLESS=1)
 
     # Renderer M7 proof, part 4: the same pass with its shader and texture loaded through the REAL Rust VFS
     # (renderer_vfs readers, a temporary project): no VFS / an empty project fall back to the built-ins, the
@@ -407,8 +429,8 @@ if(BUILD_RENDERER)
         find_package(X11 REQUIRED)
         target_link_libraries(textured_mesh_vfs_test PRIVATE X11::X11)
     endif()
-    add_test(NAME textured_mesh_vfs_test COMMAND textured_mesh_vfs_test)
-    set_tests_properties(textured_mesh_vfs_test PROPERTIES ${CV_GPU_TEST_PROPERTIES})
+    target_link_libraries(textured_mesh_vfs_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(textured_mesh_vfs_test gpu)
 
     # Renderer M3 proof: the legacy barrier path. The renderer records its barriers with
     # Vulkan 1.3 synchronization2 (vkCmdPipelineBarrier2); only a device without that
@@ -418,10 +440,8 @@ if(BUILD_RENDERER)
     # ClearColor, the graphics pass, the swapchain readback of descriptor_cube_test) run once
     # more through the fallback.
     foreach(legacy_barrier_test buffer_upload_test image_test frame_sync_test graphics_pass_test descriptor_cube_test bindless_cube_test textured_mesh_pass_test)
-        add_test(NAME ${legacy_barrier_test}_legacy_barriers COMMAND ${legacy_barrier_test})
-        set_tests_properties(${legacy_barrier_test}_legacy_barriers PROPERTIES
-                ${CV_GPU_TEST_PROPERTIES}
-                ENVIRONMENT "CV_RENDERER_LEGACY_BARRIERS=1")
+        cv_discover_gtests(${legacy_barrier_test} gpu
+                VARIANT legacy_barriers ENVIRONMENT CV_RENDERER_LEGACY_BARRIERS=1)
     endforeach()
 
     # Phase 5 (Wayland milestone) proof: the same single-shot render loop as
@@ -443,6 +463,8 @@ if(BUILD_RENDERER)
 
         add_executable(wayland_render_loop_test wayland_renderer_loop_test.cpp)
         target_link_libraries(wayland_render_loop_test PRIVATE compiler_warnings renderer::renderer PkgConfig::WaylandClient)
+        # One GTest scenario, started through the script that brings up a compositor first.
+        target_link_libraries(wayland_render_loop_test PRIVATE GTest::gtest_main cv_test::support)
 
         # wl_display_connect() needs an actual compositor listening on
         # WAYLAND_DISPLAY — there's no display-less equivalent of Xlib's
@@ -639,8 +661,6 @@ endif()
 # implicit Vulkan layer out (see cmake/VulkanValidationLayer.cmake). Runs last so
 # it covers every test defined above.
 # ------------------------------------------------------------------
-include(VulkanValidationLayer)
-cv_vulkan_test_environment(CV_VULKAN_TEST_ENVIRONMENT)
 get_property(_cv_all_tests DIRECTORY PROPERTY TESTS)
 foreach(_cv_test IN LISTS _cv_all_tests)
     get_test_property(${_cv_test} LABELS _cv_labels)
