@@ -88,8 +88,8 @@ add_executable(ffi_logger_test ffi_logger_test.cpp)
 target_link_libraries(ffi_logger_test PRIVATE compiler_warnings)
 link_ffi(ffi_logger_test)
 
-add_test(NAME ffi_logger_test COMMAND ffi_logger_test)
-set_tests_properties(ffi_logger_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(ffi_logger_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(ffi_logger_test ffi)
 
 # Phase 7b proof: vfs FFI surface -- ffi_vfs_init() plus
 # read_bytes/read_to_string/write_bytes/exists against the global
@@ -98,8 +98,8 @@ add_executable(ffi_vfs_test ffi_vfs_test.cpp)
 target_link_libraries(ffi_vfs_test PRIVATE compiler_warnings)
 link_ffi(ffi_vfs_test)
 
-add_test(NAME ffi_vfs_test COMMAND ffi_vfs_test)
-set_tests_properties(ffi_vfs_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(ffi_vfs_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(ffi_vfs_test ffi)
 
 # Phase 5 (platform) proof: cv-ffi's platform wrappers -- cv_ffi::platform::Info()
 # and StandardDir() -- against the real Rust library, including the
@@ -107,8 +107,8 @@ set_tests_properties(ffi_vfs_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 add_executable(cv_ffi_platform_test cv_ffi_platform_test.cpp)
 target_link_libraries(cv_ffi_platform_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
 
-add_test(NAME cv_ffi_platform_test COMMAND cv_ffi_platform_test)
-set_tests_properties(cv_ffi_platform_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(cv_ffi_platform_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(cv_ffi_platform_test ffi)
 
 # Editor milestone E1 proof: cv-ffi's project wrappers -- cv_ffi::project::* -- against the real Rust
 # library: Init/Shutdown, create/open/close, manifest, project and user settings, build configurations,
@@ -117,8 +117,8 @@ set_tests_properties(cv_ffi_platform_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 add_executable(cv_ffi_project_test cv_ffi_project_test.cpp)
 target_link_libraries(cv_ffi_project_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
 
-add_test(NAME cv_ffi_project_test COMMAND cv_ffi_project_test)
-set_tests_properties(cv_ffi_project_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(cv_ffi_project_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(cv_ffi_project_test ffi)
 
 # Editor milestone E3 proof: editor::ProjectService and editor::RecentProjectsModel against the real project system:
 # project events as Qt signals in order, state current when a signal is emitted, a failed call signals nothing, an event
@@ -141,8 +141,8 @@ endif()
 add_executable(cv_ffi_memory_test cv_ffi_memory_test.cpp)
 target_link_libraries(cv_ffi_memory_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
 
-add_test(NAME cv_ffi_memory_test COMMAND cv_ffi_memory_test)
-set_tests_properties(cv_ffi_memory_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(cv_ffi_memory_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(cv_ffi_memory_test ffi)
 
 # Phase 10 (runtime integration) proof: cv-ffi's window event loop --
 # cv_ffi::window::Run() and the Context -- against the real Rust library on
@@ -151,8 +151,8 @@ set_tests_properties(cv_ffi_memory_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 add_executable(cv_ffi_window_test cv_ffi_window_test.cpp)
 target_link_libraries(cv_ffi_window_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
 
-add_test(NAME cv_ffi_window_test COMMAND cv_ffi_window_test)
-set_tests_properties(cv_ffi_window_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
+target_link_libraries(cv_ffi_window_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(cv_ffi_window_test ffi)
 
 # Renderer M7 proof, part 1: the `.cvtex` texture file format and the built-in checker texture
 # (renderer/TextureFile.hpp) - round trips, every way a file can be damaged, a header that lies about a
@@ -161,8 +161,8 @@ set_tests_properties(cv_ffi_window_test PROPERTIES ${CV_FFI_TEST_PROPERTIES})
 if(BUILD_RENDERER)
     add_executable(texture_file_test texture_file_test.cpp)
     target_link_libraries(texture_file_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME texture_file_test COMMAND texture_file_test)
-    set_tests_properties(texture_file_test PROPERTIES ${CV_UNIT_TEST_PROPERTIES})
+    target_link_libraries(texture_file_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(texture_file_test unit)
 endif()
 
 # Everything below needs the renderer library (and a Vulkan ICD at run time),
@@ -307,7 +307,8 @@ if(BUILD_RENDERER)
     # math_layout_test pattern); unsupported or malformed reflection is rejected.
     add_executable(parameter_layout_test parameter_layout_test.cpp)
     target_link_libraries(parameter_layout_test PRIVATE compiler_warnings renderer::renderer)
-    add_test(NAME parameter_layout_test COMMAND parameter_layout_test)
+    target_link_libraries(parameter_layout_test PRIVATE GTest::gtest_main)
+    cv_discover_gtests(parameter_layout_test unit)
 
     # Renderer M5 proof, part 2: ParameterLayout / ParameterBlock / UniformRing on a real
     # device (no window) - the setters' contract and every refusal, pool growth past one

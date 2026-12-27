@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <gtest/gtest.h>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -29,20 +30,13 @@
 
 #include "cv-ffi/Keys.hpp"
 #include "cv-ffi/Window.hpp"
+#include "cv-test/Check.hpp"
 
 namespace window = cv_ffi::window;
 
 namespace {
 
-int g_failures = 0;
-
-void Check(bool condition, const char* what)
-{
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
-}
+using cv_test::Check;
 
 /// An application whose behaviour is a set of std::function hooks, recording
 /// what the loop called.
@@ -275,20 +269,37 @@ void TestKeyTablesAndModifiers()
 
 } // namespace
 
-int main()
+TEST(CvFfiWindow, LifecycleAndExitCode)
 {
     TestLifecycleAndExitCode();
-    TestScaleAndMonitorConfig();
-    TestErrorsComeBackAsMessages();
-    TestStaleContextIsRefused();
-    TestAnExceptionStopsTheLoop();
-    TestHeadlessReportsAnApplicationThatNeverExits();
-    TestKeyTablesAndModifiers();
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return EXIT_FAILURE;
-    }
-    std::puts("cv_ffi_window_test: all checks passed");
-    return EXIT_SUCCESS;
+TEST(CvFfiWindow, ScaleAndMonitorConfig)
+{
+    TestScaleAndMonitorConfig();
+}
+
+TEST(CvFfiWindow, ErrorsComeBackAsMessages)
+{
+    TestErrorsComeBackAsMessages();
+}
+
+TEST(CvFfiWindow, StaleContextIsRefused)
+{
+    TestStaleContextIsRefused();
+}
+
+TEST(CvFfiWindow, AnExceptionStopsTheLoop)
+{
+    TestAnExceptionStopsTheLoop();
+}
+
+TEST(CvFfiWindow, HeadlessReportsAnApplicationThatNeverExits)
+{
+    TestHeadlessReportsAnApplicationThatNeverExits();
+}
+
+TEST(CvFfiWindow, KeyTablesAndModifiers)
+{
+    TestKeyTablesAndModifiers();
 }

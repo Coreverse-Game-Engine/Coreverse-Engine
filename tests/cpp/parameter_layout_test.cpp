@@ -19,23 +19,27 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <string>
 #include <string_view>
 
+#include "cv-test/Check.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/ParameterLayout.hpp"
 #include "renderer/ShaderReflection.hpp"
 
 namespace {
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool condition, const char* what)
+/// printf-style text for a failure message.
+template <typename... Args> std::string cv_test_format(const char* format, Args... args)
 {
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
+    std::snprintf(text.data(), text.size(), format, args...);
+    text.pop_back();
+    return text;
 }
 
 /// Reflection of `struct Mixed { float4 a; Texture2D t; SamplerState s; float4 b; }` as
@@ -48,19 +52,16 @@ bool Rejects(std::string_view json, std::string_view needle, const char* what)
 {
     const auto parsed = renderer::ParseShaderReflection(json);
     if (parsed) {
-        std::fprintf(stderr, "FAIL: %s was accepted\n", what);
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
         return false;
     }
     if (parsed.error().detail.find(needle) == std::string::npos) {
-        std::fprintf(
-            stderr,
+        ADD_FAILURE() << cv_test_format(
             "FAIL: %s: message '%s' does not mention '%s'\n",
             what,
             parsed.error().detail.c_str(),
             std::string(needle).c_str()
         );
-        ++g_failures;
         return false;
     }
     return true;
@@ -71,10 +72,9 @@ void TestTexturedMeshReflection()
     const auto parsed =
         renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshShaderName));
     if (!parsed) {
-        std::fprintf(
-            stderr, "FAIL: built-in textured_mesh reflection does not parse: %s\n", parsed.error().detail.c_str()
+        ADD_FAILURE() << cv_test_format(
+            "FAIL: built-in textured_mesh reflection does not parse: %s\n", parsed.error().detail.c_str()
         );
-        ++g_failures;
         return;
     }
     const renderer::ShaderReflection& reflection = *parsed;
@@ -175,8 +175,7 @@ void TestBindlessVariantReflection()
     const auto bindless =
         renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshBindlessShaderName));
     if (!bound || !bindless) {
-        std::fprintf(stderr, "FAIL: a built-in textured mesh reflection does not parse\n");
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: a built-in textured mesh reflection does not parse\n");
         return;
     }
     Check(bindless->blocks.size() == 3, "the bindless variant has three parameter blocks");
@@ -277,8 +276,7 @@ void TestMixedBlock()
 {
     const auto parsed = renderer::ParseShaderReflection(kMixedReflection);
     if (!parsed) {
-        std::fprintf(stderr, "FAIL: mixed reflection does not parse: %s\n", parsed.error().detail.c_str());
-        ++g_failures;
+        ADD_FAILURE() << cv_test_format("FAIL: mixed reflection does not parse: %s\n", parsed.error().detail.c_str());
         return;
     }
     Check(parsed->blocks.size() == 1 && parsed->blocks[0].name == "mixed", "one block called 'mixed'");
@@ -438,19 +436,37 @@ void TestCompatibility()
 
 } // namespace
 
-int main()
+TEST(ParameterLayout, TexturedMeshReflection)
 {
     TestTexturedMeshReflection();
+}
+
+TEST(ParameterLayout, BoundVariantHasNoArrays)
+{
     TestBoundVariantHasNoArrays();
+}
+
+TEST(ParameterLayout, BindlessVariantReflection)
+{
     TestBindlessVariantReflection();
+}
+
+TEST(ParameterLayout, ColoredMeshReflection)
+{
     TestColoredMeshReflection();
+}
+
+TEST(ParameterLayout, MixedBlock)
+{
     TestMixedBlock();
+}
+
+TEST(ParameterLayout, Rejections)
+{
     TestRejections();
+}
+
+TEST(ParameterLayout, Compatibility)
+{
     TestCompatibility();
-    if (g_failures != 0) {
-        std::fprintf(stderr, "parameter_layout_test: %d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("parameter layout OK\n");
-    return 0;
 }

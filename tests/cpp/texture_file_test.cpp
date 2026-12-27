@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,7 @@ using renderer::TextureData;
 
 bool Fail(const std::string& what)
 {
-    std::fprintf(stderr, "FAIL: %s\n", what.c_str());
+    ADD_FAILURE() << what;
     return false;
 }
 
@@ -350,12 +351,32 @@ bool TestBuiltinChecker()
 
 } // namespace
 
-int main()
+TEST(TextureFile, RoundTrips)
 {
-    if (!TestRoundTrips() || !TestHeaderLayout() || !TestRefusals() || !TestDamage() || !TestSerializeRefusals() ||
-        !TestBuiltinChecker()) {
-        return 1;
-    }
-    std::printf("texture file OK\n");
-    return 0;
+    EXPECT_TRUE(TestRoundTrips());
+}
+
+TEST(TextureFile, HeaderLayout)
+{
+    EXPECT_TRUE(TestHeaderLayout());
+}
+
+TEST(TextureFile, Refusals)
+{
+    EXPECT_TRUE(TestRefusals());
+}
+
+TEST(TextureFile, Damage)
+{
+    EXPECT_TRUE(TestDamage());
+}
+
+TEST(TextureFile, SerializeRefusals)
+{
+    EXPECT_TRUE(TestSerializeRefusals());
+}
+
+TEST(TextureFile, BuiltinChecker)
+{
+    EXPECT_TRUE(TestBuiltinChecker());
 }

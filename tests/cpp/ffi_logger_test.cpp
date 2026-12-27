@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <sstream>
 #include <string>
@@ -74,14 +75,14 @@ bool ReadFileContains(const std::filesystem::path& file, const std::string& need
 
 bool TestProducerRegistration()
 {
-    const bool ok = ffi_producer_register("CV-FFI-LOGGER-TEST", "FFI Logger Test", "Coreverse");
+    const bool ok = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "FFI Logger Test", "Coreverse");
     if (!ok) {
         std::fprintf(stderr, "ffi_producer_register() failed\n");
         return false;
     }
     // Re-registering the same code must fail -- proves collisions are
     // actually detected, not silently accepted.
-    const bool duplicate_accepted = ffi_producer_register("CV-FFI-LOGGER-TEST", "Duplicate", "Coreverse");
+    const bool duplicate_accepted = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "Duplicate", "Coreverse");
     if (duplicate_accepted) {
         std::fprintf(stderr, "ffi_producer_register() accepted a duplicate code\n");
         return false;
@@ -181,11 +182,34 @@ bool TestFileSink()
 }
 } // namespace
 
-int main()
+/// The sink tests emit with this producer. Registered once per process (CTest runs every TEST in its own).
+class FfiLoggerSink : public testing::Test
 {
-    bool ok = true;
-    ok = TestProducerRegistration() && ok;
-    ok = TestConsoleSink() && ok;
-    ok = TestFileSink() && ok;
-    return ok ? 0 : 1;
+protected:
+    static void SetUpTestSuite()
+    {
+        // The registry lives as long as the process: register once, also under --gtest_repeat.
+        static const bool registered = ffi_producer_register("CV-FFI-LOGGER-TEST", "FFI Logger Test", "Coreverse");
+        ASSERT_TRUE(registered);
+    }
+};
+
+TEST(FfiLogger, ProducerRegistration)
+{
+    static bool done = false;
+    if (done) {
+        GTEST_SKIP() << "a producer can be registered only once per process";
+    }
+    done = true;
+    EXPECT_TRUE(TestProducerRegistration());
+}
+
+TEST_F(FfiLoggerSink, Console)
+{
+    EXPECT_TRUE(TestConsoleSink());
+}
+
+TEST_F(FfiLoggerSink, File)
+{
+    EXPECT_TRUE(TestFileSink());
 }

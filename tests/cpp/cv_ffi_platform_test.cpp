@@ -14,24 +14,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <string>
 #include <string_view>
 
 #include "cv-ffi/Platform.hpp"
+#include "cv-test/Check.hpp"
 
 namespace {
 
 namespace platform = cv_ffi::platform;
 
-int g_failures = 0;
-
-void Check(bool ok, std::string_view what)
-{
-    if (!ok) {
-        std::fprintf(stderr, "FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
-    }
-}
+using cv_test::Check;
 
 std::string ToLower(std::string text)
 {
@@ -189,16 +183,17 @@ void TestFailures()
 
 } // namespace
 
-int main()
+TEST(CvFfiPlatform, Info)
 {
     TestInfo();
-    TestStandardDirs();
-    TestFailures();
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("cv_ffi_platform_test: all checks passed\n");
-    return 0;
+TEST(CvFfiPlatform, StandardDirs)
+{
+    TestStandardDirs();
+}
+
+TEST(CvFfiPlatform, Failures)
+{
+    TestFailures();
 }

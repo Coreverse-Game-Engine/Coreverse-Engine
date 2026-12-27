@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <random>
 #include <string>
 #include <system_error>
@@ -91,32 +92,55 @@ bool ExpectLastError(std::uint8_t expected_code, const char* what)
 }
 } // namespace
 
-int main()
+const std::string& ProjectRoot()
 {
+    static const TempDirGuard temp_dir;
+    static const std::string root = temp_dir.path().string();
+    return root;
+}
+
+bool g_vfs_requested = false;
+
+/// Initializes the process-wide VFS on first use; it cannot be shut down again.
+bool EnsureVfs()
+{
+    g_vfs_requested = true;
+    static const bool initialized = ffi_vfs_init(ProjectRoot().c_str(), nullptr, kModeDevelopment);
+    return initialized;
+}
+
+class FfiVfs : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(EnsureVfs()) << "ffi_vfs_init() failed, error code " << int{ffi_vfs_last_error_code()};
+    }
+};
+
+// Declared first: in a process of its own (CTest) it also sees the state before any other ffi_vfs_* call.
+TEST(FfiVfsInit, NoErrorBeforeFirstCallAndSecondInitFails)
+{
+    if (!g_vfs_requested) {
+        EXPECT_EQ(ffi_vfs_last_error_code(), kErrorNoneRecorded);
+    }
+    ASSERT_TRUE(EnsureVfs());
     bool ok = true;
-
-    // Before any ffi_vfs_* call, there's nothing recorded yet.
-    if (ffi_vfs_last_error_code() != kErrorNoneRecorded) {
-        std::fprintf(stderr, "expected no last error before any call\n");
-        ok = false;
-    }
-
-    TempDirGuard temp_dir;
-    const std::string project_root = temp_dir.path().string();
-
-    if (!ffi_vfs_init(project_root.c_str(), nullptr, kModeDevelopment)) {
-        std::fprintf(stderr, "ffi_vfs_init() failed\n");
-        ExpectLastError(ffi_vfs_last_error_code(), "ffi_vfs_init");
-        return 1;
-    }
 
     // VfsContext is a process-wide singleton -- a second init must fail
     // with AlreadyInitialized, not silently reset anything.
-    if (ffi_vfs_init(project_root.c_str(), nullptr, kModeDevelopment)) {
+    if (ffi_vfs_init(ProjectRoot().c_str(), nullptr, kModeDevelopment)) {
         std::fprintf(stderr, "second ffi_vfs_init() unexpectedly succeeded\n");
         ok = false;
     }
     ok = ExpectLastError(kErrorAlreadyInitialized, "double ffi_vfs_init") && ok;
+
+    EXPECT_TRUE(ok);
+}
+
+TEST_F(FfiVfs, WriteExistsRead)
+{
+    bool ok = true;
 
     // write_bytes -> exists -> read_bytes round trip.
     const char kPayload[] = "faz 7b vfs round-trip";
@@ -171,6 +195,13 @@ int main()
         }
     }
 
+    EXPECT_TRUE(ok);
+}
+
+TEST_F(FfiVfs, MissingFileIsNotFound)
+{
+    bool ok = true;
+
     // NotFound failure path.
     char* missing = ffi_vfs_read_to_string(kRootConfig, "still_does_not_exist.bin");
     if (missing != nullptr) {
@@ -180,6 +211,13 @@ int main()
     }
     ok = ExpectLastError(kErrorNotFound, "ffi_vfs_read_to_string on a missing file") && ok;
 
+    EXPECT_TRUE(ok);
+}
+
+TEST_F(FfiVfs, InvalidRootIsRefused)
+{
+    bool ok = true;
+
     // InvalidPath failure path -- a root byte outside 0-8.
     bool unused_exists = false;
     if (ffi_vfs_exists(255, "x", &unused_exists)) {
@@ -188,8 +226,5 @@ int main()
     }
     ok = ExpectLastError(kErrorInvalidPath, "ffi_vfs_exists with an invalid root byte") && ok;
 
-    if (!ok) {
-        std::fprintf(stderr, "ffi_vfs_test failed (see above)\n");
-    }
-    return ok ? 0 : 1;
+    EXPECT_TRUE(ok);
 }
