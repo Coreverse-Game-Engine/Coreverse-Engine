@@ -39,7 +39,7 @@ and destroy objects, also its own, add and remove components), under these rules
 * The order is fixed when the update starts. An object created during an update is first updated in the next one; an
   object destroyed during an update, or a component removed, is skipped from then on.
 * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene still lists the
-  component (`has_component` is true) but refuses to hand it out (`SceneError::Unsupported`). It is back when the
+  component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). It is back when the
   behaviour returns, unless the behaviour removed it or its object.
 
 ## What the spike found

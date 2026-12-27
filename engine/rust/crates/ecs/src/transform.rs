@@ -1,7 +1,7 @@
 //! Transforms in the world: the world matrix of every object, computed from the local [`Transform`]s down the
 //! hierarchy.
 //!
-//! [`Transform`] (from `object-system`) is where an object is *relative to its parent*. What the renderer and
+//! [`Transform`] (from `object-system`, like [`GlobalTransform`]) is where an object is *relative to its parent*. What the renderer and
 //! physics want is where it is in the world. [`World::propagate_transforms`] computes that, parent after parent, and
 //! keeps it in the [`GlobalTransform`] component of every object that has a `Transform`.
 //!
@@ -24,61 +24,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use math::{Mat4, Vec3};
-use object_system::{SceneError, SceneResult, Transform};
-use reflection::{Reflect, Typed};
+use math::Mat4;
+use object_system::{GlobalTransform, SceneError, SceneResult, Transform};
+use reflection::Typed;
 
 use crate::entity::Entity;
 use crate::world::World;
-
-/// The matrix that takes a point of an object's local space to the world: the product of the transforms of the
-/// object and all its ancestors. Kept up to date by [`World::propagate_transforms`]; between a change of a
-/// `Transform` or of the hierarchy and the next propagation it is stale.
-#[derive(Copy, Clone, Debug, PartialEq, Reflect)]
-#[reflect(name = "ecs::GlobalTransform")]
-pub struct GlobalTransform {
-    /// The world matrix.
-    pub matrix: Mat4,
-}
-
-impl GlobalTransform {
-    /// The world matrix of an object that is not moved at all.
-    pub const IDENTITY: Self = Self {
-        matrix: Mat4::IDENTITY,
-    };
-
-    /// A global transform from a world matrix.
-    #[must_use]
-    pub const fn from_matrix(matrix: Mat4) -> Self {
-        Self { matrix }
-    }
-
-    /// The position of the object in the world.
-    #[must_use]
-    pub fn translation(&self) -> Vec3 {
-        self.matrix.w_axis.xyz()
-    }
-
-    /// Moves a point from the object's local space to the world.
-    #[must_use]
-    pub fn transform_point(&self, point: Vec3) -> Vec3 {
-        self.matrix.transform_point3(point)
-    }
-
-    /// The world matrix taken apart as a [`Transform`]; `None` for a flattened axis or a non-finite value (see
-    /// [`Transform::from_matrix`]). A matrix with shear (a rotated child under an unevenly scaled parent) gives a
-    /// result that is not the same matrix again.
-    #[must_use]
-    pub fn to_transform(&self) -> Option<Transform> {
-        Transform::from_matrix(self.matrix)
-    }
-}
-
-impl Default for GlobalTransform {
-    fn default() -> Self {
-        Self::IDENTITY
-    }
-}
 
 impl World {
     /// Brings every [`GlobalTransform`] up to date, doing only the work that changes made since the last call

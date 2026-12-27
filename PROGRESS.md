@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (oop plan, O3: the common contract in object-system)
+- `engine/rust/crates/object-system`: new `src/object_ref.rs` (`ObjectRef`, a saveable reference to another object, held as its persistent id); `GlobalTransform` moved here from `ecs` (`src/transform.rs`), now `transient` in its reflection metadata and named `object_system::GlobalTransform`; new error `SceneError::ComponentBusy` (becomes `CoreError::InvalidState`); the conformance suite has a new fixture `Link` and a new check `object_references`.
+- `engine/rust/crates/ecs`: re-exports `GlobalTransform`, so `ecs::GlobalTransform` keeps working.
+- `engine/rust/crates/oop`: a running behaviour's component is refused with `ComponentBusy` instead of `Unsupported`.
+- docs: `object-system.md` (D9-D11), `oop.md`, `ecs.md`.
+- not in O3: everything else of the `oop` plan (O4-O10), including the panic safety of a running behaviour.
+
 ## What happened compared to the previous commit? (ecs crate, E9: benchmarks, hardening, the FFI decision)
 - `engine/rust/crates/ecs/benches/ecs_bench.rs` (criterion; `criterion` as a dev dependency and a `[[bench]]` entry in `Cargo.toml`): groups `world`, `archetype_move`, `query`, `change_detection`, `schedule`, `commands`, `events`, `scene`, `transform_propagation`. `.github/workflows/benchmarks.yml` and `miri.yml` mention `ecs` in their comments. Run `cargo bench -p ecs` (or `-- --quick <group>`; criterion takes one filter).
 - **Found by the benchmarks and fixed:** (1) `World::despawn` of many siblings is quadratic (the sibling list is cleaned per call): 100 000 roots took 1.64 s; new `World::despawn_many` and `Commands::despawn_many` do it in 32 ms; `despawn` is unchanged and documented as O(siblings). (2) **A correction to the E8 entry below:** E8 said incremental propagation is "no better than a full walk" when every object moves; the comparison was wrong, it was about three times slower (35 ms against about 12 ms). `propagate_transforms` now falls back to the full walk when more than a third of the objects are dirty; the two are within about 10 % (14.9 ms and 13.6 ms). (3) Queueing deep hierarchies for propagation looked up every object's depth by walking up (quadratic on a chain); depths are remembered now (found by reading, not measured before).

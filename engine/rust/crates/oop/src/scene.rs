@@ -223,12 +223,10 @@ impl ComponentRegistrar for OopScene {
     }
 }
 
-fn not_readable(key: TypeKey) -> SceneError {
-    SceneError::Unsupported {
-        what: format!(
-            "the `{}` component cannot be read while its behaviour is updating",
-            key.path()
-        ),
+fn busy(object: ObjectId, key: TypeKey) -> SceneError {
+    SceneError::ComponentBusy {
+        object,
+        type_path: key.path().to_owned(),
     }
 }
 
@@ -435,7 +433,7 @@ impl Scene for OopScene {
                 object,
                 type_path: component.path().to_owned(),
             })?;
-        slot.value.as_deref().ok_or_else(|| not_readable(component))
+        slot.value.as_deref().ok_or_else(|| busy(object, component))
     }
 
     fn component_mut(
@@ -454,7 +452,7 @@ impl Scene for OopScene {
             })?;
         slot.value
             .as_deref_mut()
-            .ok_or_else(|| not_readable(component))
+            .ok_or_else(|| busy(object, component))
     }
 
     fn add_component(&mut self, object: ObjectId, value: Box<dyn Reflect>) -> SceneResult<()> {

@@ -299,7 +299,7 @@ conflicts with anything.
 |:-----|:--------|
 | `HierarchyView` | `contains`, `parent`, `children`, `roots`, `ancestors`, `descendants` (parents before children, siblings in order), `depth`, `root_of`, `is_ancestor_of`, `is_enabled`, `is_active` (the same as `Scene::is_active`). A dead entity has no parent, no children and is in no walk. |
 | `Hierarchy<'w>` | The system parameter; derefs to `HierarchyView`. |
-| `GlobalTransform { matrix: Mat4 }` | The world matrix of an object, `parent_world * local.to_matrix()`, so the shear of a rotated child under an unevenly scaled parent stays in the matrix. `translation()`, `transform_point`, `to_transform()`. |
+| `GlobalTransform { matrix: Mat4 }` | Defined in `object-system` since `oop` O3 and re-exported here. The world matrix of an object, `parent_world * local.to_matrix()`, so the shear of a rotated child under an unevenly scaled parent stays in the matrix. `translation()`, `transform_point`, `to_transform()`. |
 | `World::propagate_transforms()` | Computes every `GlobalTransform` in one walk from the roots; adds the component to objects that have a `Transform`, removes it from those that lost theirs; an object without a `Transform` passes its parent's matrix on. Disabled objects are propagated too. Calling it twice changes nothing. |
 | `World::compute_global_transform(entity)` | The world matrix computed now from the transforms of the entity and its ancestors, not read from the (possibly stale) component. |
 | `World::set_parent_keeping_world_transform(entity, parent)`, `EntityCommands::set_parent_keeping_world_transform` | Reparenting that rewrites the entity's local `Transform` so it stays where it is in the world. Fails without changing anything (cycle, a parent with a flattened axis). |

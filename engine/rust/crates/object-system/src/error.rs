@@ -58,6 +58,15 @@ pub enum SceneError {
         /// The path of the component type.
         type_path: String,
     },
+    /// The component exists but is in use: it cannot be read or changed right now, for instance while its own
+    /// behaviour is running. The same request can succeed later.
+    #[error("the `{type_path}` component of object {object} is in use")]
+    ComponentBusy {
+        /// The object.
+        object: ObjectId,
+        /// The path of the component type.
+        type_path: String,
+    },
     /// The value given as a component is not a value of the registered type and cannot be built into one.
     #[error("the value is not a valid `{type_path}` component: {reason}")]
     InvalidComponent {
@@ -88,6 +97,7 @@ impl From<SceneError> for CoreError {
                 Self::AlreadyExists(text)
             }
             SceneError::Unsupported { .. } => Self::Unsupported(text),
+            SceneError::ComponentBusy { .. } => Self::InvalidState(text),
             SceneError::NilUuid
             | SceneError::HierarchyCycle { .. }
             | SceneError::ComponentNotRegistered { .. }
@@ -119,6 +129,13 @@ mod tests {
                 parent: object
             }),
             CoreError::InvalidArgument(_)
+        ));
+        assert!(matches!(
+            CoreError::from(SceneError::ComponentBusy {
+                object,
+                type_path: "game::Health".into()
+            }),
+            CoreError::InvalidState(_)
         ));
     }
 
