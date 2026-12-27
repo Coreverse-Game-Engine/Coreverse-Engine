@@ -1,5 +1,6 @@
 //! The scene of the classic object model.
 
+mod clock;
 mod integrity;
 mod lifecycle;
 mod registry;
@@ -18,6 +19,7 @@ use object_system::{
 };
 use reflection::{Reflect, TypeKey};
 
+use self::clock::FixedClock;
 use self::lifecycle::{Life, Runtime};
 use self::registry::{Registered, Registry};
 use crate::behaviour::Behaviour;
@@ -64,6 +66,7 @@ pub struct OopScene {
     serial: u64,
     /// What running behaviours need.
     run: Runtime,
+    clock: FixedClock,
 }
 
 impl OopScene {
@@ -80,6 +83,7 @@ impl OopScene {
             live: 0,
             serial: 0,
             run: Runtime::default(),
+            clock: FixedClock::default(),
         }
     }
 

@@ -99,9 +99,27 @@ impl Behaviour for Chaos {
         self.act(cx);
     }
 
+    fn fixed_update(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(
+            self.enabled && self.started,
+            "fixed update before its start"
+        );
+        // Seldom: there can be many steps in one update.
+        if self.below(4) == 0 {
+            self.act(cx);
+        }
+    }
+
     fn update(&mut self, cx: &mut UpdateContext<'_>) {
         assert!(self.enabled && self.started, "updated before its start");
         self.act(cx);
+    }
+
+    fn late_update(&mut self, cx: &mut UpdateContext<'_>) {
+        assert!(self.enabled && self.started, "late update before its start");
+        if self.below(3) == 0 {
+            self.act(cx);
+        }
     }
 
     fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {
@@ -143,7 +161,7 @@ fn random_behaviours_never_break_the_scene() {
                     )
                     .unwrap();
             }
-            frame = frame.next(0.016);
+            frame = frame.next([0.0, 0.016, 0.05, 0.3][(seed + update) as usize % 4]);
             // A panic ends that update; the scene must be as consistent as after any other.
             let _ = catch_unwind(AssertUnwindSafe(|| scene.update(&frame).unwrap()));
             // The host changes things too, which also calls behaviours.

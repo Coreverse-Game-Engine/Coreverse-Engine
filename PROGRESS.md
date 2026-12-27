@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (oop plan, O6: update phases)
+- `engine/rust/crates/oop`: `Behaviour` has `fixed_update`, `late_update` (empty by default) and `const PRIORITY: i32` (higher runs first, then hierarchy order); new `src/scene/clock.rs`; `OopScene::set_fixed_timestep`, `fixed_timestep`, `set_max_fixed_steps`, `fixed_alpha`.
+- an update is: `on_enable`, `on_start`, `fixed_update` once per due step (default 1/60 s, at most 8), `update`, `late_update`, then the deferred commands.
+- tests: new `tests/phases.rs` and unit tests of the clock; `tests/chaos.rs` uses the new phases and frames of different lengths.
+- docs: `oop.md`, `introduction.md`, `architecture.md`.
+- for O9: every phase visits every scheduled behaviour, also one that does not override that method.
+
 ## What happened compared to the previous commit? (oop plan, O5: the life of a behaviour)
 - `engine/rust/crates/oop`: `Behaviour` has `on_enable`, `on_start`, `on_disable`, `on_destroy` (empty by default); new `src/commands.rs` (`Commands`, `ObjectTarget`, `CommandError`) and `src/scene/lifecycle.rs`; `cx.commands()`, `OopScene::commands`, `OopScene::take_command_errors`.
 - rules: nothing is called until the first update; destroying the object of a running method takes effect after it returns; an object being destroyed is frozen; a panic in `on_disable` / `on_destroy` does not stop the operation; long callback chains do not recurse without bound.

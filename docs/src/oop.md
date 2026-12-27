@@ -1,10 +1,10 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O5**: the O2 spike, which
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O6**: the O2 spike, which
 tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
-behaviour, a self-check), the life of a behaviour and deferred commands. Update phases, priorities and the rest of
-the behaviour API come in later milestones.
+behaviour, a self-check), the life of a behaviour, deferred commands, and update phases with fixed steps and
+priorities. The rest of the behaviour API comes in later milestones.
 
 The crate depends on `object-system` (and `event`, `reflection`), never on `ecs`. It has no `unsafe` code.
 
@@ -15,9 +15,12 @@ The world is a tree of **objects**. An object has a name, a persistent id, an en
 
 ```rust
 pub trait Behaviour: Component {
+    const PRIORITY: i32 = 0;
     fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_start(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn fixed_update(&mut self, cx: &mut UpdateContext<'_>) {}
     fn update(&mut self, cx: &mut UpdateContext<'_>);
+    fn late_update(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {}
     fn on_destroy(&mut self, cx: &mut UpdateContext<'_>) {}
 }
@@ -32,6 +35,7 @@ which keeps converting between the models mechanical (`aose`).
 | `OopScene` | The scene. Implements `Scene` and `ComponentRegistrar`; reports `ObjectModel::Oop`. `register_behaviour::<T>()` registers a type and makes it a behaviour (registering it again, also first as a plain component, is fine). |
 | `Behaviour` | A component with `update(&mut self, &mut UpdateContext)`. |
 | `OopScene::check_integrity` | Checks the scene's bookkeeping, for tests and diagnostics; linear in the size of the scene. |
+| `OopScene::set_fixed_timestep`, `set_max_fixed_steps`, `fixed_alpha` | The fixed steps of `fixed_update`. |
 | `Commands`, `ObjectTarget`, `CommandError` | Changes recorded to be made later (`cx.commands()`, `OopScene::commands`). |
 | `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`), `commands()` (changes to make later). |
 
@@ -44,11 +48,13 @@ only edited (in the editor) runs no game code.
 |:-------|:-----|:-----|
 | `on_enable` | at the start of an update in which the object is active: the first time, and after every `on_disable` | |
 | `on_start` | once, after the first `on_enable` | every newly active behaviour has had `on_enable` |
+| `fixed_update` | zero or more times per update while active, once per fixed step | |
 | `update` | every update while active | |
+| `late_update` | every update while active, after every `update` | |
 | `on_disable` | the object stops being active (`set_enabled`, `set_parent`), or the component is about to go | inside the call that causes it |
 | `on_destroy` | the component or its object is about to go, if it was ever enabled | the object is still alive |
 
-* An update goes through its list three times: all `on_enable`, then all `on_start`, then all `update`.
+* An update goes through its list once per phase (see below).
 * Destroying a subtree ends lives children before parents, and within an object last added first; each behaviour gets
   `on_disable`, then `on_destroy`.
 * **While a method of a behaviour runs, its object cannot go away.** Destroying it (or an ancestor) takes effect when
@@ -75,10 +81,25 @@ them. `spawn` returns the new object's persistent id, which later commands can n
 
 ## What `Scene::update` does
 
-Behaviours run in **hierarchy order**: an object before its children, siblings in the order they were attached, the
-behaviours of one object in the order they were added. Objects that are not active (disabled, or below a disabled
-object) are skipped. Through `cx.scene()` a behaviour may change other objects, create and destroy objects (also its
-own) and add and remove components.
+An update lists the behaviours of the active objects and goes through that list once per phase:
+
+```text
+on_enable → on_start → fixed_update × due steps → update → late_update → deferred commands
+```
+
+**Order within a phase:** higher `Behaviour::PRIORITY` first (the default is 0). Equal priorities run in
+**hierarchy order**: an object before its children, siblings in the order they were attached, the behaviours of one
+object in the order they were added. The same scene and the same deltas always give the same calls in the same
+order. Priorities do not change the order of `on_disable` and `on_destroy`.
+
+**Fixed steps.** The scene saves up `delta_seconds` and runs `fixed_update` once for every full step: 1/60 s unless
+changed with `set_fixed_timestep`. In `fixed_update`, `cx.frame().delta_seconds` is the step and `elapsed_seconds`
+the time of all steps so far. At most `set_max_fixed_steps` steps (8) run in one update and the time beyond is
+dropped, so a slow frame does not make the next one slower. `fixed_alpha` says how far into the next step the scene
+is. Time is counted in whole nanoseconds.
+
+Objects that are not active are skipped. Through `cx.scene()` a behaviour may change other objects, create and
+destroy objects (also its own) and add and remove components.
 
 **What an update runs is listed when it starts.** A change made during the update can take entries from that list but
 never adds one:
@@ -123,8 +144,8 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What is still missing: update phases and priorities, fixed-step updates, and performance work. They belong to the
-later milestones.
+What is still missing: the rest of the behaviour API, transforms, and performance work (every phase visits every
+behaviour, also one that does not have that method). They belong to the later milestones.
 
 ## Tests
 
@@ -138,6 +159,7 @@ cargo test -p oop
 | `tests/behaviours.rs` | The order of an update, active and inactive objects, the frame, changes made by behaviours, moving a scene to the other model and back. |
 | `tests/update_rules.rs` | The table above, the refused nested update and the panicking behaviour. |
 | `tests/lifecycle.rs` | The life of a behaviour and deferred commands. |
+| `tests/phases.rs` | Phases, priorities and fixed steps. |
 | `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
 | `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
 | `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

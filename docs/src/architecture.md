@@ -45,8 +45,8 @@ engine/
   behind the `testing` feature. `ecs` (and later `oop`) implement it and never depend on each other; see
   [Object system](object-system.md).
 * **`oop`** is the classic object model: a tree of objects with components, where a component that implements
-  `Behaviour` is updated every frame. At milestone O5 it implements `object-system`'s `Scene` and
-  has fixed update rules, lifecycle callbacks and deferred commands; see [Classic object model](oop.md).
+  `Behaviour` is updated every frame. At milestone O6 it implements `object-system`'s `Scene` and
+  has fixed update rules, lifecycle callbacks, deferred commands, update phases and priorities; see [Classic object model](oop.md).
 * **`ecs`** is the entity-component-system world: entities, components stored in archetypes (one column per type),
   and the component registry. At milestones E1-E9 it has the storage core, queries (`&T`, `&mut T`, `Entity`,
   `Option`, tuples, `With`/`Without` filters, and the access sets a scheduler will compare) and deferred commands

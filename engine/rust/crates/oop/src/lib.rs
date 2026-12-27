@@ -1,4 +1,4 @@
-//! `oop` — the classic object model of the Coreverse Engine (plan milestone O5: the life of a behaviour).
+//! `oop` — the classic object model of the Coreverse Engine (plan milestone O6: update phases).
 //!
 //! In this model the world is a tree of **objects**; an object has a name, a persistent id, an enabled flag, and
 //! **components**; a component that also implements [`Behaviour`] is updated every frame and told when it starts, is
@@ -14,7 +14,7 @@
 //! The crate is built in milestones. O2 was a spike that tested the surface of `object-system`; O4 made its core
 //! solid: fixed update rules, safety against a panicking behaviour, and
 //! [`check_integrity`](OopScene::check_integrity); O5 added the life of a behaviour and deferred
-//! [`Commands`]. Update phases and priorities are not there yet. See `docs/src/oop.md`.
+//! [`Commands`]. O6 added fixed and late updates and priorities. See `docs/src/oop.md`.
 
 mod behaviour;
 mod commands;

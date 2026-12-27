@@ -158,7 +158,7 @@ impl OopScene {
                 slot.life.woken = true;
             }
             Hook::Start => slot.life.started = true,
-            Hook::Update => {}
+            Hook::FixedUpdate | Hook::Update | Hook::LateUpdate => {}
             Hook::Disable => slot.life.enabled = false,
             Hook::Destroy => slot.life.woken = false,
         }

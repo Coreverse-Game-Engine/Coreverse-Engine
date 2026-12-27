@@ -28,6 +28,10 @@ use crate::scene::OopScene;
 /// Dropping the scene calls nothing. Whether a behaviour has started is not saved: after loading, its life begins
 /// again.
 pub trait Behaviour: Component {
+    /// Behaviours of a higher priority run before behaviours of a lower one, in every phase of an update; those
+    /// of equal priority run in hierarchy order. It does not change the order of `on_disable` and `on_destroy`.
+    const PRIORITY: i32 = 0;
+
     /// Called when the behaviour becomes active: at the start of an update, before `on_start` and `update`.
     fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {
         let _ = cx;
@@ -39,10 +43,22 @@ pub trait Behaviour: Component {
         let _ = cx;
     }
 
+    /// Called zero or more times per update, once for every fixed step of time that has passed (see
+    /// [`OopScene::set_fixed_timestep`]), before `update`. `cx.frame().delta_seconds` is the length of a step.
+    fn fixed_update(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
+
     /// Called once per [`Scene::update`](object_system::Scene::update), for every behaviour of every active
-    /// object, in hierarchy order (an object before its children, siblings in the order they were attached,
-    /// the behaviours of one object in the order they were added).
+    /// object, in order of [`PRIORITY`](Self::PRIORITY), then in hierarchy order (an object before its children,
+    /// siblings in the order they were attached, the behaviours of one object in the order they were added).
     fn update(&mut self, cx: &mut UpdateContext<'_>);
+
+    /// Called once per update, after every `update` of it has run: for what follows other objects, such as a
+    /// camera.
+    fn late_update(&mut self, cx: &mut UpdateContext<'_>) {
+        let _ = cx;
+    }
 
     /// Called when the behaviour stops being active: its object or an ancestor was disabled, or it is about to
     /// be removed or destroyed.
@@ -61,7 +77,9 @@ pub trait Behaviour: Component {
 pub(crate) enum Hook {
     Enable,
     Start,
+    FixedUpdate,
     Update,
+    LateUpdate,
     Disable,
     Destroy,
 }
@@ -92,6 +110,8 @@ impl UpdateContext<'_> {
     }
 
     /// The frame being updated; outside an update (the host destroys or disables something), the last one.
+    /// During the fixed steps, `delta_seconds` is the length of a step and `elapsed_seconds` the time of all
+    /// steps so far.
     #[must_use]
     pub fn frame(&self) -> &FrameContext {
         self.frame

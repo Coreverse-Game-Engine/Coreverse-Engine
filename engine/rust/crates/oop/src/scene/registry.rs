@@ -22,7 +22,9 @@ fn run<T: Behaviour>(value: &mut dyn Reflect, hook: Hook, cx: &mut UpdateContext
         match hook {
             Hook::Enable => behaviour.on_enable(cx),
             Hook::Start => behaviour.on_start(cx),
+            Hook::FixedUpdate => behaviour.fixed_update(cx),
             Hook::Update => behaviour.update(cx),
+            Hook::LateUpdate => behaviour.late_update(cx),
             Hook::Disable => behaviour.on_disable(cx),
             Hook::Destroy => behaviour.on_destroy(cx),
         }
@@ -34,6 +36,7 @@ pub(super) struct Registered {
     type_id: TypeId,
     build: Builder,
     run: Option<RunFn>,
+    priority: i32,
 }
 
 impl Registered {
@@ -43,6 +46,10 @@ impl Registered {
 
     pub(super) fn run(&self) -> Option<RunFn> {
         self.run
+    }
+
+    pub(super) fn priority(&self) -> i32 {
+        self.priority
     }
 }
 
@@ -56,20 +63,21 @@ impl Registry {
     }
 
     pub(super) fn register_component<T: Component>(&mut self) -> SceneResult<()> {
-        self.register::<T>(None)
+        self.register::<T>(None, 0)
     }
 
     pub(super) fn register_behaviour<T: Behaviour>(&mut self) -> SceneResult<()> {
-        self.register::<T>(Some(run::<T>))
+        self.register::<T>(Some(run::<T>), T::PRIORITY)
     }
 
-    fn register<T: Component>(&mut self, run: Option<RunFn>) -> SceneResult<()> {
+    fn register<T: Component>(&mut self, run: Option<RunFn>, priority: i32) -> SceneResult<()> {
         let key = T::static_type_info().key();
         let type_id = TypeId::of::<T>();
         let entry = self.0.entry(key).or_insert(Registered {
             type_id,
             build: build::<T>,
             run: None,
+            priority: 0,
         });
         if entry.type_id != type_id {
             return Err(SceneError::Unsupported {
@@ -78,6 +86,7 @@ impl Registry {
         }
         if run.is_some() {
             entry.run = run;
+            entry.priority = priority;
         }
         Ok(())
     }
