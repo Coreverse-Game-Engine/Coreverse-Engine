@@ -133,6 +133,12 @@ link_ffi(ffi_vfs_test)
 target_link_libraries(ffi_vfs_test PRIVATE GTest::gtest_main)
 cv_discover_gtests(ffi_vfs_test ffi)
 
+find_package(Threads REQUIRED)
+add_executable(concurrency_test concurrency_test.cpp)
+target_link_libraries(concurrency_test PRIVATE GTest::gtest_main Threads::Threads)
+link_ffi(concurrency_test)
+cv_discover_gtests(concurrency_test ffi)
+
 # Phase 5 (platform) proof: cv-ffi's platform wrappers -- cv_ffi::platform::Info()
 # and StandardDir() -- against the real Rust library, including the
 # failure paths and the thread-local last-error message.
@@ -576,7 +582,11 @@ if(BUILD_RENDERER)
             if(ARG_LOCK)
                 set_tests_properties(${name} PROPERTIES RESOURCE_LOCK "${ARG_LOCK}")
             endif()
-            if(UNIX AND NOT APPLE)
+            # ThreadSanitizer: these tests render nothing, and Qt's offscreen platform keeps the
+            # uninstrumented X11 libraries (each a source of false reports) out of the process.
+            if(CV_SANITIZE MATCHES "thread")
+                set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+            elseif(UNIX AND NOT APPLE)
                 set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")
             endif()
         endfunction()

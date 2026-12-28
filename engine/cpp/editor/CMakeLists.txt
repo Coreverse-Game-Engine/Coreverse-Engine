@@ -190,6 +190,16 @@ if(WIN32)
     cv_deploy_qt_plugin(Qt6::QModernWindowsStylePlugin styles)
 endif()
 
+# The TSan run of the editor tests uses Qt's offscreen platform (tests/cpp/CMakeLists.txt). A static Qt
+# (vcpkg's default on Linux) only contains the platform plugins that are imported explicitly.
+if(CV_SANITIZE MATCHES "thread" AND TARGET Qt6::QOffscreenIntegrationPlugin)
+    get_target_property(_cv_offscreen_type Qt6::QOffscreenIntegrationPlugin TYPE)
+    if(_cv_offscreen_type STREQUAL "STATIC_LIBRARY")
+        qt_import_plugins(editor INCLUDE Qt6::QOffscreenIntegrationPlugin)
+    endif()
+    unset(_cv_offscreen_type)
+endif()
+
 # clang-cl (MSVC ABI) + lld-link: the manifest lld generates by itself contains a
 # <requestedExecutionLevel> without its required `level` attribute, so Windows
 # refuses to start editor.exe ("application could not be started because its

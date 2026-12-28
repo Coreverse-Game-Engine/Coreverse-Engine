@@ -183,6 +183,15 @@ class CppcheckTests(unittest.TestCase):
             self.assertEqual(groups["plain"], ["engine/cpp/renderer/b.cpp"])
 
 
+class ThreadSanitizerTests(unittest.TestCase):
+    def test_environment(self):
+        env = {"TSAN_OPTIONS": "stale", "ASAN_OPTIONS": "stale"}
+        toolchain.sanitizer_env("tsan", env)
+        self.assertNotIn("ASAN_OPTIONS", env)
+        self.assertIn("halt_on_error=1", env["TSAN_OPTIONS"])
+        self.assertIn("tsan-suppressions.txt", env["TSAN_OPTIONS"])
+
+
 class LabelExclusionTests(unittest.TestCase):
     def test_label_exclusion_arguments(self):
         from cpp_validation.ctest_tools import label_exclusion

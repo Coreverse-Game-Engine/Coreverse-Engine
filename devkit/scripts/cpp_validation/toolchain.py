@@ -250,12 +250,16 @@ def build_environment(ctx: Context) -> dict[str, str]:
 def sanitizer_env(phase: str, env: dict[str, str]) -> None:
     env.pop("ASAN_OPTIONS", None)
     env.pop("UBSAN_OPTIONS", None)
+    env.pop("TSAN_OPTIONS", None)
     if phase == "asan":
         # detect_leaks=0: LeakSanitizer is not supported on Windows / Apple arm64 and is noisy
         # under the software Vulkan drivers; keep the setting identical on every host.
         env["ASAN_OPTIONS"] = "halt_on_error=1:abort_on_error=1:detect_leaks=0:symbolize=1:print_summary=1"
     elif phase == "ubsan":
         env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
+    elif phase == "tsan":
+        suppressions = Path(__file__).with_name("tsan-suppressions.txt")
+        env["TSAN_OPTIONS"] = f"halt_on_error=1:second_deadlock_stack=1:suppressions='{suppressions}'"
 
 
 # --------------------------------------------------------------------------- CMake
@@ -334,6 +338,8 @@ def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bo
         args.append("-DCV_SANITIZE=address")
     elif phase == "ubsan":
         args.append("-DCV_SANITIZE=undefined")
+    elif phase == "tsan":
+        args.append("-DCV_SANITIZE=thread")
     elif phase == "tidy":
         # No C++ module scanning: its compiler flags in compile_commands.json are not clang-tidy's.
         args.append("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF")

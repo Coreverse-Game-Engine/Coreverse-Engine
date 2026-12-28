@@ -146,3 +146,19 @@ are `logs/cppcheck_report.txt` and `logs/cppcheck_{plain,qt}.xml`.
 python devkit/scripts/run_cpp_validation.py --phase cppcheck --update-cppcheck-baseline
 ```
 
+## ThreadSanitizer
+
+`--phase tsan` builds with `CV_SANITIZE=thread` and runs every CTest test except the `gpu` ones (the
+Vulkan loader, layer and drivers are not instrumented). It runs on Linux (also WSL2) and macOS; on
+Windows, which has no ThreadSanitizer, the summary reports it as SKIPPED.
+
+Only the C++ code is instrumented. A race inside the Rust static library is not seen, and ordering that
+Rust or an uninstrumented library (Qt) provides can look like a race. Suppress such a report in
+`devkit/scripts/cpp_validation/tsan-suppressions.txt`, with the reason.
+
+No display is needed: the editor tests use Qt's `offscreen` platform in this build.
+
+```
+python3 devkit/scripts/run_cpp_validation.py --phase tsan
+```
+

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 
@@ -20,6 +20,7 @@ PHASES = (
     ("debugger", "Debugger"),
     ("asan", "AddressSanitizer"),
     ("ubsan", "UndefinedBehaviorSanitizer"),
+    ("tsan", "ThreadSanitizer"),
     ("tidy", "clang-tidy"),
     ("cppcheck", "cppcheck"),
 )
@@ -36,9 +37,12 @@ class PhaseResult:
     failures: int = 0
     skipped: int = 0
     detail: str = ""
+    not_applicable: str = ""     # why the phase cannot run on this host; it then does not fail the run
 
     @property
     def ok(self) -> bool:
+        if self.not_applicable:
+            return True
         return self.configured and self.built and self.tested and self.failures == 0
 
 
@@ -50,7 +54,7 @@ def repo_root() -> Path:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="run_cpp_validation.py",
-        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, UBSan, "
+        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, UBSan, TSan, "
                     "clang-tidy and cppcheck (Windows, Linux, macOS).",
     )
     parser.add_argument("--phase", action="append",
@@ -117,6 +121,9 @@ def write_summary(ctx: Context, results: list[PhaseResult], started: float) -> b
         "",
     ]
     for result in results:
+        if result.not_applicable:
+            lines.append(f"{result.name.upper()}: SKIPPED | {result.not_applicable}")
+            continue
         status = "PASS" if result.ok else "FAIL / INCOMPLETE"
         lines.append(
             f"{result.name.upper()}: {status} | configured={result.configured} "
@@ -211,7 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Clean only this runner's build trees and logs; regular build presets stay untouched.
     if not ctx.keep_build:
         for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan"),
-                     ctx.build_dir("tidy")]:
+                     ctx.build_dir("tidy"), ctx.build_dir("tsan")]:
             if path.exists():
                 print_status(f"Cleaning: {path}")
                 if not ctx.dry_run:
@@ -238,6 +245,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = PhaseResult(name=display)
         results.append(result)
         position = f"[{len(results)}/{total}] {display}"
+        if phase == "tsan" and profile.system == "windows":
+            result.not_applicable = "ThreadSanitizer does not exist on Windows; run this phase on Linux (WSL2) or CI."
+            print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
+            continue
 
         print_status("")
         if phase == "cppcheck":
@@ -279,6 +290,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         toolchain.sanitizer_env(phase, phase_env)
         if phase == "debugger":
             ok, count, failures, skipped = run_debugger_phase(ctx, phase_env)
+        elif phase == "tsan":
+            # The Vulkan loader, layer and drivers are not instrumented: CPU tests only.
+            cpu_only = replace(ctx, exclude_labels=tuple(dict.fromkeys((*ctx.exclude_labels, "gpu"))))
+            ok, count, failures, skipped = run_ctest_phase(cpu_only, phase, phase_env)
         else:
             ok, count, failures, skipped = run_ctest_phase(ctx, phase, phase_env)
         result.tested = ok
