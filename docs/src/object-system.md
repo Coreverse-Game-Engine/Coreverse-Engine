@@ -111,3 +111,4 @@ cargo test -p object-system --all-features
 | D9 | `GlobalTransform` is shared, so the renderer's extraction and physics read one type from either model. Computing it stays with each model (D3). It moved here from `ecs`, which re-exports it (O3). |
 | D10 | A component refers to another object with `ObjectRef` (the persistent id), never with an `ObjectId`. A reference does not keep its target alive and is not checked when data is loaded (O3). |
 | D11 | A component that is in use (a running behaviour) is refused with `ComponentBusy`, not `Unsupported`: the request can succeed later (O3). |
+| D12 | `capture` lists the components of an object by type path, unless the scene says their order means something (`Scene::keeps_component_order`, the classic model: behaviours run in that order). `GlobalTransform::relative_to` is the one formula both models use to move an object without moving it in the world (O8). |

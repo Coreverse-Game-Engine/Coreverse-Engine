@@ -155,8 +155,15 @@ fn run(seed: u64, steps: usize) {
             .unwrap_or_else(|error| panic!("{what}: {error}"));
         assert_eq!(classic.object_count(), reference.object_count(), "{what}");
         // The model tag differs on purpose; the objects must not.
+        // Only the classic scene keeps the order of components.
+        let mut ours = capture(&classic, &registry).unwrap();
+        for object in &mut ours.objects {
+            object
+                .components
+                .sort_by(|a, b| a.type_path.cmp(&b.type_path));
+        }
         assert_eq!(
-            capture(&classic, &registry).unwrap().objects,
+            ours.objects,
             capture(&reference, &registry).unwrap().objects,
             "{what}: the scenes differ"
         );

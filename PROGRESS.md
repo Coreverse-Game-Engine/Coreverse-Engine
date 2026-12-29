@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (oop plan, O8: transforms and scenes)
+- `engine/rust/crates/oop`: new `src/scene/transform.rs` (`propagate_transforms`, `global_transform`, `compute_global_transform`, `set_parent_keeping_world_transform`; `update` propagates at its end) and `io.rs` (`save_scene`, `load_scene`); new dependency `math`, test-only dependency `ecs`.
+- `engine/rust/crates/object-system`: `Scene::keeps_component_order` (default `false`) and `GlobalTransform::relative_to`; `capture` no longer sorts the components of a scene that keeps their order. `ecs` uses `relative_to`.
+- fixed: saving and loading a classic scene sorted the components of an object by type path, which changed the order behaviours of equal priority ran in.
+- tests: new `tests/transforms.rs`, `tests/cross_model.rs`; two older tests now compare components without order where the other model is involved.
+- docs: `oop.md`, `object-system.md` (D12), `introduction.md`, `architecture.md`.
+
 ## What happened compared to the previous commit? (oop plan, O7: the behaviour API)
 - `engine/rust/crates/oop`: new `src/scene/query.rs` (`find`, `find_all`, `find_in_children`, `find_in_parents`, `find_by_name`, `find_child`), `resources.rs` (`insert_resource`, `resource`, `resource_mut`, `remove_resource`, `contains_resource`, `resource_scope`) and `events.rs` (`send_event`, `events`, `receive_bus_events`, `stop_receiving_bus_events`).
 - `UpdateContext` has `get`, `get_mut`, `resource`, `resource_mut`, `send_event`, `events`; `Behaviour::update` now has an empty default like the other methods.

@@ -1,12 +1,13 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O7**: the O2 spike, which
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O8**: the O2 spike, which
 tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
 behaviour, a self-check), the life of a behaviour, deferred commands, update phases with fixed steps and
-priorities, and searches, resources and events for behaviours. Transforms and hardening come in later milestones.
+priorities, and searches, resources and events for behaviours, world transforms, and saving and loading. Hardening comes in a later
+milestone.
 
-The crate depends on `object-system` (and `event`, `reflection`), never on `ecs`. It has no `unsafe` code.
+The crate depends on `object-system` (and `event`, `reflection`), never on `ecs` (only its tests do, to move scenes between the two). It has no `unsafe` code.
 
 ## The model
 
@@ -146,6 +147,34 @@ keeps its own place in a buffer of two frames, an event here is readable for exa
 
 `tests/mini_game.rs` is a small game that uses the public API only.
 
+## Transforms
+
+The names are those of the ECS, and so is the arithmetic (`parent_world * local`).
+
+| Method | What it does |
+|:-------|:-------------|
+| `propagate_transforms` | Computes the world transform of every object with a `Transform`. An object without one passes its parent's matrix on. |
+| `global_transform(id)` | What the last propagation computed; `None` without a `Transform` then. |
+| `compute_global_transform(id)` | The world transform now, from the object and its ancestors. |
+| `set_parent_keeping_world_transform` | Moves an object and changes its `Transform` so that it stays where it is. |
+
+`update` propagates at its end, after the deferred commands; a behaviour that needs a value that includes this
+update's movement asks `compute_global_transform`. After changing a scene outside an update, call
+`propagate_transforms`. Unlike in the ECS, the world transform is not a component: it is not found by searches and
+`get::<GlobalTransform>` does not give it.
+
+## Saving, loading and the other model
+
+`save_scene` and `load_scene` are `object-system`'s `capture` and `apply`; `load_scene` also propagates the
+transforms. Data saved by either model loads into either, if the component types are registered.
+
+* **The order of an object's components is kept** by the classic model, because behaviours of equal priority run in
+  that order. The ECS has no such order: a scene that went through it comes back with the components of each object
+  in the order of their type paths. Where the order between two behaviours matters, give them different `PRIORITY`s.
+* Resources, events, the state of a behaviour's life and the fixed-step clock are not part of a scene.
+
+`tests/cross_model.rs` moves random scenes to the real ECS and back and compares the data and the world transforms.
+
 ## What the spike found
 
 The point of O2 was to find out whether the common surface fits. It does:
@@ -164,8 +193,8 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What is still missing: transforms, and performance work (every phase visits every
-behaviour, also one that does not have that method). They belong to the later milestones.
+What is still missing: performance work (every phase visits every behaviour, also one that does not have that method,
+and the transforms are recomputed for the whole scene at the end of every update). It belongs to the next milestone.
 
 ## Tests
 
@@ -182,6 +211,8 @@ cargo test -p oop
 | `tests/phases.rs` | Phases, priorities and fixed steps. |
 | `tests/behaviour_api.rs` | Searches, resources and events. |
 | `tests/mini_game.rs` | A small game written with the public API. |
+| `tests/transforms.rs` | World transforms, moving in place, the order of components after loading. |
+| `tests/cross_model.rs` | Scenes moved to the ECS and back. |
 | `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
 | `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
 | `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

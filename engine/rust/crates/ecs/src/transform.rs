@@ -281,14 +281,13 @@ impl World {
     ) -> SceneResult<()> {
         self.record(entity)?;
         let local = if self.has::<Transform>(entity)? {
-            let world = self.compute_global_transform(entity)?.matrix;
+            let world = self.compute_global_transform(entity)?;
             let parent_world = match parent {
-                Some(parent) => self.compute_global_transform(parent)?.matrix,
-                None => Mat4::IDENTITY,
+                Some(parent) => self.compute_global_transform(parent)?,
+                None => GlobalTransform::IDENTITY,
             };
-            let local = parent_world
-                .inverse()
-                .and_then(|inverse| Transform::from_matrix(inverse * world))
+            let local = world
+                .relative_to(&parent_world)
                 .ok_or_else(|| SceneError::Unsupported {
                     what: "keeping the world transform: the new parent has a zero scale or the result cannot be taken apart"
                         .to_owned(),

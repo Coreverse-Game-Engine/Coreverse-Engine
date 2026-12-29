@@ -3,10 +3,12 @@
 mod clock;
 mod events;
 mod integrity;
+mod io;
 mod lifecycle;
 mod query;
 mod registry;
 mod resources;
+mod transform;
 mod update;
 
 use std::collections::HashMap;
@@ -17,8 +19,8 @@ use object_system::events::{
     ComponentAdded, ObjectCreated, ObjectEnabledChanged, ObjectRenamed, ObjectReparented,
 };
 use object_system::{
-    Component, ComponentRegistrar, FrameContext, ObjectDesc, ObjectId, ObjectModel, ObjectUuid,
-    Scene, SceneError, SceneResult,
+    Component, ComponentRegistrar, FrameContext, GlobalTransform, ObjectDesc, ObjectId,
+    ObjectModel, ObjectUuid, Scene, SceneError, SceneExt, SceneResult, Transform,
 };
 use reflection::{Reflect, TypeKey};
 
@@ -47,6 +49,8 @@ struct GameObject {
     parent: Option<ObjectId>,
     children: Vec<ObjectId>,
     components: Vec<ComponentSlot>,
+    /// The world transform, as of the last propagation.
+    global: Option<GlobalTransform>,
 }
 
 struct Slot {
@@ -163,6 +167,53 @@ impl OopScene {
     }
 }
 
+impl OopScene {
+    /// `set_parent`, giving a moved object the local transform `local` before anyone hears of the move.
+    fn move_object(
+        &mut self,
+        object: ObjectId,
+        parent: Option<ObjectId>,
+        local: Option<Transform>,
+    ) -> SceneResult<()> {
+        let old_parent = self.object(object)?.parent;
+        if let Some(parent) = parent {
+            self.object(parent)?;
+            let mut ancestor = Some(parent);
+            while let Some(id) = ancestor {
+                if id == object {
+                    return Err(SceneError::HierarchyCycle { object, parent });
+                }
+                ancestor = self.object(id)?.parent;
+            }
+        }
+        if old_parent == parent {
+            return Ok(());
+        }
+        for moved in [Some(object), parent].into_iter().flatten() {
+            if self.run.dying.contains(&moved) {
+                return Err(busy_object(moved));
+            }
+        }
+        self.operation(|scene| {
+            scene
+                .siblings_mut(old_parent)
+                .retain(|&other| other != object);
+            scene.siblings_mut(parent).push(object);
+            scene.object_mut(object)?.parent = parent;
+            if let Some(local) = local {
+                *scene.get_mut::<Transform>(object)? = local;
+            }
+            scene.announce(&ObjectReparented {
+                object,
+                old_parent,
+                new_parent: parent,
+            });
+            scene.deactivate(object);
+            Ok(())
+        })
+    }
+}
+
 impl Default for OopScene {
     fn default() -> Self {
         Self::new()
@@ -234,6 +285,7 @@ impl Scene for OopScene {
             parent: desc.parent,
             children: Vec::new(),
             components: Vec::new(),
+            global: None,
         };
         let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
@@ -308,39 +360,7 @@ impl Scene for OopScene {
     }
 
     fn set_parent(&mut self, object: ObjectId, parent: Option<ObjectId>) -> SceneResult<()> {
-        let old_parent = self.object(object)?.parent;
-        if let Some(parent) = parent {
-            self.object(parent)?;
-            let mut ancestor = Some(parent);
-            while let Some(id) = ancestor {
-                if id == object {
-                    return Err(SceneError::HierarchyCycle { object, parent });
-                }
-                ancestor = self.object(id)?.parent;
-            }
-        }
-        if old_parent == parent {
-            return Ok(());
-        }
-        for moved in [Some(object), parent].into_iter().flatten() {
-            if self.run.dying.contains(&moved) {
-                return Err(busy_object(moved));
-            }
-        }
-        self.operation(|scene| {
-            scene
-                .siblings_mut(old_parent)
-                .retain(|&other| other != object);
-            scene.siblings_mut(parent).push(object);
-            scene.object_mut(object)?.parent = parent;
-            scene.announce(&ObjectReparented {
-                object,
-                old_parent,
-                new_parent: parent,
-            });
-            scene.deactivate(object);
-            Ok(())
-        })
+        self.move_object(object, parent, None)
     }
 
     fn children(&self, object: ObjectId) -> SceneResult<Vec<ObjectId>> {
@@ -349,6 +369,10 @@ impl Scene for OopScene {
 
     fn roots(&self) -> Vec<ObjectId> {
         self.roots.clone()
+    }
+
+    fn keeps_component_order(&self) -> bool {
+        true
     }
 
     fn component_types(&self, object: ObjectId) -> SceneResult<Vec<TypeKey>> {

@@ -1,6 +1,6 @@
 [package]
 name = "oop"
-description = "Coreverse's classic object model (plan milestone O7): objects that own components, where a behaviour is a component with an update method; implements the object-system `Scene` and passes its conformance suite; no unsafe code"
+description = "Coreverse's classic object model (plan milestone O8): objects that own components, where a behaviour is a component with an update method; implements the object-system `Scene` and passes its conformance suite; no unsafe code"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,13 @@ license.workspace = true
 
 [dependencies]
 event = { path = "../event" }
+math = { path = "../math" }
 object-system = { path = "../object-system" }
 reflection = { path = "../reflection" }
 
 [dev-dependencies]
-math = { path = "../math" }
+# Only for the tests that move scenes between the two models; the crate itself never depends on `ecs`.
+ecs = { path = "../ecs" }
 # The conformance suite, the reference scene and the fixture components.
 object-system = { path = "../object-system", features = ["testing"] }
 uuid.workspace = true

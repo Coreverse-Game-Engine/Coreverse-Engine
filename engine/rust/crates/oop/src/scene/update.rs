@@ -85,6 +85,7 @@ impl OopScene {
             self.run.commands.clear();
         }
         self.finish();
+        self.propagate_transforms();
         Ok(())
     }
 

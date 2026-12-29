@@ -150,6 +150,17 @@ impl GlobalTransform {
         Self { matrix }
     }
 
+    /// The local [`Transform`] that puts an object at this place in the world below a parent that is at
+    /// `parent`. `None` if the parent cannot be undone (a scale of zero on an axis) or the result cannot be taken
+    /// apart (see [`Transform::from_matrix`]).
+    #[must_use]
+    pub fn relative_to(&self, parent: &Self) -> Option<Transform> {
+        parent
+            .matrix
+            .inverse()
+            .and_then(|inverse| Transform::from_matrix(inverse * self.matrix))
+    }
+
     /// The position of the object in the world.
     #[must_use]
     pub fn translation(&self) -> Vec3 {
