@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_WELCOMEDIALOG_HPP
+#define COREVERSE_EDITOR_UI_WELCOMEDIALOG_HPP
 
 #include <QDialog>
 #include <QString>
@@ -108,3 +109,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_WELCOMEDIALOG_HPP

@@ -78,7 +78,7 @@ bool Refused(const std::expected<T, renderer::RenderError>& result, const char* 
 /// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -139,13 +139,24 @@ void TestLayouts(renderer::RenderDevice& device, const renderer::ShaderReflectio
 
     renderer::ParameterLayoutDesc duplicate;
     duplicate.bindings = {
-        {0, renderer::DescriptorType::UniformBuffer, renderer::ShaderStages::Vertex, "a"},
-        {0, renderer::DescriptorType::Sampler, renderer::ShaderStages::Fragment, "b"},
+        {.binding = 0,
+         .type = renderer::DescriptorType::UniformBuffer,
+         .stages = renderer::ShaderStages::Vertex,
+         .name = "a"},
+        {.binding = 0,
+         .type = renderer::DescriptorType::Sampler,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "b"},
     };
     Refused(device.CreateParameterLayout(duplicate), "twice", "a layout with a duplicate binding");
 
     renderer::ParameterLayoutDesc noStage;
-    noStage.bindings = {{0, renderer::DescriptorType::UniformBuffer, static_cast<renderer::ShaderStages>(0), "a"}};
+    noStage.bindings = {
+        {.binding = 0,
+         .type = renderer::DescriptorType::UniformBuffer,
+         .stages = static_cast<renderer::ShaderStages>(0),
+         .name = "a"}
+    };
     Refused(device.CreateParameterLayout(noStage), "no stage", "a binding visible to no stage");
 
     // A default-constructed (invalid) layout cannot create blocks.
@@ -297,8 +308,14 @@ void TestPoolGrowth(renderer::RenderDevice& device, const renderer::ShaderReflec
 
 void TestUniformRing(renderer::RenderDevice& device)
 {
-    Refused(renderer::UniformRing::Create(device, {0, 2}), "non-zero", "a ring of size zero");
-    Refused(renderer::UniformRing::Create(device, {1024, 0}), "non-zero", "a ring of zero frames");
+    Refused(
+        renderer::UniformRing::Create(device, {.sizePerFrame = 0, .frameCount = 2}), "non-zero", "a ring of size zero"
+    );
+    Refused(
+        renderer::UniformRing::Create(device, {.sizePerFrame = 1024, .frameCount = 0}),
+        "non-zero",
+        "a ring of zero frames"
+    );
 
     renderer::UniformRingDesc desc;
     desc.sizePerFrame = 1000;

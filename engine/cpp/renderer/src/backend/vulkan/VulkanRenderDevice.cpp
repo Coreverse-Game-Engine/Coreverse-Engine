@@ -41,14 +41,14 @@ constexpr std::uint64_t kFenceWaitTimeoutNs = 10'000'000'000; // 10 s
 /// doubles when a later upload needs more, and stops at the maximum - anything bigger is copied in
 /// chunks of that size (each chunk is one synchronous submit). Small enough to be a non-event on
 /// any GPU, big enough that a mesh or a texture mip chain takes a handful of round trips.
-constexpr std::size_t kMinStagingBytes = 256 * 1024;
-constexpr std::size_t kMaxStagingBytes = 16 * 1024 * 1024;
+constexpr std::size_t kMinStagingBytes = std::size_t{256} * 1024;
+constexpr std::size_t kMaxStagingBytes = std::size_t{16} * 1024 * 1024;
 
 /// True when the environment variable `name` is set to "1". std::getenv is flagged as unsafe by
 /// MSVC (C4996), hence the _dupenv_s there.
 bool EnvFlagSet(const char* name) noexcept
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -248,7 +248,13 @@ VkImageLayout RestingLayoutFor(ImageUsage usage) noexcept
 
 VkImageSubresourceRange ColorRange(std::uint32_t baseMipLevel, std::uint32_t levelCount) noexcept
 {
-    return {VK_IMAGE_ASPECT_COLOR_BIT, baseMipLevel, levelCount, 0, 1};
+    return {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = baseMipLevel,
+        .levelCount = levelCount,
+        .baseArrayLayer = 0,
+        .layerCount = 1
+    };
 }
 
 constexpr VkPipelineStageFlags2 kAllCommandsStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -265,7 +271,16 @@ ImageBarrier BeginTransfer(
     VkAccessFlags2 dstAccess
 ) noexcept
 {
-    return {image, range, oldLayout, newLayout, kAllCommandsStage, 0, dstStage, dstAccess};
+    return {
+        .image = image,
+        .range = range,
+        .oldLayout = oldLayout,
+        .newLayout = newLayout,
+        .srcStage = kAllCommandsStage,
+        .srcAccess = 0,
+        .dstStage = dstStage,
+        .dstAccess = dstAccess
+    };
 }
 
 /// A transition that ends a transfer on `range` and hands the levels to everything later in the
@@ -279,7 +294,16 @@ ImageBarrier EndTransfer(
     VkAccessFlags2 srcAccess
 ) noexcept
 {
-    return {image, range, oldLayout, newLayout, srcStage, srcAccess, kAllCommandsStage, kMemoryReadWrite};
+    return {
+        .image = image,
+        .range = range,
+        .oldLayout = oldLayout,
+        .newLayout = newLayout,
+        .srcStage = srcStage,
+        .srcAccess = srcAccess,
+        .dstStage = kAllCommandsStage,
+        .dstAccess = kMemoryReadWrite
+    };
 }
 
 VkFilter ToVkFilter(FilterMode mode) noexcept
@@ -321,7 +345,7 @@ RenderError MakeVkError(RenderErrorCode fallback, const char* call, VkResult res
         default:
             break;
     }
-    return RenderError{code, std::string(call) + " failed (VkResult=" + std::to_string(result) + ")"};
+    return RenderError{.code = code, .detail = std::string(call) + " failed (VkResult=" + std::to_string(result) + ")"};
 }
 
 /// vkWaitForFences with kFenceWaitTimeoutNs; a timeout is reported as DeviceLost.
@@ -334,8 +358,8 @@ std::expected<void, RenderError> WaitForFence(VkDevice device, VkFence fence)
     if (result == VK_TIMEOUT) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::DeviceLost,
-                "vkWaitForFences timed out after 10 s: the GPU is not finishing its work (hung?)"
+                .code = RenderErrorCode::DeviceLost,
+                .detail = "vkWaitForFences timed out after 10 s: the GPU is not finishing its work (hung?)",
             }
         );
     }
@@ -352,7 +376,7 @@ struct VulkanBufferHandle {
     /// Created with host access (CpuToGpu / GpuToCpu). A GpuOnly buffer may still be mappable on
     /// an integrated GPU, so Buffer::Write() goes by what was asked for, not by what the driver
     /// happened to hand out - the same code behaves the same on every device.
-    bool hostAccess;
+    bool hostAccess{};
     /// The buffer's memory, mapped for as long as the buffer lives (VMA_ALLOCATION_CREATE_MAPPED_BIT),
     /// so a Write() is a memcpy instead of a map/unmap pair. Null if the driver gave no mapping; Write()
     /// then maps on demand.
@@ -476,9 +500,9 @@ constexpr std::uint32_t kDescriptorsPerTypePerPool = 4 * kSetsPerDescriptorPool;
 std::expected<VkDescriptorPool, RenderError> CreateDescriptorPool(VkDevice device, bool freeable) noexcept
 {
     const VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kDescriptorsPerTypePerPool},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kDescriptorsPerTypePerPool},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, kDescriptorsPerTypePerPool},
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = kDescriptorsPerTypePerPool},
+        {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = kDescriptorsPerTypePerPool},
+        {.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = kDescriptorsPerTypePerPool},
     };
     VkDescriptorPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -575,10 +599,10 @@ CreateExclusiveDescriptorPool(VkDevice device, const ParameterLayoutDesc& desc) 
     }
     std::vector<VkDescriptorPoolSize> sizes;
     if (images != 0) {
-        sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, images});
+        sizes.push_back({.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = images});
     }
     if (samplers != 0) {
-        sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLER, samplers});
+        sizes.push_back({.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = samplers});
     }
     VkDescriptorPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -684,7 +708,8 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
         result != VK_SUCCESS || presentSupported == VK_FALSE) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::NoSuitableDevice, "graphics queue family does not support presenting to this surface"
+                .code = RenderErrorCode::NoSuitableDevice,
+                .detail = "graphics queue family does not support presenting to this surface",
             }
         );
     }
@@ -693,24 +718,33 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
     if (const VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, vkSurface, &capabilities);
         result != VK_SUCCESS) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed"
+            }
         );
     }
 
     uint32_t formatCount = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, vkSurface, &formatCount, nullptr);
     if (formatCount == 0) {
-        return std::unexpected(RenderError{RenderErrorCode::NoSuitableDevice, "surface exposes no formats"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::NoSuitableDevice, .detail = "surface exposes no formats"}
+        );
     }
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
     vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, vkSurface, &formatCount, formats.data());
 
     VkSurfaceFormatKHR chosenFormat = formats[0];
-    for (const VkSurfaceFormatKHR& candidate : formats) {
-        if (candidate.format == VK_FORMAT_B8G8R8A8_SRGB && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            chosenFormat = candidate;
-            break;
-        }
+    if (const auto it = std::ranges::find_if(
+            formats,
+            [](const VkSurfaceFormatKHR& candidate) {
+                return candidate.format == VK_FORMAT_B8G8R8A8_SRGB &&
+                       candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+            }
+        );
+        it != formats.end()) {
+        chosenFormat = *it;
     }
 
     uint32_t presentModeCount = 0;
@@ -722,11 +756,8 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
     // support (VK_PRESENT_MODE_FIFO_KHR); prefer MAILBOX (low-latency,
     // no tearing) when it's actually available.
     VkPresentModeKHR chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-    for (VkPresentModeKHR mode : presentModes) {
-        if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            chosenPresentMode = mode;
-            break;
-        }
+    if (std::ranges::find(presentModes, VK_PRESENT_MODE_MAILBOX_KHR) != presentModes.end()) {
+        chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
     }
 
     VkExtent2D extent{};
@@ -746,7 +777,8 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
     if (extent.width == 0 || extent.height == 0) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::ZeroExtent, "the surface currently has a zero-sized extent (minimized window?)"
+                .code = RenderErrorCode::ZeroExtent,
+                .detail = "the surface currently has a zero-sized extent (minimized window?)",
             }
         );
     }
@@ -770,7 +802,10 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
         config.depthFormat = ChooseDepthFormat(physicalDevice);
         if (config.depthFormat == VK_FORMAT_UNDEFINED) {
             return std::unexpected(
-                RenderError{RenderErrorCode::NoSuitableDevice, "the device supports no depth attachment format"}
+                RenderError{
+                    .code = RenderErrorCode::NoSuitableDevice,
+                    .detail = "the device supports no depth attachment format"
+                }
             );
         }
     }
@@ -799,7 +834,7 @@ std::expected<void, RenderError> CreateDepthBuffer(
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.format = format;
-    imageInfo.extent = {extent.width, extent.height, 1};
+    imageInfo.extent = {.width = extent.width, .height = extent.height, .depth = 1};
     imageInfo.mipLevels = 1;
     imageInfo.arrayLayers = 1;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -818,8 +853,8 @@ std::expected<void, RenderError> CreateDepthBuffer(
         handle.depthImage = VK_NULL_HANDLE;
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vmaCreateImage failed for the depth buffer (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vmaCreateImage failed for the depth buffer (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -839,7 +874,9 @@ std::expected<void, RenderError> CreateDepthBuffer(
         handle.depthAllocation = VK_NULL_HANDLE;
         handle.depthView = VK_NULL_HANDLE;
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "vkCreateImageView failed for the depth buffer"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed, .detail = "vkCreateImageView failed for the depth buffer"
+            }
         );
     }
     handle.depthFormat = format;
@@ -895,8 +932,8 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
     if (const VkResult result = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain); result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vkCreateSwapchainKHR failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateSwapchainKHR failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -914,10 +951,10 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = config.format.format;
         viewInfo.components = {
-            VK_COMPONENT_SWIZZLE_IDENTITY,
-            VK_COMPONENT_SWIZZLE_IDENTITY,
-            VK_COMPONENT_SWIZZLE_IDENTITY,
-            VK_COMPONENT_SWIZZLE_IDENTITY
+            .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+            .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+            .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+            .a = VK_COMPONENT_SWIZZLE_IDENTITY,
         };
         viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         viewInfo.subresourceRange.baseMipLevel = 0;
@@ -934,7 +971,10 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
             }
             vkDestroySwapchainKHR(device, swapchain, nullptr);
             return std::unexpected(
-                RenderError{RenderErrorCode::InitializationFailed, "vkCreateImageView failed for a swapchain image"}
+                RenderError{
+                    .code = RenderErrorCode::InitializationFailed,
+                    .detail = "vkCreateImageView failed for a swapchain image"
+                }
             );
         }
     }
@@ -971,7 +1011,7 @@ struct FrameSlot {
     VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
     /// Descriptor sets of this slot's per-frame ParameterBlocks; reset when the slot's fence has
     /// passed (BeginFrameSync), i.e. when the frame that used them is known to be finished.
-    DescriptorPoolSet descriptorPools{{}, 0, false};
+    DescriptorPoolSet descriptorPools{.pools = {}, .next = 0, .freeable = false};
 };
 
 /// What FrameSync's void* actually points at for the Vulkan backend; only
@@ -1126,7 +1166,7 @@ VulkanRenderDevice::~VulkanRenderDevice()
 
 bool VulkanRenderDevice::ValidationLayersRequestedAndSupported()
 {
-#if !defined(RENDERER_ENABLE_VALIDATION)
+#ifndef RENDERER_ENABLE_VALIDATION
     return false;
 #else
     uint32_t layerCount = 0;
@@ -1151,8 +1191,8 @@ std::expected<void, RenderError> VulkanRenderDevice::Initialize()
     if (const VkResult volkResult = volkInitialize(); volkResult != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "volkInitialize failed (VkResult=" + std::to_string(volkResult) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "volkInitialize failed (VkResult=" + std::to_string(volkResult) + ")",
             }
         );
     }
@@ -1212,9 +1252,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateInstance()
     // compiled in — CreateSurface() below picks whichever one the
     // caller's NativeWindowHandle actually filled in at runtime.
     extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-#if defined(_WIN32)
+#ifdef _WIN32
     extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     extensions.push_back(VK_EXT_METAL_SURFACE_EXTENSION_NAME);
 #elif defined(__ANDROID__)
     extensions.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
@@ -1246,8 +1286,8 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateInstance()
     if (const VkResult result = vkCreateInstance(&createInfo, nullptr, &m_instance); result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vkCreateInstance failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateInstance failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1274,7 +1314,9 @@ std::expected<void, RenderError> VulkanRenderDevice::SetupDebugMessenger()
     if (const VkResult result = vkCreateDebugUtilsMessengerEXT(m_instance, &createInfo, nullptr, &m_debugMessenger);
         result != VK_SUCCESS) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "vkCreateDebugUtilsMessengerEXT failed"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed, .detail = "vkCreateDebugUtilsMessengerEXT failed"
+            }
         );
     }
     return {};
@@ -1286,7 +1328,7 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
     vkEnumeratePhysicalDevices(m_instance, &deviceCount, nullptr);
     if (deviceCount == 0) {
         return std::unexpected(
-            RenderError{RenderErrorCode::NoSuitableDevice, "No Vulkan-capable physical devices found"}
+            RenderError{.code = RenderErrorCode::NoSuitableDevice, .detail = "No Vulkan-capable physical devices found"}
         );
     }
 
@@ -1333,7 +1375,10 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
 
     if (m_graphicsQueueFamily == UINT32_MAX) {
         return std::unexpected(
-            RenderError{RenderErrorCode::NoSuitableDevice, "Selected device has no graphics-capable queue family"}
+            RenderError{
+                .code = RenderErrorCode::NoSuitableDevice,
+                .detail = "Selected device has no graphics-capable queue family"
+            }
         );
     }
 
@@ -1342,7 +1387,7 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
 
 std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueues()
 {
-    constexpr float queuePriority = 1.0f;
+    constexpr float queuePriority = 1.0F;
 
     VkDeviceQueueCreateInfo queueCreateInfo{};
     queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -1413,20 +1458,20 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
         // Sized for what a table is for (thousands of textures), not for what the limits allow in theory.
         constexpr std::uint32_t kTextureCap = 1U << 20;
         constexpr std::uint32_t kSamplerCap = 1U << 12;
-        const std::uint32_t textures = std::min(
-            {properties12.maxPerStageDescriptorUpdateAfterBindSampledImages,
-             properties12.maxDescriptorSetUpdateAfterBindSampledImages,
-             properties12.maxPerStageUpdateAfterBindResources,
-             kTextureCap}
-        );
-        const std::uint32_t samplers = std::min(
-            {properties12.maxPerStageDescriptorUpdateAfterBindSamplers,
-             properties12.maxDescriptorSetUpdateAfterBindSamplers,
-             properties12.maxPerStageUpdateAfterBindResources,
-             kSamplerCap}
-        );
+        const std::uint32_t textures = std::min({
+            properties12.maxPerStageDescriptorUpdateAfterBindSampledImages,
+            properties12.maxDescriptorSetUpdateAfterBindSampledImages,
+            properties12.maxPerStageUpdateAfterBindResources,
+            kTextureCap,
+        });
+        const std::uint32_t samplers = std::min({
+            properties12.maxPerStageDescriptorUpdateAfterBindSamplers,
+            properties12.maxDescriptorSetUpdateAfterBindSamplers,
+            properties12.maxPerStageUpdateAfterBindResources,
+            kSamplerCap,
+        });
         if (textures >= kMinBindlessTextures && samplers >= kMinBindlessSamplers) {
-            m_bindless = BindlessCapabilities{true, textures, samplers};
+            m_bindless = BindlessCapabilities{.supported = true, .maxTextures = textures, .maxSamplers = samplers};
             enabled12.descriptorIndexing = VK_TRUE;
             enabled12.runtimeDescriptorArray = VK_TRUE;
             enabled12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -1463,7 +1508,8 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
         result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "vkCreateDevice failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateDevice failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1495,8 +1541,8 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateAllocator()
     if (const VkResult result = vmaCreateAllocator(&allocatorInfo, &m_allocator); result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vmaCreateAllocator failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vmaCreateAllocator failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1517,8 +1563,8 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateCommandPool()
         result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vkCreateCommandPool failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateCommandPool failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1528,7 +1574,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateCommandPool()
 std::expected<Buffer, RenderError> VulkanRenderDevice::CreateBuffer(const BufferDesc& desc) noexcept
 {
     if (desc.size == 0) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, "Buffer size must be non-zero"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "Buffer size must be non-zero"}
+        );
     }
 
     VkBufferUsageFlags usageFlags = 0;
@@ -1577,7 +1625,8 @@ std::expected<Buffer, RenderError> VulkanRenderDevice::CreateBuffer(const Buffer
         result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::OutOfMemory, "vmaCreateBuffer failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::OutOfMemory,
+                .detail = "vmaCreateBuffer failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1586,7 +1635,11 @@ std::expected<Buffer, RenderError> VulkanRenderDevice::CreateBuffer(const Buffer
     // pair is what the Vulkan backend puts behind it so ReleaseBuffer()
     // can hand both handles back to VMA later.
     auto* handle = new VulkanBufferHandle{
-        buffer, allocation, desc.memoryUsage != BufferMemoryUsage::GpuOnly, allocationInfo.pMappedData, desc.usage
+        .buffer = buffer,
+        .allocation = allocation,
+        .hostAccess = desc.memoryUsage != BufferMemoryUsage::GpuOnly,
+        .mapped = allocationInfo.pMappedData,
+        .usage = desc.usage,
     };
     return RenderDevice::MakeBuffer(this, handle, desc.size);
 }
@@ -1606,7 +1659,7 @@ std::expected<Surface, RenderError> VulkanRenderDevice::CreateSurface(const Nati
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
 
-#if defined(_WIN32)
+#ifdef _WIN32
     if (handle.hwnd != nullptr) {
         VkWin32SurfaceCreateInfoKHR createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
@@ -1614,7 +1667,7 @@ std::expected<Surface, RenderError> VulkanRenderDevice::CreateSurface(const Nati
         createInfo.hwnd = static_cast<HWND>(handle.hwnd);
         result = vkCreateWin32SurfaceKHR(m_instance, &createInfo, nullptr, &surface);
     }
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     if (handle.metalLayer != nullptr) {
         VkMetalSurfaceCreateInfoEXT createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
@@ -1665,8 +1718,8 @@ std::expected<Surface, RenderError> VulkanRenderDevice::CreateSurface(const Nati
     if (result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "surface creation failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "surface creation failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1687,7 +1740,10 @@ VulkanRenderDevice::CreateSwapchain(const Surface& surface, const SwapchainDesc&
 {
     if (!surface.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "CreateSwapchain called with an invalid Surface"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CreateSwapchain called with an invalid Surface"
+            }
         );
     }
     const auto vkSurface = static_cast<VkSurfaceKHR>(surface.GetNativeHandle());
@@ -1703,7 +1759,7 @@ VulkanRenderDevice::CreateSwapchain(const Surface& surface, const SwapchainDesc&
     }
 
     const auto imageCount = static_cast<std::uint32_t>(resources->images.size());
-    const Extent2D extent{resources->extent.width, resources->extent.height};
+    const Extent2D extent{.width = resources->extent.width, .height = resources->extent.height};
     auto* handle = new VulkanSwapchainHandle(std::move(*resources));
     return RenderDevice::MakeSwapchain(this, handle, imageCount, extent);
 }
@@ -1714,7 +1770,10 @@ std::expected<void, RenderError> VulkanRenderDevice::RebuildSwapchain(
 {
     if (!surface.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "Swapchain::Recreate called with an invalid Surface"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "Swapchain::Recreate called with an invalid Surface"
+            }
         );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
@@ -1723,8 +1782,8 @@ std::expected<void, RenderError> VulkanRenderDevice::RebuildSwapchain(
     if (vkSurface != handle->surface) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "Swapchain::Recreate called with a different Surface than the swapchain was created from"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "Swapchain::Recreate called with a different Surface than the swapchain was created from",
             }
         );
     }
@@ -1755,7 +1814,7 @@ std::expected<void, RenderError> VulkanRenderDevice::RebuildSwapchain(
 
     *handle = std::move(*resources);
     info.imageCount = static_cast<std::uint32_t>(handle->images.size());
-    info.extent = Extent2D{handle->extent.width, handle->extent.height};
+    info.extent = Extent2D{.width = handle->extent.width, .height = handle->extent.height};
     return {};
 }
 
@@ -1773,7 +1832,9 @@ std::expected<AcquireResult, RenderError>
 VulkanRenderDevice::AcquireSwapchainImage(void* nativeHandle, void* signalSemaphore, std::uint64_t timeoutNs) noexcept
 {
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
     const auto semaphore = static_cast<VkSemaphore>(signalSemaphore);
@@ -1781,7 +1842,7 @@ VulkanRenderDevice::AcquireSwapchainImage(void* nativeHandle, void* signalSemaph
     // Emptied by a failed Swapchain::Recreate(): there is nothing to
     // acquire from until a later Recreate() succeeds.
     if (handle->swapchain == VK_NULL_HANDLE) {
-        return AcquireResult{0, SwapchainStatus::OutOfDate};
+        return AcquireResult{.imageIndex = 0, .status = SwapchainStatus::OutOfDate};
     }
 
     VkFence fence = VK_NULL_HANDLE;
@@ -1811,14 +1872,14 @@ VulkanRenderDevice::AcquireSwapchainImage(void* nativeHandle, void* signalSemaph
 
     switch (acquireResult) {
         case VK_SUCCESS:
-            return AcquireResult{imageIndex, SwapchainStatus::Ok};
+            return AcquireResult{.imageIndex = imageIndex, .status = SwapchainStatus::Ok};
         case VK_SUBOPTIMAL_KHR:
-            return AcquireResult{imageIndex, SwapchainStatus::Suboptimal};
+            return AcquireResult{.imageIndex = imageIndex, .status = SwapchainStatus::Suboptimal};
         case VK_ERROR_OUT_OF_DATE_KHR:
-            return AcquireResult{0, SwapchainStatus::OutOfDate};
+            return AcquireResult{.imageIndex = 0, .status = SwapchainStatus::OutOfDate};
         case VK_TIMEOUT:
         case VK_NOT_READY:
-            return AcquireResult{0, SwapchainStatus::NotReady};
+            return AcquireResult{.imageIndex = 0, .status = SwapchainStatus::NotReady};
         default:
             return std::unexpected(MakeVkError(RenderErrorCode::Unknown, "vkAcquireNextImageKHR", acquireResult));
     }
@@ -1828,7 +1889,9 @@ std::expected<SwapchainStatus, RenderError>
 VulkanRenderDevice::PresentSwapchainImage(void* nativeHandle, std::uint32_t imageIndex, void* waitSemaphore) noexcept
 {
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
     const auto semaphore = static_cast<VkSemaphore>(waitSemaphore);
@@ -1885,8 +1948,8 @@ std::expected<CommandBuffer, RenderError> VulkanRenderDevice::AcquireCommandBuff
     if (const VkResult result = vkAllocateCommandBuffers(m_device, &allocInfo, &commandBuffer); result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "vkAllocateCommandBuffers failed (VkResult=" + std::to_string(result) + ")"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkAllocateCommandBuffers failed (VkResult=" + std::to_string(result) + ")",
             }
         );
     }
@@ -1947,14 +2010,16 @@ VulkanRenderDevice::RecordClearColor(void* commandBufferHandle, void* imageHandl
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {image,
-         range,
-         VK_IMAGE_LAYOUT_UNDEFINED,
-         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         0,
-         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_WRITE_BIT}
+        {
+            .image = image,
+            .range = range,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccess = 0,
+            .dstStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .dstAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        }
     );
 
     VkClearColorValue clearValue{};
@@ -1968,14 +2033,16 @@ VulkanRenderDevice::RecordClearColor(void* commandBufferHandle, void* imageHandl
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {image,
-         range,
-         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_WRITE_BIT,
-         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-         0}
+        {
+            .image = image,
+            .range = range,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .srcStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            .dstStage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .dstAccess = 0,
+        }
     );
 
     return {};
@@ -1986,7 +2053,9 @@ std::expected<void, RenderError> VulkanRenderDevice::Submit(
 ) noexcept
 {
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
     const auto vkCommandBuffer = static_cast<VkCommandBuffer>(commandBuffer.GetNativeHandle());
     const auto wait = static_cast<VkSemaphore>(waitSemaphore);
@@ -2029,7 +2098,10 @@ VulkanRenderDevice::CreateFrameSync(const Swapchain& swapchain, const FrameSyncD
 {
     if (!swapchain.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "CreateFrameSync called with an invalid Swapchain"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CreateFrameSync called with an invalid Swapchain"
+            }
         );
     }
     const auto* swapchainHandle = static_cast<const VulkanSwapchainHandle*>(swapchain.GetNativeHandle());
@@ -2101,26 +2173,33 @@ std::expected<BeginFrameResult, RenderError>
 VulkanRenderDevice::BeginFrameSync(void* frameSyncHandle, Swapchain& swapchain) noexcept
 {
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
     auto* fs = static_cast<VulkanFrameSyncHandle*>(frameSyncHandle);
     auto* sc = static_cast<VulkanSwapchainHandle*>(swapchain.GetNativeHandle());
 
     if (fs->failed) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unknown, "FrameSync is unusable after an earlier failure; recreate it"}
+            RenderError{
+                .code = RenderErrorCode::Unknown,
+                .detail = "FrameSync is unusable after an earlier failure; recreate it"
+            }
         );
     }
     if (fs->frameOpen) {
         // Waiting on the slot's fence below would never return: it was
         // reset when that frame began and is only signaled by its submit.
-        return std::unexpected(RenderError{RenderErrorCode::Unknown, "BeginFrame() called again before EndFrame()"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::Unknown, .detail = "BeginFrame() called again before EndFrame()"}
+        );
     }
 
     // Emptied by a failed Swapchain::Recreate(): nothing to acquire from
     // until a later Recreate() succeeds.
     if (sc->swapchain == VK_NULL_HANDLE) {
-        return BeginFrameResult{FrameStatus::OutOfDate, {}};
+        return BeginFrameResult{.status = FrameStatus::OutOfDate, .frame = {}};
     }
 
     // Swapchain::Recreate() waited for the device to go idle, so nothing
@@ -2159,10 +2238,10 @@ VulkanRenderDevice::BeginFrameSync(void* frameSyncHandle, Swapchain& swapchain) 
                 true; // still a usable image and a signaled semaphore: render it, rebuild afterwards
             break;
         case VK_ERROR_OUT_OF_DATE_KHR:
-            return BeginFrameResult{FrameStatus::OutOfDate, {}};
+            return BeginFrameResult{.status = FrameStatus::OutOfDate, .frame = {}};
         case VK_TIMEOUT:
         case VK_NOT_READY:
-            return BeginFrameResult{FrameStatus::NotReady, {}};
+            return BeginFrameResult{.status = FrameStatus::NotReady, .frame = {}};
         default:
             return std::unexpected(MakeVkError(RenderErrorCode::Unknown, "vkAcquireNextImageKHR", acquireResult));
     }
@@ -2203,7 +2282,7 @@ VulkanRenderDevice::BeginFrameSync(void* frameSyncHandle, Swapchain& swapchain) 
     begin.frame.frameIndex = fs->currentSlot;
     begin.frame.imageIndex = imageIndex;
     begin.frame.imageHandle = sc->images[imageIndex];
-    begin.frame.extent = Extent2D{sc->extent.width, sc->extent.height};
+    begin.frame.extent = Extent2D{.width = sc->extent.width, .height = sc->extent.height};
     begin.frame.commandBuffer = RenderDevice::MakeCommandBuffer(this, slot.commandBuffer);
     return begin;
 }
@@ -2212,18 +2291,23 @@ std::expected<SwapchainStatus, RenderError>
 VulkanRenderDevice::EndFrameSync(void* frameSyncHandle, Swapchain& swapchain, const Frame& frame) noexcept
 {
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
     auto* fs = static_cast<VulkanFrameSyncHandle*>(frameSyncHandle);
 
     if (fs->failed) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unknown, "FrameSync is unusable after an earlier failure; recreate it"}
+            RenderError{
+                .code = RenderErrorCode::Unknown,
+                .detail = "FrameSync is unusable after an earlier failure; recreate it"
+            }
         );
     }
     if (!fs->frameOpen) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unknown, "EndFrame() called without a matching BeginFrame()"}
+            RenderError{.code = RenderErrorCode::Unknown, .detail = "EndFrame() called without a matching BeginFrame()"}
         );
     }
 
@@ -2231,7 +2315,10 @@ VulkanRenderDevice::EndFrameSync(void* frameSyncHandle, Swapchain& swapchain, co
     if (frame.frameIndex != fs->currentSlot || frame.imageIndex >= fs->renderFinished.size() ||
         frame.commandBuffer.GetNativeHandle() != slot.commandBuffer) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unknown, "EndFrame() called with a Frame that BeginFrame() did not hand out"}
+            RenderError{
+                .code = RenderErrorCode::Unknown,
+                .detail = "EndFrame() called with a Frame that BeginFrame() did not hand out"
+            }
         );
     }
 
@@ -2338,7 +2425,8 @@ namespace {
 RenderError UnsupportedDynamicRendering()
 {
     return RenderError{
-        RenderErrorCode::Unsupported, "the device lacks Vulkan 1.3 dynamic rendering.md, which the graphics pass needs"
+        .code = RenderErrorCode::Unsupported,
+        .detail = "the device lacks Vulkan 1.3 dynamic rendering.md, which the graphics pass needs",
     };
 }
 
@@ -2388,7 +2476,7 @@ std::optional<std::vector<SpirvEntryPoint>> ReadSpirvEntryPoints(std::span<const
     std::size_t at = kSpirvHeaderWords;
     while (at < words.size()) {
         const std::size_t wordCount = words[at] >> 16;
-        const std::uint32_t opcode = words[at] & 0xFFFFu;
+        const std::uint32_t opcode = words[at] & 0xFFFFU;
         if (wordCount == 0 || wordCount > words.size() - at) {
             return std::nullopt;
         }
@@ -2400,7 +2488,7 @@ std::optional<std::vector<SpirvEntryPoint>> ReadSpirvEntryPoints(std::span<const
             bool terminated = false;
             for (std::size_t w = at + 3; w < at + wordCount && !terminated; ++w) {
                 for (unsigned byte = 0; byte < 4; ++byte) { // little-endian packing, NUL-terminated
-                    const char c = static_cast<char>((words[w] >> (8 * byte)) & 0xFFu);
+                    const char c = static_cast<char>((words[w] >> (8 * byte)) & 0xFFU);
                     if (c == '\0') {
                         terminated = true;
                         break;
@@ -2411,7 +2499,7 @@ std::optional<std::vector<SpirvEntryPoint>> ReadSpirvEntryPoints(std::span<const
             if (!terminated) {
                 return std::nullopt;
             }
-            entryPoints.push_back(SpirvEntryPoint{std::move(name), words[at + 1]});
+            entryPoints.push_back(SpirvEntryPoint{.name = std::move(name), .executionModel = words[at + 1]});
         }
         at += wordCount;
     }
@@ -2452,7 +2540,10 @@ VulkanRenderDevice::WriteBufferData(void* bufferHandle, const void* data, std::s
     const auto* handle = static_cast<const VulkanBufferHandle*>(bufferHandle);
     if (!handle->hostAccess) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unsupported, "Buffer::Write needs a host-visible buffer (not GpuOnly)"}
+            RenderError{
+                .code = RenderErrorCode::Unsupported,
+                .detail = "Buffer::Write needs a host-visible buffer (not GpuOnly)"
+            }
         );
     }
     // Persistently mapped at creation; only a driver that gave no mapping needs the map/unmap pair.
@@ -2478,7 +2569,9 @@ VulkanRenderDevice::ReadBufferData(void* bufferHandle, void* data, std::size_t s
     const auto* handle = static_cast<const VulkanBufferHandle*>(bufferHandle);
     if (!handle->hostAccess) {
         return std::unexpected(
-            RenderError{RenderErrorCode::Unsupported, "Buffer::Read needs a host-visible buffer (not GpuOnly)"}
+            RenderError{
+                .code = RenderErrorCode::Unsupported, .detail = "Buffer::Read needs a host-visible buffer (not GpuOnly)"
+            }
         );
     }
     void* mapped = handle->mapped;
@@ -2588,7 +2681,9 @@ std::expected<void, RenderError> VulkanRenderDevice::EnsureStagingBuffer(std::si
     if (allocationInfo.pMappedData == nullptr) {
         vmaDestroyBuffer(m_allocator, buffer, allocation);
         return std::unexpected(
-            RenderError{RenderErrorCode::OutOfMemory, "the staging buffer's memory could not be mapped"}
+            RenderError{
+                .code = RenderErrorCode::OutOfMemory, .detail = "the staging buffer's memory could not be mapped"
+            }
         );
     }
 
@@ -2623,7 +2718,9 @@ std::expected<void, RenderError>
 VulkanRenderDevice::UploadBuffer(const Buffer& dst, const void* data, std::size_t size, std::size_t dstOffset) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (!dst.IsValid() || DeviceOf(dst) != this) {
         return invalid("UploadBuffer: the destination is not a valid Buffer of this device");
@@ -2639,7 +2736,9 @@ VulkanRenderDevice::UploadBuffer(const Buffer& dst, const void* data, std::size_
         return {};
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     const auto* bytes = static_cast<const std::byte*>(data);
@@ -2659,7 +2758,11 @@ VulkanRenderDevice::UploadBuffer(const Buffer& dst, const void* data, std::size_
         if (auto begun = BeginUploadCommands(); !begun) {
             return begun;
         }
-        const VkBufferCopy region{0, static_cast<VkDeviceSize>(dstOffset + done), static_cast<VkDeviceSize>(chunk)};
+        const VkBufferCopy region{
+            .srcOffset = 0,
+            .dstOffset = static_cast<VkDeviceSize>(dstOffset + done),
+            .size = static_cast<VkDeviceSize>(chunk)
+        };
         vkCmdCopyBuffer(m_uploadCommandBuffer, m_stagingBuffer, dstHandle->buffer, 1, &region);
         CmdMakeTransferWritesVisible(
             m_uploadCommandBuffer, m_synchronization2, dstHandle->buffer, region.dstOffset, region.size
@@ -2677,7 +2780,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyBuffer(
 ) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (!src.IsValid() || !dst.IsValid() || DeviceOf(src) != this || DeviceOf(dst) != this) {
         return invalid("CopyBuffer: source and destination must be valid Buffers of this device");
@@ -2701,14 +2806,18 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyBuffer(
         return {};
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     if (auto begun = BeginUploadCommands(); !begun) {
         return begun;
     }
     const VkBufferCopy region{
-        static_cast<VkDeviceSize>(srcOffset), static_cast<VkDeviceSize>(dstOffset), static_cast<VkDeviceSize>(size)
+        .srcOffset = static_cast<VkDeviceSize>(srcOffset),
+        .dstOffset = static_cast<VkDeviceSize>(dstOffset),
+        .size = static_cast<VkDeviceSize>(size),
     };
     vkCmdCopyBuffer(m_uploadCommandBuffer, srcHandle->buffer, dstHandle->buffer, 1, &region);
     CmdMakeTransferWritesVisible(
@@ -2728,7 +2837,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyBuffer(
 std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDesc& desc) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (desc.width == 0 || desc.height == 0) {
         return invalid("CreateImage: width and height must be at least 1");
@@ -2745,7 +2856,9 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
         );
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     const VkFormat format = ToVkFormat(desc.format);
@@ -2758,7 +2871,8 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
         result == VK_ERROR_FORMAT_NOT_SUPPORTED) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported, "CreateImage: the device does not support this format/usage combination"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "CreateImage: the device does not support this format/usage combination",
             }
         );
     } else if (result != VK_SUCCESS) {
@@ -2779,7 +2893,7 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
     imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.format = format;
-    imageInfo.extent = {desc.width, desc.height, 1};
+    imageInfo.extent = {.width = desc.width, .height = desc.height, .depth = 1};
     imageInfo.mipLevels = mipLevels;
     imageInfo.arrayLayers = 1;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -2839,11 +2953,16 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
         return std::unexpected(begun.error());
     }
 
-    auto* handle = new (std::nothrow) VulkanImageHandle{image, view, allocation, format, resting};
+    // cppcheck-suppress unreadVariable
+    auto* handle = new (std::nothrow) VulkanImageHandle{
+        .image = image, .view = view, .allocation = allocation, .format = format, .restingLayout = resting
+    };
     if (handle == nullptr) {
         vkDestroyImageView(m_device, view, nullptr);
         vmaDestroyImage(m_allocator, image, allocation);
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for image handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for image handle"}
+        );
     }
     ImageDesc resolved = desc;
     resolved.mipLevels = mipLevels;
@@ -2864,16 +2983,18 @@ void VulkanRenderDevice::ReleaseImage(void* nativeHandle) noexcept
 std::expected<Sampler, RenderError> VulkanRenderDevice::CreateSampler(const SamplerDesc& desc) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (std::isnan(desc.maxAnisotropy) || std::isnan(desc.minLod) || std::isnan(desc.maxLod)) {
         return invalid("CreateSampler: maxAnisotropy, minLod and maxLod must not be NaN");
     }
-    if (desc.minLod < 0.0f || desc.maxLod < desc.minLod) {
+    if (desc.minLod < 0.0F || desc.maxLod < desc.minLod) {
         return invalid("CreateSampler: needs 0 <= minLod <= maxLod");
     }
 
-    const bool anisotropy = desc.maxAnisotropy > 1.0f && m_samplerAnisotropy;
+    const bool anisotropy = desc.maxAnisotropy > 1.0F && m_samplerAnisotropy;
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = ToVkFilter(desc.magFilter);
@@ -2884,7 +3005,7 @@ std::expected<Sampler, RenderError> VulkanRenderDevice::CreateSampler(const Samp
     info.addressModeV = ToVkAddressMode(desc.addressModeV);
     info.addressModeW = info.addressModeU; // 2D images only; the value must still be valid
     info.anisotropyEnable = anisotropy ? VK_TRUE : VK_FALSE;
-    info.maxAnisotropy = anisotropy ? std::min(desc.maxAnisotropy, m_maxSamplerAnisotropy) : 1.0f;
+    info.maxAnisotropy = anisotropy ? std::min(desc.maxAnisotropy, m_maxSamplerAnisotropy) : 1.0F;
     info.minLod = desc.minLod;
     info.maxLod = desc.maxLod;
     info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
@@ -2893,10 +3014,13 @@ std::expected<Sampler, RenderError> VulkanRenderDevice::CreateSampler(const Samp
     if (const VkResult result = vkCreateSampler(m_device, &info, nullptr, &sampler); result != VK_SUCCESS) {
         return std::unexpected(MakeVkError(RenderErrorCode::InitializationFailed, "vkCreateSampler", result));
     }
+    // cppcheck-suppress unreadVariable
     auto* handle = new (std::nothrow) VulkanSamplerHandle{sampler};
     if (handle == nullptr) {
         vkDestroySampler(m_device, sampler, nullptr);
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for sampler handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for sampler handle"}
+        );
     }
     return MakeSampler(this, handle);
 }
@@ -2915,7 +3039,9 @@ std::expected<void, RenderError>
 VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t size, std::uint32_t mipLevel) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (!dst.IsValid() || DeviceOf(dst) != this) {
         return invalid("UploadImage: the destination is not a valid Image of this device");
@@ -2937,7 +3063,9 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
         );
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     const auto* handle = static_cast<const VulkanImageHandle*>(dst.GetNativeHandle());
@@ -2947,7 +3075,8 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
     if (rowBytes > kMaxStagingBytes) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported, "UploadImage: one row of pixels is larger than the staging buffer"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "UploadImage: one row of pixels is larger than the staging buffer",
             }
         );
     }
@@ -2966,11 +3095,14 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
         const std::size_t bandRows = std::min(wantedRows, m_stagingCapacity / rowBytes);
         if (bandRows == 0) {
             return std::unexpected(
-                RenderError{RenderErrorCode::OutOfMemory, "UploadImage: the staging buffer cannot hold one row"}
+                RenderError{
+                    .code = RenderErrorCode::OutOfMemory,
+                    .detail = "UploadImage: the staging buffer cannot hold one row"
+                }
             );
         }
         const std::size_t bandBytes = bandRows * rowBytes;
-        std::memcpy(m_stagingMapped, bytes + static_cast<std::size_t>(row) * rowBytes, bandBytes);
+        std::memcpy(m_stagingMapped, bytes + (static_cast<std::size_t>(row) * rowBytes), bandBytes);
         vmaFlushAllocation(m_allocator, m_stagingAllocation, 0, bandBytes); // no-op on coherent memory
 
         const bool first = row == 0;
@@ -2996,9 +3128,11 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
         region.bufferOffset = 0;
         region.bufferRowLength = 0; // tightly packed
         region.bufferImageHeight = 0;
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, 0, 1};
-        region.imageOffset = {0, static_cast<std::int32_t>(row), 0};
-        region.imageExtent = {width, static_cast<std::uint32_t>(bandRows), 1};
+        region.imageSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mipLevel, .baseArrayLayer = 0, .layerCount = 1
+        };
+        region.imageOffset = {.x = 0, .y = static_cast<std::int32_t>(row), .z = 0};
+        region.imageExtent = {.width = width, .height = static_cast<std::uint32_t>(bandRows), .depth = 1};
         vkCmdCopyBufferToImage(
             m_uploadCommandBuffer, m_stagingBuffer, handle->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region
         );
@@ -3027,7 +3161,9 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
 std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& image) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (!image.IsValid() || DeviceOf(image) != this) {
         return invalid("GenerateMips: not a valid Image of this device");
@@ -3047,12 +3183,15 @@ std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& i
     if ((formatProperties.optimalTilingFeatures & kNeeded) != kNeeded) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported, "GenerateMips: the device cannot blit this format with linear filtering"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "GenerateMips: the device cannot blit this format with linear filtering",
             }
         );
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     if (auto begun = BeginUploadCommands(); !begun) {
@@ -3087,15 +3226,21 @@ std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& i
     );
     for (std::uint32_t level = 1; level < levels; ++level) {
         VkImageBlit blit{};
-        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
-        blit.srcOffsets[1] = {
-            static_cast<std::int32_t>(image.GetMipWidth(level - 1)),
-            static_cast<std::int32_t>(image.GetMipHeight(level - 1)),
-            1
+        blit.srcSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level - 1, .baseArrayLayer = 0, .layerCount = 1
         };
-        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        blit.srcOffsets[1] = {
+            .x = static_cast<std::int32_t>(image.GetMipWidth(level - 1)),
+            .y = static_cast<std::int32_t>(image.GetMipHeight(level - 1)),
+            .z = 1,
+        };
+        blit.dstSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = 0, .layerCount = 1
+        };
         blit.dstOffsets[1] = {
-            static_cast<std::int32_t>(image.GetMipWidth(level)), static_cast<std::int32_t>(image.GetMipHeight(level)), 1
+            .x = static_cast<std::int32_t>(image.GetMipWidth(level)),
+            .y = static_cast<std::int32_t>(image.GetMipHeight(level)),
+            .z = 1,
         };
         vkCmdBlitImage(
             commandBuffer,
@@ -3111,14 +3256,16 @@ std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& i
         CmdImageBarrier(
             commandBuffer,
             m_synchronization2,
-            {vkImage,
-             ColorRange(level, 1),
-             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-             VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-             VK_ACCESS_2_TRANSFER_WRITE_BIT,
-             VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-             VK_ACCESS_2_TRANSFER_READ_BIT}
+            {
+                .image = vkImage,
+                .range = ColorRange(level, 1),
+                .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                .srcStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                .dstStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT,
+            }
         );
     }
     CmdImageBarrier(
@@ -3141,7 +3288,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyImageToBuffer(
 ) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (!src.IsValid() || DeviceOf(src) != this) {
         return invalid("CopyImageToBuffer: the source is not a valid Image of this device");
@@ -3173,7 +3322,9 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyImageToBuffer(
         );
     }
     if (m_deviceLostSimulated.load(std::memory_order_relaxed)) {
-        return std::unexpected(RenderError{RenderErrorCode::DeviceLost, "simulated device loss (testing)"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
+        );
     }
 
     const auto* srcHandle = static_cast<const VulkanImageHandle*>(src.GetNativeHandle());
@@ -3197,8 +3348,10 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyImageToBuffer(
     region.bufferOffset = dstOffset;
     region.bufferRowLength = 0; // tightly packed
     region.bufferImageHeight = 0;
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevel, 0, 1};
-    region.imageExtent = {src.GetMipWidth(mipLevel), src.GetMipHeight(mipLevel), 1};
+    region.imageSubresource = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mipLevel, .baseArrayLayer = 0, .layerCount = 1
+    };
+    region.imageExtent = {.width = src.GetMipWidth(mipLevel), .height = src.GetMipHeight(mipLevel), .depth = 1};
     vkCmdCopyImageToBuffer(
         m_uploadCommandBuffer, srcHandle->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstHandle->buffer, 1, &region
     );
@@ -3224,8 +3377,8 @@ VulkanRenderDevice::CreateShaderModule(std::span<const std::uint32_t> spirv) noe
     if (spirv.size() < kSpirvHeaderWords || spirv[0] != kSpirvMagic) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "CreateShaderModule: the data is not a SPIR-V binary (no valid header)"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CreateShaderModule: the data is not a SPIR-V binary (no valid header)",
             }
         );
     }
@@ -3233,7 +3386,8 @@ VulkanRenderDevice::CreateShaderModule(std::span<const std::uint32_t> spirv) noe
     if (!entryPoints) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "CreateShaderModule: malformed SPIR-V instruction stream"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CreateShaderModule: malformed SPIR-V instruction stream",
             }
         );
     }
@@ -3245,10 +3399,14 @@ VulkanRenderDevice::CreateShaderModule(std::span<const std::uint32_t> spirv) noe
     if (const VkResult result = vkCreateShaderModule(m_device, &info, nullptr, &module); result != VK_SUCCESS) {
         return std::unexpected(MakeVkError(RenderErrorCode::InitializationFailed, "vkCreateShaderModule", result));
     }
-    auto* handle = new (std::nothrow) VulkanShaderModuleHandle{module, std::move(*entryPoints)};
+    // cppcheck-suppress unreadVariable
+    auto* handle =
+        new (std::nothrow) VulkanShaderModuleHandle{.module = module, .entryPoints = std::move(*entryPoints)};
     if (handle == nullptr) {
         vkDestroyShaderModule(m_device, module, nullptr);
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for shader module handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for shader module handle"}
+        );
     }
     return MakeShaderModule(this, handle);
 }
@@ -3270,7 +3428,9 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
         return std::unexpected(UnsupportedDynamicRendering());
     }
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     const auto validStage = [this](const ShaderStageDesc& stage) {
         return stage.module != nullptr && stage.module->IsValid() && DeviceOf(*stage.module) == this &&
@@ -3361,7 +3521,7 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
     rasterization.polygonMode = VK_POLYGON_MODE_FILL;
     rasterization.cullMode = ToVkCullMode(desc.cullMode);
     rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    rasterization.lineWidth = 1.0f;
+    rasterization.lineWidth = 1.0F;
 
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -3392,9 +3552,10 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
     if (desc.parameterLayouts.size() > m_maxBoundDescriptorSets) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported,
-                "CreateGraphicsPipeline: " + std::to_string(desc.parameterLayouts.size()) +
-                    " descriptor sets requested, the device binds at most " + std::to_string(m_maxBoundDescriptorSets)
+                .code = RenderErrorCode::Unsupported,
+                .detail = "CreateGraphicsPipeline: " + std::to_string(desc.parameterLayouts.size()) +
+                          " descriptor sets requested, the device binds at most " +
+                          std::to_string(m_maxBoundDescriptorSets),
             }
         );
     }
@@ -3406,8 +3567,8 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
         if (parameterLayout == nullptr || !parameterLayout->IsValid() || DeviceOf(*parameterLayout) != this) {
             return std::unexpected(
                 RenderError{
-                    RenderErrorCode::InitializationFailed,
-                    "CreateGraphicsPipeline: parameterLayouts must be valid ParameterLayouts of this device"
+                    .code = RenderErrorCode::InitializationFailed,
+                    .detail = "CreateGraphicsPipeline: parameterLayouts must be valid ParameterLayouts of this device",
                 }
             );
         }
@@ -3468,12 +3629,16 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
         );
     }
 
-    auto* handle =
-        new (std::nothrow) VulkanPipelineHandle{pipeline, layout, desc.pushConstantSize, std::move(setDescs)};
+    // cppcheck-suppress unreadVariable
+    auto* handle = new (std::nothrow) VulkanPipelineHandle{
+        .pipeline = pipeline, .layout = layout, .pushConstantSize = desc.pushConstantSize, .sets = std::move(setDescs)
+    };
     if (handle == nullptr) {
         vkDestroyPipeline(m_device, pipeline, nullptr);
         vkDestroyPipelineLayout(m_device, layout, nullptr);
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, "out of memory for pipeline handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "out of memory for pipeline handle"}
+        );
     }
     return MakeGraphicsPipeline(this, handle, desc.pushConstantSize);
 }
@@ -3499,7 +3664,10 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
     const auto* target = static_cast<const VulkanSwapchainHandle*>(swapchainHandle);
     if (target == nullptr || target->swapchain == VK_NULL_HANDLE || imageIndex >= target->images.size()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "BeginRendering: invalid swapchain or image index"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BeginRendering: invalid swapchain or image index"
+            }
         );
     }
     const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
@@ -3510,14 +3678,21 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {target->images[imageIndex],
-         {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-         VK_IMAGE_LAYOUT_UNDEFINED,
-         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-         0,
-         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT}
+        {
+            .image = target->images[imageIndex],
+            .range =
+                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                 .baseMipLevel = 0,
+                 .levelCount = 1,
+                 .baseArrayLayer = 0,
+                 .layerCount = 1},
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .srcAccess = 0,
+            .dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        }
     );
 
     const bool hasDepth = target->depthFormat != VK_FORMAT_UNDEFINED;
@@ -3530,14 +3705,22 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
         CmdImageBarrier(
             commandBuffer,
             m_synchronization2,
-            {target->depthImage,
-             {DepthAspectOf(target->depthFormat), 0, 1, 0, 1},
-             VK_IMAGE_LAYOUT_UNDEFINED, // contents are cleared below
-             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-             depthStages,
-             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-             depthStages,
-             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT}
+            {
+                .image = target->depthImage,
+                .range =
+                    {.aspectMask = DepthAspectOf(target->depthFormat),
+                     .baseMipLevel = 0,
+                     .levelCount = 1,
+                     .baseArrayLayer = 0,
+                     .layerCount = 1},
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // contents are cleared below
+                .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                .srcStage = depthStages,
+                .srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .dstStage = depthStages,
+                .dstAccess =
+                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            }
         );
     }
 
@@ -3555,14 +3738,14 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
     depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depthAttachment.clearValue.depthStencil = {desc.clearDepth, 0};
+    depthAttachment.clearValue.depthStencil = {.depth = desc.clearDepth, .stencil = 0};
 
     VkRenderingAttachmentInfo stencilAttachment = depthAttachment;
     stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 
     VkRenderingInfo renderingInfo{};
     renderingInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    renderingInfo.renderArea = {{0, 0}, target->extent};
+    renderingInfo.renderArea = {.offset = {.x = 0, .y = 0}, .extent = target->extent};
     renderingInfo.layerCount = 1;
     renderingInfo.colorAttachmentCount = 1;
     renderingInfo.pColorAttachments = &colorAttachment;
@@ -3572,14 +3755,14 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
 
     // Negative height flips Y (core since Vulkan 1.1): clip space stays Y-up like the math crate's.
     VkViewport viewport{};
-    viewport.x = 0.0f;
+    viewport.x = 0.0F;
     viewport.y = static_cast<float>(target->extent.height);
     viewport.width = static_cast<float>(target->extent.width);
     viewport.height = -static_cast<float>(target->extent.height);
-    viewport.minDepth = 0.0f;
-    viewport.maxDepth = 1.0f;
+    viewport.minDepth = 0.0F;
+    viewport.maxDepth = 1.0F;
     vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-    const VkRect2D scissor{{0, 0}, target->extent};
+    const VkRect2D scissor{.offset = {.x = 0, .y = 0}, .extent = target->extent};
     vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
     return {};
 }
@@ -3594,7 +3777,10 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordEndRendering(
     const auto* target = static_cast<const VulkanSwapchainHandle*>(swapchainHandle);
     if (target == nullptr || imageIndex >= target->images.size()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "EndRendering: invalid swapchain or image index"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "EndRendering: invalid swapchain or image index"
+            }
         );
     }
     const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
@@ -3603,14 +3789,21 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordEndRendering(
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {target->images[imageIndex],
-         {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-         0}
+        {
+            .image = target->images[imageIndex],
+            .range =
+                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                 .baseMipLevel = 0,
+                 .levelCount = 1,
+                 .baseArrayLayer = 0,
+                 .layerCount = 1},
+            .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstStage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .dstAccess = 0,
+        }
     );
     return {};
 }
@@ -3701,7 +3894,9 @@ std::expected<ParameterLayout, RenderError>
 VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     if (desc.bindings.empty()) {
         return invalid("CreateParameterLayout: a layout needs at least one binding");
@@ -3709,9 +3904,10 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
     if (desc.updateAfterBind && !m_bindless.supported) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported,
-                "CreateParameterLayout: update-after-bind sets need descriptor indexing, which this device does "
-                "not offer (see RenderDevice::GetBindlessCapabilities())"
+                .code = RenderErrorCode::Unsupported,
+                .detail =
+                    "CreateParameterLayout: update-after-bind sets need descriptor indexing, which this device does "
+                    "not offer (see RenderDevice::GetBindlessCapabilities())",
             }
         );
     }
@@ -3723,10 +3919,10 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
                 "CreateParameterLayout: binding " + std::to_string(entry.binding) + " is visible to no stage"
             );
         }
-        for (const VkDescriptorSetLayoutBinding& other : bindings) {
-            if (other.binding == entry.binding) {
-                return invalid("CreateParameterLayout: binding " + std::to_string(entry.binding) + " appears twice");
-            }
+        if (std::ranges::any_of(bindings, [&](const VkDescriptorSetLayoutBinding& other) {
+                return other.binding == entry.binding;
+            })) {
+            return invalid("CreateParameterLayout: binding " + std::to_string(entry.binding) + " appears twice");
         }
         if (entry.count == 0) {
             return invalid(
@@ -3747,10 +3943,10 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
             if (entry.count > limit) {
                 return std::unexpected(
                     RenderError{
-                        RenderErrorCode::Unsupported,
-                        "CreateParameterLayout: binding " + std::to_string(entry.binding) + " asks for " +
-                            std::to_string(entry.count) + " descriptors, the device hosts at most " +
-                            std::to_string(limit) + " in an update-after-bind set"
+                        .code = RenderErrorCode::Unsupported,
+                        .detail = "CreateParameterLayout: binding " + std::to_string(entry.binding) + " asks for " +
+                                  std::to_string(entry.count) + " descriptors, the device hosts at most " +
+                                  std::to_string(limit) + " in an update-after-bind set",
                     }
                 );
             }
@@ -3791,9 +3987,12 @@ VulkanRenderDevice::CreateParameterLayout(const ParameterLayoutDesc& desc) noexc
     }
     auto owner =
         std::make_shared<DescriptorSetLayoutOwner>(m_device, layout); // destroys `layout` if anything below fails
-    auto* handle = new (std::nothrow) VulkanParameterLayoutHandle{layout, std::move(owner)};
+    // cppcheck-suppress unreadVariable
+    auto* handle = new (std::nothrow) VulkanParameterLayoutHandle{.layout = layout, .owner = std::move(owner)};
     if (handle == nullptr) {
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter layout handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for parameter layout handle"}
+        );
     }
     return MakeParameterLayout(this, handle, desc);
 }
@@ -3813,8 +4012,8 @@ VulkanRenderDevice::CreateParameterBlock(const ParameterLayout& layout) noexcept
     if (!layout.IsValid() || DeviceOf(layout) != this) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "CreateParameterBlock needs a valid ParameterLayout of this device"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CreateParameterBlock needs a valid ParameterLayout of this device",
             }
         );
     }
@@ -3845,15 +4044,24 @@ VulkanRenderDevice::CreateParameterBlock(const ParameterLayout& layout) noexcept
         }
         set = *allocated;
     }
-    auto* handle =
-        new (std::nothrow) VulkanParameterBlockHandle{set, pool, layout.GetDesc(), {}, layoutHandle->owner, exclusive};
+    // cppcheck-suppress unreadVariable
+    auto* handle = new (std::nothrow) VulkanParameterBlockHandle{
+        .set = set,
+        .pool = pool,
+        .desc = layout.GetDesc(),
+        .written = {},
+        .layout = layoutHandle->owner,
+        .ownsPool = exclusive
+    };
     if (handle == nullptr) {
         if (exclusive) {
             vkDestroyDescriptorPool(m_device, pool, nullptr);
         } else {
             vkFreeDescriptorSets(m_device, pool, 1, &set);
         }
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for parameter block handle"}
+        );
     }
     if (!exclusive) {
         handle->written.reserve(handle->desc.bindings.size());
@@ -3871,16 +4079,18 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
     if (layout.GetDesc().updateAfterBind) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "AllocateParameterBlock: update-after-bind layouts (bindless tables) are long-lived; use "
-                "RenderDevice::CreateParameterBlock()"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "AllocateParameterBlock: update-after-bind layouts (bindless tables) are long-lived; use "
+                          "RenderDevice::CreateParameterBlock()",
             }
         );
     }
     auto* frameSync = static_cast<VulkanFrameSyncHandle*>(frameSyncHandle);
     if (frameSync == nullptr || frameIndex >= frameSync->slots.size()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "AllocateParameterBlock: invalid frame slot"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed, .detail = "AllocateParameterBlock: invalid frame slot"
+            }
         );
     }
     const auto* layoutHandle = static_cast<const VulkanParameterLayoutHandle*>(layout.GetNativeHandle());
@@ -3891,10 +4101,14 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
         return std::unexpected(std::move(set.error()));
     }
     // pool stays VK_NULL_HANDLE in the handle: the slot's pool is reset as a whole, never per set.
-    auto* handle =
-        new (std::nothrow) VulkanParameterBlockHandle{*set, VK_NULL_HANDLE, layout.GetDesc(), {}, layoutHandle->owner};
+    // cppcheck-suppress unreadVariable
+    auto* handle = new (std::nothrow) VulkanParameterBlockHandle{
+        .set = *set, .pool = VK_NULL_HANDLE, .desc = layout.GetDesc(), .written = {}, .layout = layoutHandle->owner
+    };
     if (handle == nullptr) {
-        return std::unexpected(RenderError{RenderErrorCode::OutOfMemory, "out of memory for parameter block handle"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::OutOfMemory, .detail = "out of memory for parameter block handle"}
+        );
     }
     handle->written.reserve(handle->desc.bindings.size());
     for (const DescriptorBindingDesc& binding : handle->desc.bindings) {
@@ -3960,7 +4174,9 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockBuffer(
 ) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
     const auto* bufferHandle = static_cast<const VulkanBufferHandle*>(buffer.GetNativeHandle());
@@ -3980,7 +4196,7 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockBuffer(
             " bytes exceeds the device's maximum uniform buffer range (" + std::to_string(m_maxUniformBufferRange) + ")"
         );
     }
-    const VkDescriptorBufferInfo info{bufferHandle->buffer, offset, size};
+    const VkDescriptorBufferInfo info{.buffer = bufferHandle->buffer, .offset = offset, .range = size};
     WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &info, nullptr);
     return {};
 }
@@ -3994,11 +4210,14 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockImage(
     if (imageHandle->view == VK_NULL_HANDLE || imageHandle->restingLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "SetTexture: the image was not created with ImageUsage::Sampled"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "SetTexture: the image was not created with ImageUsage::Sampled",
             }
         );
     }
-    const VkDescriptorImageInfo info{VK_NULL_HANDLE, imageHandle->view, imageHandle->restingLayout};
+    const VkDescriptorImageInfo info{
+        .sampler = VK_NULL_HANDLE, .imageView = imageHandle->view, .imageLayout = imageHandle->restingLayout
+    };
     WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
     return {};
 }
@@ -4009,7 +4228,9 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockSampler
 {
     auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
     const auto* samplerHandle = static_cast<const VulkanSamplerHandle*>(sampler.GetNativeHandle());
-    const VkDescriptorImageInfo info{samplerHandle->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorImageInfo info{
+        .sampler = samplerHandle->sampler, .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    };
     WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &info);
     return {};
 }
@@ -4019,7 +4240,9 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBindParameterBlock(
 ) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     const auto* pipeline = static_cast<const VulkanPipelineHandle*>(pipelineHandle);
     const auto* block = static_cast<const VulkanParameterBlockHandle*>(blockHandle);
@@ -4083,7 +4306,9 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToB
 ) noexcept
 {
     const auto invalid = [](std::string message) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(message)});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(message)}
+        );
     };
     const auto* target = static_cast<const VulkanSwapchainHandle*>(swapchainHandle);
     if (target == nullptr || imageIndex >= target->images.size()) {
@@ -4092,15 +4317,16 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToB
     if (!target->readback) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported,
-                "CopySwapchainImageToBuffer: the surface does not allow reading its images back"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "CopySwapchainImageToBuffer: the surface does not allow reading its images back",
             }
         );
     }
     if (GetSwapchainFormat(swapchainHandle) == SwapchainFormat::Other) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::Unsupported, "CopySwapchainImageToBuffer: only 4-byte-per-pixel swapchain formats"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "CopySwapchainImageToBuffer: only 4-byte-per-pixel swapchain formats",
             }
         );
     }
@@ -4121,38 +4347,50 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToB
 
     const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
     const VkImage image = target->images[imageIndex];
-    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    const VkImageSubresourceRange range{
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = 0,
+        .levelCount = 1,
+        .baseArrayLayer = 0,
+        .layerCount = 1
+    };
     // EndRendering() left the image in PRESENT_SRC with its color writes made available to the
     // bottom of the pipe; this transition waits for the same writes again (source = color output)
     // so it does not depend on that barrier's scope.
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {image,
-         range,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_READ_BIT}
+        {
+            .image = image,
+            .range = range,
+            .oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dstStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT,
+        }
     );
     VkBufferImageCopy region{};
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.imageExtent = {target->extent.width, target->extent.height, 1};
+    region.imageSubresource = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1
+    };
+    region.imageExtent = {.width = target->extent.width, .height = target->extent.height, .depth = 1};
     vkCmdCopyImageToBuffer(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstHandle->buffer, 1, &region);
     CmdMakeTransferWritesVisible(commandBuffer, m_synchronization2, dstHandle->buffer, 0, bytes);
     CmdImageBarrier(
         commandBuffer,
         m_synchronization2,
-        {image,
-         range,
-         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-         VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-         VK_ACCESS_2_TRANSFER_READ_BIT,
-         VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-         0}
+        {
+            .image = image,
+            .range = range,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .srcStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+            .srcAccess = VK_ACCESS_2_TRANSFER_READ_BIT,
+            .dstStage = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .dstAccess = 0,
+        }
     );
     return {};
 }

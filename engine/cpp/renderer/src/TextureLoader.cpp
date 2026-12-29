@@ -12,7 +12,7 @@ namespace {
 
 std::unexpected<RenderError> Error(std::string detail)
 {
-    return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(detail)});
+    return std::unexpected(RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(detail)});
 }
 
 /// Errors of the device itself, as opposed to "this file / this format does not work here".
@@ -110,7 +110,7 @@ TextureLoader::Load(std::string_view name, const TextureLoadOptions& options) co
         } else if (auto texture = ParseTextureFile(*bytes); !texture) {
             reason = path + ": " + texture.error();
         } else if (auto image = Upload(*texture, options); image) {
-            return LoadedTexture{std::move(*image), TextureOrigin::Loaded, {}};
+            return LoadedTexture{.image = std::move(*image), .origin = TextureOrigin::Loaded, .fallbackReason = {}};
         } else if (IsDeviceFailure(image.error().code)) {
             return std::unexpected(std::move(image.error()));
         } else {
@@ -129,7 +129,9 @@ TextureLoader::Load(std::string_view name, const TextureLoadOptions& options) co
     if (!image) {
         return std::unexpected(std::move(image.error()));
     }
-    return LoadedTexture{std::move(*image), TextureOrigin::Builtin, std::move(reason)};
+    return LoadedTexture{
+        .image = std::move(*image), .origin = TextureOrigin::Builtin, .fallbackReason = std::move(reason)
+    };
 }
 
 } // namespace renderer

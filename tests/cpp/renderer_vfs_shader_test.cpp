@@ -153,6 +153,7 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
     if (!WriteFile(shaders / "only_a_file.spv", good) || !WriteFile(shaders / "lit" / "pbr.spv", good)) {
         return Fail("could not write the extra test shader files");
     }
+    // cppcheck-suppress useStlAlgorithm
     for (const char* name : {"only_a_file", "lit/pbr"}) {
         auto shader = loader.Load(name);
         if (!shader || shader->origin != renderer::ShaderOrigin::Loaded) {
@@ -167,9 +168,10 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
     std::vector<std::byte> wrongMagic = good;
     wrongMagic[0] = std::byte{0x55};
     std::vector<std::byte> truncated(good.begin(), good.begin() + 22); // not a multiple of 4
-    for (const auto& [what, bytes, expectedInReason] :
-         {std::tuple<const char*, const std::vector<std::byte>&, const char*>{"wrong magic", wrongMagic, "magic"},
-          {"truncated", truncated, "multiple of 4"}}) {
+    for (const auto& [what, bytes, expectedInReason] : {
+             std::tuple<const char*, const std::vector<std::byte>&, const char*>{"wrong magic", wrongMagic, "magic"},
+             {"truncated", truncated, "multiple of 4"},
+         }) {
         if (!WriteFile(shaders / "colored_mesh.spv", bytes)) {
             return Fail("could not overwrite the test shader file");
         }

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_BUILTINMESHES_HPP
+#define COREVERSE_RENDERER_RENDERER_BUILTINMESHES_HPP
 
 #include <cstdint>
 
@@ -10,14 +11,14 @@ namespace renderer {
 /// (ColoredVertex). Triangles are counter-clockwise seen from outside in a right-handed, Y-up
 /// space - what CullMode::Back expects. Used by the editor viewport and the graphics pass test.
 inline constexpr ColoredVertex kCubeVertices[] = {
-    {{-1.0F, -1.0F, -1.0F}, {0.1F, 0.1F, 0.1F}},
-    {{1.0F, -1.0F, -1.0F}, {1.0F, 0.2F, 0.2F}},
-    {{1.0F, 1.0F, -1.0F}, {1.0F, 1.0F, 0.2F}},
-    {{-1.0F, 1.0F, -1.0F}, {0.2F, 1.0F, 0.2F}},
-    {{-1.0F, -1.0F, 1.0F}, {0.2F, 0.2F, 1.0F}},
-    {{1.0F, -1.0F, 1.0F}, {1.0F, 0.2F, 1.0F}},
-    {{1.0F, 1.0F, 1.0F}, {1.0F, 1.0F, 1.0F}},
-    {{-1.0F, 1.0F, 1.0F}, {0.2F, 1.0F, 1.0F}},
+    {.position = {-1.0F, -1.0F, -1.0F}, .color = {0.1F, 0.1F, 0.1F}},
+    {.position = {1.0F, -1.0F, -1.0F}, .color = {1.0F, 0.2F, 0.2F}},
+    {.position = {1.0F, 1.0F, -1.0F}, .color = {1.0F, 1.0F, 0.2F}},
+    {.position = {-1.0F, 1.0F, -1.0F}, .color = {0.2F, 1.0F, 0.2F}},
+    {.position = {-1.0F, -1.0F, 1.0F}, .color = {0.2F, 0.2F, 1.0F}},
+    {.position = {1.0F, -1.0F, 1.0F}, .color = {1.0F, 0.2F, 1.0F}},
+    {.position = {1.0F, 1.0F, 1.0F}, .color = {1.0F, 1.0F, 1.0F}},
+    {.position = {-1.0F, 1.0F, 1.0F}, .color = {0.2F, 1.0F, 1.0F}},
 };
 
 /// 12 triangles, 16-bit indices (IndexType::U16).
@@ -37,35 +38,35 @@ inline constexpr std::uint16_t kCubeIndices[] = {
 /// Triangles are counter-clockwise seen from outside, like kCubeVertices.
 inline constexpr TexturedVertex kTexturedCubeVertices[] = {
     // +Z (front): left -X, right +X
-    {{-1.0F, -1.0F, 1.0F}, {0.0F, 1.0F}},
-    {{1.0F, -1.0F, 1.0F}, {1.0F, 1.0F}},
-    {{1.0F, 1.0F, 1.0F}, {1.0F, 0.0F}},
-    {{-1.0F, 1.0F, 1.0F}, {0.0F, 0.0F}},
+    {.position = {-1.0F, -1.0F, 1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {1.0F, -1.0F, 1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {1.0F, 1.0F, 1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {-1.0F, 1.0F, 1.0F}, .uv = {0.0F, 0.0F}},
     // -Z (back): left +X, right -X
-    {{1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
-    {{-1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
-    {{-1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
-    {{1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    {.position = {1.0F, -1.0F, -1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {-1.0F, -1.0F, -1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {-1.0F, 1.0F, -1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {1.0F, 1.0F, -1.0F}, .uv = {0.0F, 0.0F}},
     // +X (right): left +Z, right -Z
-    {{1.0F, -1.0F, 1.0F}, {0.0F, 1.0F}},
-    {{1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
-    {{1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
-    {{1.0F, 1.0F, 1.0F}, {0.0F, 0.0F}},
+    {.position = {1.0F, -1.0F, 1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {1.0F, -1.0F, -1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {1.0F, 1.0F, -1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {1.0F, 1.0F, 1.0F}, .uv = {0.0F, 0.0F}},
     // -X (left): left -Z, right +Z
-    {{-1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
-    {{-1.0F, -1.0F, 1.0F}, {1.0F, 1.0F}},
-    {{-1.0F, 1.0F, 1.0F}, {1.0F, 0.0F}},
-    {{-1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    {.position = {-1.0F, -1.0F, -1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {-1.0F, -1.0F, 1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {-1.0F, 1.0F, 1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {-1.0F, 1.0F, -1.0F}, .uv = {0.0F, 0.0F}},
     // +Y (top): left -X, right +X, picture top towards -Z
-    {{-1.0F, 1.0F, 1.0F}, {0.0F, 1.0F}},
-    {{1.0F, 1.0F, 1.0F}, {1.0F, 1.0F}},
-    {{1.0F, 1.0F, -1.0F}, {1.0F, 0.0F}},
-    {{-1.0F, 1.0F, -1.0F}, {0.0F, 0.0F}},
+    {.position = {-1.0F, 1.0F, 1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {1.0F, 1.0F, 1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {1.0F, 1.0F, -1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {-1.0F, 1.0F, -1.0F}, .uv = {0.0F, 0.0F}},
     // -Y (bottom): left -X, right +X, picture top towards +Z
-    {{-1.0F, -1.0F, -1.0F}, {0.0F, 1.0F}},
-    {{1.0F, -1.0F, -1.0F}, {1.0F, 1.0F}},
-    {{1.0F, -1.0F, 1.0F}, {1.0F, 0.0F}},
-    {{-1.0F, -1.0F, 1.0F}, {0.0F, 0.0F}},
+    {.position = {-1.0F, -1.0F, -1.0F}, .uv = {0.0F, 1.0F}},
+    {.position = {1.0F, -1.0F, -1.0F}, .uv = {1.0F, 1.0F}},
+    {.position = {1.0F, -1.0F, 1.0F}, .uv = {1.0F, 0.0F}},
+    {.position = {-1.0F, -1.0F, 1.0F}, .uv = {0.0F, 0.0F}},
 };
 
 /// 12 triangles, 16-bit indices (IndexType::U16): two per face, four vertices per face.
@@ -79,3 +80,5 @@ inline constexpr std::uint16_t kTexturedCubeIndices[] = {
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_BUILTINMESHES_HPP

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RUNTIME_RENDERERBRIDGE_HPP
+#define COREVERSE_RUNTIME_RENDERERBRIDGE_HPP
 
 #include <cstdint>
 #include <expected>
@@ -124,3 +125,5 @@ private:
 };
 
 } // namespace runtime
+
+#endif // COREVERSE_RUNTIME_RENDERERBRIDGE_HPP

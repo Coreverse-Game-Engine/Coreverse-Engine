@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -358,3 +359,5 @@ StartVfs(vfs::Mode mode, std::optional<std::string_view> archivePath = std::null
 void SetEventHandler(EventHandler handler);
 
 } // namespace cv_ffi::project
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP

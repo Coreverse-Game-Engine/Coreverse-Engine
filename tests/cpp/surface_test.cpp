@@ -11,15 +11,15 @@
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -69,7 +69,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;

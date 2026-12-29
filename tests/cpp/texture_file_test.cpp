@@ -60,7 +60,7 @@ TextureData MakeTexture(std::uint32_t width, std::uint32_t height, ImageFormat f
     texture.mipLevels = mipLevels;
     texture.pixels.resize(static_cast<std::size_t>(renderer::TexturePixelBytes(width, height, format, mipLevels)));
     for (std::size_t i = 0; i < texture.pixels.size(); ++i) {
-        texture.pixels[i] = static_cast<std::byte>((i * 31U + 7U) & 0xFFU);
+        texture.pixels[i] = static_cast<std::byte>(((i * 31U) + 7U) & 0xFFU);
     }
     return texture;
 }
@@ -86,12 +86,12 @@ bool TestRoundTrips()
         std::uint32_t mips;
     };
     const Case cases[] = {
-        {1, 1, ImageFormat::Rgba8Unorm, 1},
-        {5, 3, ImageFormat::R8Unorm, 1},
-        {5, 3, ImageFormat::Rg8Unorm, 3},
-        {16, 16, ImageFormat::Rgba8Srgb, 5},
-        {7, 13, ImageFormat::Rgba16Float, renderer::FullMipChainLength(7, 13)},
-        {64, 1, ImageFormat::Rgba8Unorm, 7},
+        {.width = 1, .height = 1, .format = ImageFormat::Rgba8Unorm, .mips = 1},
+        {.width = 5, .height = 3, .format = ImageFormat::R8Unorm, .mips = 1},
+        {.width = 5, .height = 3, .format = ImageFormat::Rg8Unorm, .mips = 3},
+        {.width = 16, .height = 16, .format = ImageFormat::Rgba8Srgb, .mips = 5},
+        {.width = 7, .height = 13, .format = ImageFormat::Rgba16Float, .mips = renderer::FullMipChainLength(7, 13)},
+        {.width = 64, .height = 1, .format = ImageFormat::Rgba8Unorm, .mips = 7},
     };
     for (const Case& c : cases) {
         const std::string label = std::to_string(c.width) + "x" + std::to_string(c.height) + " format " +
@@ -323,12 +323,12 @@ bool TestBuiltinChecker()
         return Fail("the built-in checker has the wrong size, format or level count");
     }
     const auto texel = [&](std::uint32_t x, std::uint32_t y) {
-        const std::size_t i = (static_cast<std::size_t>(y) * checker->width + x) * 4;
+        const std::size_t i = ((static_cast<std::size_t>(y) * checker->width) + x) * 4;
         return std::array<int, 4>{
             static_cast<int>(checker->pixels[i]),
             static_cast<int>(checker->pixels[i + 1]),
             static_cast<int>(checker->pixels[i + 2]),
-            static_cast<int>(checker->pixels[i + 3])
+            static_cast<int>(checker->pixels[i + 3]),
         };
     };
     const std::array<int, 4> marker{220, 50, 50, 255};

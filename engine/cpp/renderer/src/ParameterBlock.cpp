@@ -13,7 +13,7 @@ namespace {
 
 std::unexpected<RenderError> Invalid(std::string detail)
 {
-    return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(detail)});
+    return std::unexpected(RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(detail)});
 }
 
 const char* TypeName(DescriptorType type) noexcept

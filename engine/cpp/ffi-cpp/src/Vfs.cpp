@@ -149,7 +149,7 @@ std::expected<Metadata, std::string> GetMetadata(Root root, std::string_view rel
     if (!ok) {
         return std::unexpected(LastError());
     }
-    return Metadata{len, isDir};
+    return Metadata{.len = len, .isDir = isDir};
 }
 
 std::expected<std::vector<std::string>, std::string> ListDir(Root root, std::string_view rel)

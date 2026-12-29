@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <algorithm>
 #include <cstdio>
 
 #include <QTemporaryDir>
@@ -36,12 +37,7 @@ void Check(bool ok, const char* what)
 
 bool Contains(const QStringList& list, const QString& part)
 {
-    for (const QString& entry : list) {
-        if (entry.contains(part)) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(list, [&](const auto& entry) { return entry.contains(part); });
 }
 
 /// Makes a file with this content (and its folders).

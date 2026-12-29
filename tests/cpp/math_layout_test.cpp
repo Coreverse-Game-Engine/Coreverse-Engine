@@ -11,11 +11,13 @@
 //   depth 0..1, rotation direction, quaternion order, ...).
 // The inputs below must stay in sync with generate() in cpp_golden.rs.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -107,9 +109,7 @@ void expectLayout(const std::string& type, std::size_t size, std::size_t align, 
         return;
     }
     std::vector<std::string> actual{std::to_string(size), std::to_string(align)};
-    for (const std::size_t o : offsets) {
-        actual.push_back(std::to_string(o));
-    }
+    std::ranges::transform(offsets, std::back_inserter(actual), [](const std::size_t o) { return std::to_string(o); });
     if (actual != it->second) {
         std::string got;
         for (const auto& s : actual) {
@@ -143,16 +143,18 @@ std::array<float, 3> arrayOf(Vec3 v)
 }
 
 // ---- inputs (mirrors generate() in cpp_golden.rs) ----
-const Vec3 kAxis{0.26726124f, 0.5345225f, 0.8017837f};
+const Vec3 kAxis{.x = 0.26726124F, .y = 0.5345225F, .z = 0.8017837F};
 
 Quat inputQ1()
 {
-    return Quat::fromAxisAngle(kAxis, 0.9f);
+    return Quat::fromAxisAngle(kAxis, 0.9F);
 }
 
 Mat4 inputSrt()
 {
-    return Mat4::fromScaleRotationTranslation({2.0f, 1.0f, 0.5f}, inputQ1(), {1.0f, -2.0f, 3.0f});
+    return Mat4::fromScaleRotationTranslation(
+        {.x = 2.0F, .y = 1.0F, .z = 0.5F}, inputQ1(), {.x = 1.0F, .y = -2.0F, .z = 3.0F}
+    );
 }
 
 class MathGolden : public testing::Test
@@ -187,10 +189,12 @@ TEST_F(MathGolden, Layout)
         "Mat4",
         sizeof(Mat4),
         alignof(Mat4),
-        {offsetof(Mat4, cols),
-         offsetof(Mat4, cols) + sizeof(Vec4),
-         offsetof(Mat4, cols) + 2 * sizeof(Vec4),
-         offsetof(Mat4, cols) + 3 * sizeof(Vec4)}
+        {
+            offsetof(Mat4, cols),
+            offsetof(Mat4, cols) + sizeof(Vec4),
+            offsetof(Mat4, cols) + (2 * sizeof(Vec4)),
+            offsetof(Mat4, cols) + (3 * sizeof(Vec4)),
+        }
     );
 }
 
@@ -199,23 +203,25 @@ TEST_F(MathGolden, Matrices)
     const Vec3 axis = kAxis;
     const Quat q1 = inputQ1();
     const Mat4 srt = inputSrt();
-    const Mat4 proj = Mat4::perspectiveRh(1.0471976f, 16.0f / 9.0f, 0.1f, 100.0f);
-    const Mat4 view = Mat4::lookAtRh({3.0f, 4.0f, 5.0f}, {0.5f, -0.25f, 1.0f}, {0.0f, 1.0f, 0.0f});
+    const Mat4 proj = Mat4::perspectiveRh(1.0471976F, 16.0F / 9.0F, 0.1F, 100.0F);
+    const Mat4 view = Mat4::lookAtRh(
+        {.x = 3.0F, .y = 4.0F, .z = 5.0F}, {.x = 0.5F, .y = -0.25F, .z = 1.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+    );
 
     expectFloats("mat4_perspective_rh", arrayOf(proj));
     expectFloats("mat4_look_at_rh", arrayOf(view));
-    expectFloats("mat4_rotation_x", arrayOf(Mat4::fromRotationX(0.7f)));
-    expectFloats("mat4_rotation_y", arrayOf(Mat4::fromRotationY(-1.1f)));
-    expectFloats("mat4_rotation_z", arrayOf(Mat4::fromRotationZ(2.3f)));
-    expectFloats("mat4_axis_angle", arrayOf(Mat4::fromAxisAngle(axis, 0.9f)));
-    expectFloats("mat4_translation", arrayOf(Mat4::fromTranslation({1.0f, -2.0f, 3.0f})));
-    expectFloats("mat4_scale", arrayOf(Mat4::fromScale({2.0f, 1.0f, 0.5f})));
+    expectFloats("mat4_rotation_x", arrayOf(Mat4::fromRotationX(0.7F)));
+    expectFloats("mat4_rotation_y", arrayOf(Mat4::fromRotationY(-1.1F)));
+    expectFloats("mat4_rotation_z", arrayOf(Mat4::fromRotationZ(2.3F)));
+    expectFloats("mat4_axis_angle", arrayOf(Mat4::fromAxisAngle(axis, 0.9F)));
+    expectFloats("mat4_translation", arrayOf(Mat4::fromTranslation({.x = 1.0F, .y = -2.0F, .z = 3.0F})));
+    expectFloats("mat4_scale", arrayOf(Mat4::fromScale({.x = 2.0F, .y = 1.0F, .z = 0.5F})));
     expectFloats("mat4_from_quat", arrayOf(Mat4::fromQuat(q1)));
     expectFloats("mat4_srt", arrayOf(srt));
     expectFloats("mat4_mvp", arrayOf(proj * view * srt));
     expectFloats("mat4_transpose_srt", arrayOf(transpose(srt)));
-    expectFloats("mat4_transform_point3", arrayOf(transformPoint3(srt, {1.0f, 1.0f, 1.0f})));
-    expectFloats("mat4_project_point3", arrayOf(projectPoint3(proj * view, {0.0f, 0.0f, 0.0f})));
+    expectFloats("mat4_transform_point3", arrayOf(transformPoint3(srt, {.x = 1.0F, .y = 1.0F, .z = 1.0F})));
+    expectFloats("mat4_project_point3", arrayOf(projectPoint3(proj * view, {.x = 0.0F, .y = 0.0F, .z = 0.0F})));
 }
 
 TEST_F(MathGolden, Inverse)
@@ -230,14 +236,14 @@ TEST_F(MathGolden, Inverse)
         // M * M^-1 must be the identity.
         const std::array<float, 16> id = arrayOf(srt * *inv);
         for (std::size_t i = 0; i < 16; ++i) {
-            const float want = (i % 5 == 0) ? 1.0f : 0.0f;
-            if (!(id[i] - want < 1e-4f && want - id[i] < 1e-4f)) {
+            const float want = (i % 5 == 0) ? 1.0F : 0.0F;
+            if (!(id[i] - want < 1e-4F && want - id[i] < 1e-4F)) {
                 fail("srt * inverse(srt) is not the identity at element " + std::to_string(i));
                 break;
             }
         }
     }
-    if (inverse(Mat4::fromScale({1.0f, 0.0f, 1.0f}))) {
+    if (inverse(Mat4::fromScale({.x = 1.0F, .y = 0.0F, .z = 1.0F}))) {
         fail("a singular matrix must not have an inverse");
     }
 }
@@ -245,18 +251,21 @@ TEST_F(MathGolden, Inverse)
 TEST_F(MathGolden, Quaternions)
 {
     const Quat q1 = inputQ1();
-    const Quat q2 = Quat::fromRotationY(-1.1f);
+    const Quat q2 = Quat::fromRotationY(-1.1F);
 
     expectFloats("quat_from_axis_angle", arrayOf(q1));
     expectFloats("quat_mul", arrayOf(q1 * q2));
-    expectFloats("quat_slerp", arrayOf(slerp(q1, q2, 0.3f)));
-    expectFloats("quat_normalize", arrayOf(normalize(Quat{1.0f, 2.0f, 3.0f, 4.0f})));
-    expectFloats("quat_rotate_vec3", arrayOf(rotate(q1, {1.0f, 2.0f, 3.0f})));
+    expectFloats("quat_slerp", arrayOf(slerp(q1, q2, 0.3F)));
+    expectFloats("quat_normalize", arrayOf(normalize(Quat{.x = 1.0F, .y = 2.0F, .z = 3.0F, .w = 4.0F})));
+    expectFloats("quat_rotate_vec3", arrayOf(rotate(q1, {.x = 1.0F, .y = 2.0F, .z = 3.0F})));
 }
 
 TEST_F(MathGolden, Vectors)
 {
-    expectFloats("vec3_cross", arrayOf(cross({1.0f, 2.0f, 3.0f}, {-2.0f, 0.5f, 4.0f})));
-    expectFloats("vec3_normalize", arrayOf(normalize(Vec3{3.0f, 4.0f, 12.0f})));
-    expectFloats("vec3_dot", std::array<float, 1>{dot(Vec3{1.0f, 2.0f, 3.0f}, Vec3{-2.0f, 0.5f, 4.0f})});
+    expectFloats("vec3_cross", arrayOf(cross({.x = 1.0F, .y = 2.0F, .z = 3.0F}, {.x = -2.0F, .y = 0.5F, .z = 4.0F})));
+    expectFloats("vec3_normalize", arrayOf(normalize(Vec3{.x = 3.0F, .y = 4.0F, .z = 12.0F})));
+    expectFloats(
+        "vec3_dot",
+        std::array<float, 1>{dot(Vec3{.x = 1.0F, .y = 2.0F, .z = 3.0F}, Vec3{.x = -2.0F, .y = 0.5F, .z = 4.0F})}
+    );
 }

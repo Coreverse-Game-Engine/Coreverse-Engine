@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_SUPPORT_CV_TEST_TEMPDIR_HPP
+#define COREVERSE_SUPPORT_CV_TEST_TEMPDIR_HPP
 
 #include <atomic>
 #include <chrono>
@@ -45,3 +46,5 @@ private:
 };
 
 } // namespace cv_test
+
+#endif // COREVERSE_SUPPORT_CV_TEST_TEMPDIR_HPP

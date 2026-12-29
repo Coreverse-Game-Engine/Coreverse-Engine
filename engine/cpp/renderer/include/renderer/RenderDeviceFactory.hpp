@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_RENDERDEVICEFACTORY_HPP
+#define COREVERSE_RENDERER_RENDERER_RENDERDEVICEFACTORY_HPP
 
 #include <expected>
 #include <memory>
@@ -21,3 +22,5 @@ namespace renderer {
 [[nodiscard]] std::expected<std::unique_ptr<RenderDevice>, RenderError> CreateRenderDevice(GraphicsAPI api);
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_RENDERDEVICEFACTORY_HPP

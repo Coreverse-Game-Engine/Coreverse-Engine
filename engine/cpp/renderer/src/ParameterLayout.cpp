@@ -8,10 +8,9 @@ namespace renderer {
 
 const DescriptorBindingDesc* ParameterLayoutDesc::Find(std::uint32_t binding) const noexcept
 {
-    for (const DescriptorBindingDesc& entry : bindings) {
-        if (entry.binding == binding) {
-            return &entry;
-        }
+    if (const auto it = std::ranges::find_if(bindings, [&](const auto& entry) { return entry.binding == binding; });
+        it != std::ranges::end(bindings)) {
+        return &*it;
     }
     return nullptr;
 }

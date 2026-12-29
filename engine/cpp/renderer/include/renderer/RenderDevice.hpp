@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_RENDERDEVICE_HPP
+#define COREVERSE_RENDERER_RENDERER_RENDERDEVICE_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -555,3 +556,5 @@ protected:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_RENDERDEVICE_HPP

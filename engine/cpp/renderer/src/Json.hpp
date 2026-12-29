@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_JSON_HPP
+#define COREVERSE_RENDERER_JSON_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -71,3 +72,5 @@ struct Member {
 [[nodiscard]] std::expected<Value, std::string> Parse(std::string_view text);
 
 } // namespace renderer::json
+
+#endif // COREVERSE_RENDERER_JSON_HPP

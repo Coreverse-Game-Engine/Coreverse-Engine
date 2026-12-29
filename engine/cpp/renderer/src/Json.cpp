@@ -1,5 +1,6 @@
 #include "Json.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -276,7 +277,7 @@ private:
     {
         count = 0;
         while (m_pos < m_text.size() && m_text[m_pos] >= '0' && m_text[m_pos] <= '9') {
-            accumulator = accumulator * 10.0 + static_cast<double>(m_text[m_pos] - '0');
+            accumulator = (accumulator * 10.0) + static_cast<double>(m_text[m_pos] - '0');
             ++m_pos;
             ++count;
         }
@@ -332,10 +333,9 @@ const Value* Value::Find(std::string_view key) const noexcept
     if (kind != Kind::Object) {
         return nullptr;
     }
-    for (const auto& member : object) {
-        if (member.name == key) {
-            return &member.value;
-        }
+    if (const auto it = std::ranges::find_if(object, [&](const auto& member) { return member.name == key; });
+        it != std::ranges::end(object)) {
+        return &it->value;
     }
     return nullptr;
 }

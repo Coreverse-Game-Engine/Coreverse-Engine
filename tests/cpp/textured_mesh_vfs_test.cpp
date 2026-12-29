@@ -14,6 +14,7 @@
 // Needs a display (the dummy window) and a GPU, like the other pass tests; CV_REQUIRE_VALIDATION=1 makes a
 // missing validation layer fail it.
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -70,12 +71,9 @@ renderer::TexturedMeshPassDesc VfsDesc(bool allowBindless)
 
 bool ReasonMentions(const renderer::TexturedMeshPass& pass, const char* text)
 {
-    for (const std::string& reason : pass.GetFallbackReasons()) {
-        if (reason.find(text) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(pass.GetFallbackReasons(), [&](const auto& reason) {
+        return reason.find(text) != std::string::npos;
+    });
 }
 
 bool BuildAndDraw(

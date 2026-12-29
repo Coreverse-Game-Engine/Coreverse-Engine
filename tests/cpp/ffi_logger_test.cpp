@@ -106,9 +106,9 @@ bool TestConsoleSink()
         const char* message;
     };
     const Case cases[] = {
-        {kSeverityInfo, "console sink info"},
-        {kSeverityWarning, "console sink warning"},
-        {kSeverityError, "console sink error"},
+        {.severity = kSeverityInfo, .message = "console sink info"},
+        {.severity = kSeverityWarning, .message = "console sink warning"},
+        {.severity = kSeverityError, .message = "console sink error"},
     };
 
     for (const Case& c : cases) {

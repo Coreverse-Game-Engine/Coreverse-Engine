@@ -15,6 +15,7 @@
 #include <QRegularExpressionValidator>
 #include <QStandardPaths>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <utility>
@@ -29,16 +30,18 @@ using cv_ffi::project::Platform;
 
 /// The platforms in the order the dialog lists them.
 struct PlatformEntry {
-    Platform platform;
-    const char* label;
+    Platform platform{};
+    const char* label{};
 };
-constexpr std::array<PlatformEntry, 5> kPlatforms{{
-    {Platform::Windows, "Windows"},
-    {Platform::Linux, "Linux"},
-    {Platform::MacOS, "macOS"},
-    {Platform::Android, "Android"},
-    {Platform::IOS, "iOS"},
-}};
+constexpr std::array<PlatformEntry, 5> kPlatforms{
+    {
+        {.platform = Platform::Windows, .label = "Windows"},
+        {.platform = Platform::Linux, .label = "Linux"},
+        {.platform = Platform::MacOS, .label = "macOS"},
+        {.platform = Platform::Android, .label = "Android"},
+        {.platform = Platform::IOS, .label = "iOS"},
+    },
+};
 
 /// Characters that cannot be in a folder name on some platform the editor runs on.
 const QString kIllegalNameCharacters = QStringLiteral("<>:\"/\\|?*");
@@ -212,10 +215,10 @@ QString NewProjectDialog::textProblem(bool* complete) const
         *complete = false;
         return {};
     }
-    for (const QChar character : name) {
-        if (kIllegalNameCharacters.contains(character) || character.unicode() < 0x20) {
-            return tr("The name cannot contain any of these characters: %1").arg(kIllegalNameCharacters);
-        }
+    if (std::ranges::any_of(name, [](const QChar character) {
+            return kIllegalNameCharacters.contains(character) || character.unicode() < 0x20;
+        })) {
+        return tr("The name cannot contain any of these characters: %1").arg(kIllegalNameCharacters);
     }
     if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')) || name == QLatin1String(".") ||
         name == QLatin1String("..")) {

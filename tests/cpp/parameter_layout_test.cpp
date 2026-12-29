@@ -398,8 +398,15 @@ void TestCompatibility()
 
     renderer::ParameterLayoutDesc a;
     a.bindings = {
-        DescriptorBindingDesc{0, DescriptorType::UniformBuffer, ShaderStages::Vertex | ShaderStages::Fragment, "a"},
-        DescriptorBindingDesc{1, DescriptorType::SampledImage, ShaderStages::Fragment, "b"},
+        DescriptorBindingDesc{
+            .binding = 0,
+            .type = DescriptorType::UniformBuffer,
+            .stages = ShaderStages::Vertex | ShaderStages::Fragment,
+            .name = "a"
+        },
+        DescriptorBindingDesc{
+            .binding = 1, .type = DescriptorType::SampledImage, .stages = ShaderStages::Fragment, .name = "b"
+        },
     };
     renderer::ParameterLayoutDesc renamedAndReordered;
     renamedAndReordered.bindings = {a.bindings[1], a.bindings[0]};

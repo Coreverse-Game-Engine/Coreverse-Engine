@@ -108,7 +108,7 @@ Error LastError()
 /// A failure that happened on this side of the boundary (before or after the call), not in Rust.
 std::unexpected<Error> Failure(ErrorKind kind, std::string message)
 {
-    return std::unexpected(Error{kind, std::string{}, std::move(message)});
+    return std::unexpected(Error{.kind = kind, .code = std::string{}, .message = std::move(message)});
 }
 
 /// A call that returned `false` means "failed" if the error slot says so and "no" otherwise (the question the
@@ -128,9 +128,9 @@ std::optional<Error> FindNul(std::initializer_list<NamedText> texts)
     for (const auto& [argument, value] : texts) {
         if (value.find('\0') != std::string_view::npos) {
             return Error{
-                ErrorKind::InvalidArgument,
-                std::string{},
-                std::string(argument) + " contains a NUL character, which a C string cannot hold",
+                .kind = ErrorKind::InvalidArgument,
+                .code = std::string{},
+                .message = std::string(argument) + " contains a NUL character, which a C string cannot hold",
             };
         }
     }

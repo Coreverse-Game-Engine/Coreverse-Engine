@@ -23,15 +23,15 @@
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -81,7 +81,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -95,6 +95,7 @@ struct DummyWindow {
     }
 
     /// Keeps the window responsive while the loop runs.
+    // cppcheck-suppress functionStatic
     void Pump() const
     {
         MSG msg;
@@ -113,7 +114,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -183,7 +184,7 @@ constexpr std::uint32_t kInitialHeight = 240;
 /// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
-    #if defined(_WIN32)
+    #ifdef _WIN32
     // std::getenv is flagged as unsafe by MSVC (C4996).
     char* value = nullptr;
     std::size_t length = 0;
@@ -227,7 +228,7 @@ bool RecordClear(renderer::Frame& frame, unsigned frameNumber)
     }
 
     const float phase = static_cast<float>(frameNumber % 60U) / 60.0F;
-    const renderer::ClearColor color{phase, 0.45F, 1.0F - phase, 1.0F};
+    const renderer::ClearColor color{.r = phase, .g = 0.45F, .b = 1.0F - phase, .a = 1.0F};
     if (auto result = frame.commandBuffer.ClearColor(frame.imageHandle, color); !result) {
         return Fail("CommandBuffer::ClearColor failed", result.error());
     }
@@ -243,7 +244,7 @@ bool RecordClear(renderer::Frame& frame, unsigned frameNumber)
 /// frames), and checking what FrameSync promises about every frame.
 bool RunLoop(
     const DummyWindow& window,
-    renderer::Surface& surface,
+    const renderer::Surface& surface,
     renderer::Swapchain& swapchain,
     renderer::FrameSync& sync,
     unsigned readyFramesWanted,
@@ -439,7 +440,11 @@ bool RunTest(const DummyWindow& window, renderer::RenderDevice& device)
     };
     // 6 frames in flight is more than the swapchain has images on typical
     // drivers, which exercises the "image still in use by another slot" path.
-    constexpr Phase phases[] = {{1, 400, 300}, {2, 320, 240}, {6, 480, 360}};
+    constexpr Phase phases[] = {
+        {.framesInFlight = 1, .resizeWidth = 400, .resizeHeight = 300},
+        {.framesInFlight = 2, .resizeWidth = 320, .resizeHeight = 240},
+        {.framesInFlight = 6, .resizeWidth = 480, .resizeHeight = 360}
+    };
 
     std::uint32_t currentWidth = kInitialWidth;
     std::uint32_t currentHeight = kInitialHeight;

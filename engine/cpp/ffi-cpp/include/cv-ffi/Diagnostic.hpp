@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_DIAGNOSTIC_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_DIAGNOSTIC_HPP
 
 #include <cstdint>
 #include <expected>
@@ -81,7 +82,7 @@ public:
     /// destructor run again is a no-op, never a double-free, because
     /// ownership of the underlying pointer transferred into this call
     /// before the FFI call happened.
-    void Emit(Logger& logger) &&;
+    void Emit(const Logger& logger) &&;
 
 private:
     explicit DiagnosticBuilder(::DiagnosticBuilder* handle) noexcept : m_handle(handle) {}
@@ -100,3 +101,5 @@ private:
 RegisterProducer(std::string_view code, std::string_view displayName, std::string_view organization);
 
 } // namespace cv_ffi
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_DIAGNOSTIC_HPP

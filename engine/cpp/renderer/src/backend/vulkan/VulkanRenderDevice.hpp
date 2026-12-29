@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_BACKEND_VULKAN_VULKANRENDERDEVICE_HPP
+#define COREVERSE_RENDERER_BACKEND_VULKAN_VULKANRENDERDEVICE_HPP
 
 #include <atomic>
 #include <cstddef>
@@ -323,7 +324,7 @@ private:
     /// VkPhysicalDeviceFeatures::samplerAnisotropy was available and enabled, and the device's
     /// maximum anisotropy; CreateSampler() clamps SamplerDesc::maxAnisotropy to them.
     bool m_samplerAnisotropy = false;
-    float m_maxSamplerAnisotropy = 1.0f;
+    float m_maxSamplerAnisotropy = 1.0F;
 
     /// Uniform buffer limits (minUniformBufferOffsetAlignment, maxUniformBufferRange) and
     /// maxBoundDescriptorSets: what UniformRing aligns to and what pipeline/binding checks enforce.
@@ -335,7 +336,7 @@ private:
     BindlessCapabilities m_bindless{};
 
     /// Pools of the long-lived ParameterBlocks (CreateParameterBlock()); destroyed in Shutdown().
-    DescriptorPoolSet m_descriptorPools{{}, 0, true};
+    DescriptorPoolSet m_descriptorPools{.pools = {}, .next = 0, .freeable = true};
 
     // Upload path (see BeginUploadCommands()); all null/0 until the first UploadBuffer()/CopyBuffer().
     VkCommandBuffer m_uploadCommandBuffer = VK_NULL_HANDLE; ///< From m_commandPool; freed with the pool.
@@ -359,3 +360,5 @@ private:
 };
 
 } // namespace renderer::backend::vulkan
+
+#endif // COREVERSE_RENDERER_BACKEND_VULKAN_VULKANRENDERDEVICE_HPP

@@ -14,7 +14,7 @@ namespace {
 
 std::unexpected<RenderError> Error(RenderErrorCode code, std::string detail)
 {
-    return std::unexpected(RenderError{code, "BindlessTable: " + std::move(detail)});
+    return std::unexpected(RenderError{.code = code, .detail = "BindlessTable: " + std::move(detail)});
 }
 
 /// The next generation after `generation`: never 0, which marks "no registration".
@@ -54,7 +54,7 @@ bool BindlessTable::SlotPool::IsAlive(std::uint32_t index, std::uint32_t gen) co
 void BindlessTable::SlotPool::Retire(std::uint32_t index, std::uint64_t reusableAtFrame)
 {
     generation[index] = NextGeneration(generation[index]);
-    retired.push_back(Retired{index, reusableAtFrame});
+    retired.push_back(Retired{.index = index, .reusableAtFrame = reusableAtFrame});
     --live;
 }
 
@@ -164,7 +164,7 @@ std::expected<TextureHandle, RenderError> BindlessTable::RegisterTexture(const I
         m_textures.freeList.push_back(index); // nothing was written; the slot is free again
         return std::unexpected(std::move(written.error()));
     }
-    return TextureHandle{index, m_textures.generation[index]};
+    return TextureHandle{.index = index, .generation = m_textures.generation[index]};
 }
 
 std::expected<SamplerHandle, RenderError> BindlessTable::RegisterSampler(const Sampler& sampler) noexcept
@@ -187,7 +187,7 @@ std::expected<SamplerHandle, RenderError> BindlessTable::RegisterSampler(const S
         m_samplers.freeList.push_back(index);
         return std::unexpected(std::move(written.error()));
     }
-    return SamplerHandle{index, m_samplers.generation[index]};
+    return SamplerHandle{.index = index, .generation = m_samplers.generation[index]};
 }
 
 std::expected<void, RenderError> BindlessTable::Unregister(TextureHandle handle) noexcept

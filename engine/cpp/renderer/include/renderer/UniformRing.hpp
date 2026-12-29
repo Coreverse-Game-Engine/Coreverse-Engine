@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP
+#define COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -114,3 +115,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP

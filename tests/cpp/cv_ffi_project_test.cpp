@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <optional>
 #include <source_location>
 #include <string>
@@ -154,9 +155,9 @@ struct Recorder {
     [[nodiscard]] std::vector<EventKind> Kinds() const
     {
         std::vector<EventKind> kinds;
-        for (const project::Event& event : events) {
-            kinds.push_back(event.kind);
-        }
+        std::ranges::transform(events, std::back_inserter(kinds), [](const project::Event& event) {
+            return event.kind;
+        });
         return kinds;
     }
 };

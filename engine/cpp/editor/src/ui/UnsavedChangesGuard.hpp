@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP
+#define COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP
 
 #include <QMap>
 #include <QObject>
@@ -64,3 +65,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP

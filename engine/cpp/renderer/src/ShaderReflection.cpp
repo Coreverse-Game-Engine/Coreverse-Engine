@@ -12,7 +12,7 @@ namespace {
 std::unexpected<RenderError> Error(std::string detail)
 {
     return std::unexpected(
-        RenderError{RenderErrorCode::InitializationFailed, "shader reflection: " + std::move(detail)}
+        RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "shader reflection: " + std::move(detail)}
     );
 }
 
@@ -114,7 +114,9 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
     }
     if (block.hasUniformData) {
         block.layout.bindings.push_back(
-            DescriptorBindingDesc{block.uniformBinding, DescriptorType::UniformBuffer, {}, block.name}
+            DescriptorBindingDesc{
+                .binding = block.uniformBinding, .type = DescriptorType::UniformBuffer, .stages = {}, .name = block.name
+            }
         );
         // DescriptorBindingDesc's default stages are what we want; keep the explicit initializer readable.
         block.layout.bindings.back().stages = ShaderStages::Vertex | ShaderStages::Fragment;
@@ -194,30 +196,27 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
 
 const StructField* StructLayout::FindField(std::string_view fieldName) const noexcept
 {
-    for (const StructField& field : fields) {
-        if (field.name == fieldName) {
-            return &field;
-        }
+    if (const auto it = std::ranges::find_if(fields, [&](const auto& field) { return field.name == fieldName; });
+        it != std::ranges::end(fields)) {
+        return &*it;
     }
     return nullptr;
 }
 
 const ParameterBlockReflection* ShaderReflection::FindBlock(std::string_view blockName) const noexcept
 {
-    for (const ParameterBlockReflection& block : blocks) {
-        if (block.name == blockName) {
-            return &block;
-        }
+    if (const auto it = std::ranges::find_if(blocks, [&](const auto& block) { return block.name == blockName; });
+        it != std::ranges::end(blocks)) {
+        return &*it;
     }
     return nullptr;
 }
 
 const ParameterBlockReflection* ShaderReflection::FindBlockBySet(std::uint32_t set) const noexcept
 {
-    for (const ParameterBlockReflection& block : blocks) {
-        if (block.set == set) {
-            return &block;
-        }
+    if (const auto it = std::ranges::find_if(blocks, [&](const auto& block) { return block.set == set; });
+        it != std::ranges::end(blocks)) {
+        return &*it;
     }
     return nullptr;
 }

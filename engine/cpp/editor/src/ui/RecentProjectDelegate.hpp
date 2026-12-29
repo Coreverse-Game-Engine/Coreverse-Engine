@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_RECENTPROJECTDELEGATE_HPP
+#define COREVERSE_EDITOR_UI_RECENTPROJECTDELEGATE_HPP
 
 #include <QStyledItemDelegate>
 
@@ -19,3 +20,5 @@ public:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_RECENTPROJECTDELEGATE_HPP

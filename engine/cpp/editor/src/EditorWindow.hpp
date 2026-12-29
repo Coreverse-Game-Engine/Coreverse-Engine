@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_EDITORWINDOW_HPP
+#define COREVERSE_EDITOR_EDITORWINDOW_HPP
 
 #include <QMainWindow>
 #include <QString>
@@ -136,3 +137,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_EDITORWINDOW_HPP

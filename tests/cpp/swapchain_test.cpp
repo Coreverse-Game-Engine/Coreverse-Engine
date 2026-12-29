@@ -21,15 +21,15 @@
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -74,7 +74,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -99,7 +99,7 @@ struct DummyWindow {
     static constexpr std::uint32_t height = 240;
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;

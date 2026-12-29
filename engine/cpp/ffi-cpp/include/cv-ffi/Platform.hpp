@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP
 
 #include <cstdint>
 #include <expected>
@@ -114,3 +115,5 @@ struct SystemInfo {
 [[nodiscard]] std::expected<std::string, std::string> StandardDir(DirKind kind, std::string_view app);
 
 } // namespace cv_ffi::platform
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP

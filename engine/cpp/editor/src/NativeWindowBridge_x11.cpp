@@ -61,6 +61,7 @@ std::expected<std::unique_ptr<NativeWindowBridge>, QString> NativeWindowBridge::
     return bridge;
 }
 
+// cppcheck-suppress functionStatic
 void NativeWindowBridge::pixelSizeChanged(const QSize& /*pixelSize*/, qreal /*devicePixelRatio*/) noexcept
 {
     // The Xlib surface reads the window's geometry from the server itself.

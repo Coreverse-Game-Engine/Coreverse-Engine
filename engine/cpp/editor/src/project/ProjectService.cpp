@@ -82,9 +82,9 @@ proj::Result<void> ProjectService::initialize(const RecentsSetup& recents)
             if (recents.file.isEmpty()) {
                 return std::unexpected(
                     proj::Error{
-                        proj::ErrorKind::InvalidArgument,
-                        std::string{},
-                        "the file for the list of recent projects is empty"
+                        .kind = proj::ErrorKind::InvalidArgument,
+                        .code = std::string{},
+                        .message = "the file for the list of recent projects is empty",
                     }
                 );
             }

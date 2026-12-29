@@ -148,7 +148,7 @@ QList<ProjectShell::RecentEntry> ProjectShell::recentEntries() const
         if (entry.id == m_projectId) {
             continue; // the project this editor is for: nothing to switch to
         }
-        entries.push_back({entry.id, entry.name, entry.path, entry.exists});
+        entries.push_back({.id = entry.id, .name = entry.name, .path = entry.path, .exists = entry.exists});
     }
     return entries;
 }
@@ -249,9 +249,9 @@ void ProjectShell::openProjectSettings()
     m_settingsDialog = dialog;
     const QPointer<ProjectSettingsDialog> weak = dialog;
     const int sourceId = m_guard.addSource({
-        tr("Project Settings"),
-        [weak] { return weak != nullptr && weak->isDirty(); },
-        [weak] { return weak == nullptr || weak->save(); },
+        .name = tr("Project Settings"),
+        .isDirty = [weak] { return weak != nullptr && weak->isDirty(); },
+        .save = [weak] { return weak == nullptr || weak->save(); },
     });
     connect(dialog, &QObject::destroyed, this, [this, sourceId] { m_guard.removeSource(sourceId); });
     connect(dialog, &QDialog::finished, dialog, &QObject::deleteLater);

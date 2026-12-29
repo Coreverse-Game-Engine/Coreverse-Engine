@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_PROJECTSETTINGSDIALOG_HPP
+#define COREVERSE_EDITOR_UI_PROJECTSETTINGSDIALOG_HPP
 
 #include <QDialog>
 #include <QHash>
@@ -235,3 +236,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_PROJECTSETTINGSDIALOG_HPP

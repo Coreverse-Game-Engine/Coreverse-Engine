@@ -37,7 +37,7 @@ using renderer::TextureData;
 
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -96,7 +96,7 @@ MakeTexture(std::uint32_t width, std::uint32_t height, ImageFormat format, std::
     texture.mipLevels = mips;
     texture.pixels.resize(static_cast<std::size_t>(renderer::TexturePixelBytes(width, height, format, mips)));
     for (std::size_t i = 0; i < texture.pixels.size(); ++i) {
-        texture.pixels[i] = static_cast<std::byte>((i * 37U + seed * 11U + 5U) & 0xFFU);
+        texture.pixels[i] = static_cast<std::byte>(((i * 37U) + (seed * 11U) + 5U) & 0xFFU);
     }
     return texture;
 }
@@ -184,12 +184,13 @@ bool TestFiles(renderer::RenderDevice& device)
 
     // Every format, one level.
     unsigned seed = 1;
-    for (const ImageFormat format :
-         {ImageFormat::R8Unorm,
-          ImageFormat::Rg8Unorm,
-          ImageFormat::Rgba8Unorm,
-          ImageFormat::Rgba8Srgb,
-          ImageFormat::Rgba16Float}) {
+    for (const ImageFormat format : {
+             ImageFormat::R8Unorm,
+             ImageFormat::Rg8Unorm,
+             ImageFormat::Rgba8Unorm,
+             ImageFormat::Rgba8Srgb,
+             ImageFormat::Rgba16Float,
+         }) {
         const std::string name = "fmt" + std::to_string(static_cast<int>(format));
         const TextureData texture = MakeTexture(5, 3, format, 1, seed++);
         if (!memory.AddTexture(name, texture)) {
@@ -279,10 +280,11 @@ bool TestFallbacks(renderer::RenderDevice& device)
         const std::vector<std::byte>* bytes;
         const char* inReason;
     };
-    for (const Bad& bad :
-         {Bad{"wrong magic", &wrongMagic, "magic"},
-          Bad{"truncated", &truncated, "truncated"},
-          Bad{"tiny", &tiny, "too small"}}) {
+    for (const Bad& bad : {
+             Bad{.what = "wrong magic", .bytes = &wrongMagic, .inReason = "magic"},
+             Bad{.what = "truncated", .bytes = &truncated, .inReason = "truncated"},
+             Bad{.what = "tiny", .bytes = &tiny, .inReason = "too small"},
+         }) {
         memory.files[path] = *bad.bytes;
         auto loaded = loader.Load(renderer::kCheckerTextureName);
         if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin ||
@@ -303,6 +305,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     }
 
     // Names.
+    // cppcheck-suppress useStlAlgorithm
     for (const char* name : {"", "/abs", "trailing/", "a//b", "../up", "a/../b", "a\\b", "c:x", "./x"}) {
         if (loader.Load(name)) {
             return Fail(std::string("the invalid name '") + name + "' was accepted");
@@ -311,6 +314,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // Names never reach the reader unvalidated.
     memory.asked.clear();
     (void)loader.Load("../secret");
+    // cppcheck-suppress knownConditionTrueFalse
     if (!memory.asked.empty()) {
         return Fail("the reader was asked for a path built from an invalid name");
     }

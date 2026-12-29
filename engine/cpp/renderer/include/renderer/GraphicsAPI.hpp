@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_GRAPHICSAPI_HPP
+#define COREVERSE_RENDERER_RENDERER_GRAPHICSAPI_HPP
 
 namespace renderer {
 
@@ -15,3 +16,5 @@ enum class GraphicsAPI {
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_GRAPHICSAPI_HPP

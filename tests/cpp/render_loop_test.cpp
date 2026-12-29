@@ -17,15 +17,15 @@
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -78,7 +78,7 @@ struct DummyWindow {
     static constexpr std::uint32_t height = 240;
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -211,7 +211,7 @@ int RunScenario()
 
         // Coreverse's own accent color — an arbitrary but recognizable
         // solid fill, standing in for "the window showed something".
-        constexpr renderer::ClearColor color{0.10f, 0.45f, 0.85f, 1.0f};
+        constexpr renderer::ClearColor color{.r = 0.10F, .g = 0.45F, .b = 0.85F, .a = 1.0F};
         if (auto result = commandBuffer.ClearColor(imageHandle, color); !result) {
             std::fprintf(stderr, "CommandBuffer::ClearColor failed: %s\n", result.error().detail.c_str());
             device->Shutdown();

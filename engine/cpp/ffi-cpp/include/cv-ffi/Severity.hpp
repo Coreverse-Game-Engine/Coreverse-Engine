@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_SEVERITY_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_SEVERITY_HPP
 
 #include <cstdint>
 
@@ -21,3 +22,5 @@ enum class Severity : std::uint8_t {
 };
 
 } // namespace cv_ffi
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_SEVERITY_HPP

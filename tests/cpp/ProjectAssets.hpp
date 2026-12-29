@@ -3,7 +3,8 @@
 // them, and `Assets/textures/` with a `.cvtex` texture. Test code only; used by textured_mesh_vfs_test and by
 // m7_project_tool (which prepares the project the editor/runtime smoke tests open with `--project`).
 
-#pragma once
+#ifndef COREVERSE_PROJECTASSETS_HPP
+#define COREVERSE_PROJECTASSETS_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -73,8 +74,8 @@ inline renderer::TextureData MakeQuadrantTexture(const std::uint8_t (&colors)[4]
     texture.pixels.resize(64U * 64U * 4U);
     for (std::uint32_t y = 0; y < 64; ++y) {
         for (std::uint32_t x = 0; x < 64; ++x) {
-            const auto* c = colors[(y / 32U) * 2U + (x / 32U)];
-            const std::size_t i = (static_cast<std::size_t>(y) * 64U + x) * 4U;
+            const auto* c = colors[((y / 32U) * 2U) + (x / 32U)];
+            const std::size_t i = ((static_cast<std::size_t>(y) * 64U) + x) * 4U;
             texture.pixels[i + 0] = static_cast<std::byte>(c[0]);
             texture.pixels[i + 1] = static_cast<std::byte>(c[1]);
             texture.pixels[i + 2] = static_cast<std::byte>(c[2]);
@@ -85,3 +86,5 @@ inline renderer::TextureData MakeQuadrantTexture(const std::uint8_t (&colors)[4]
 }
 
 } // namespace cv_test
+
+#endif // COREVERSE_PROJECTASSETS_HPP

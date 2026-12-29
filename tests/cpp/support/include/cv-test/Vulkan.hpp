@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_SUPPORT_CV_TEST_VULKAN_HPP
+#define COREVERSE_SUPPORT_CV_TEST_VULKAN_HPP
 
 // Fixtures of the renderer tests. The binary has to link renderer::renderer.
 
@@ -18,7 +19,7 @@ namespace cv_test {
 /// True if the environment variable is set to something other than "" or "0".
 inline bool EnvFlag(const char* name)
 {
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
     #pragma warning(suppress : 4996) // getenv: read once, before any other thread of the test exists
 #endif
     const char* value = std::getenv(name);
@@ -81,3 +82,5 @@ private:
 };
 
 } // namespace cv_test
+
+#endif // COREVERSE_SUPPORT_CV_TEST_VULKAN_HPP

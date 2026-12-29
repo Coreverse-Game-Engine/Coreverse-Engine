@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_SHADERLOADER_HPP
+#define COREVERSE_RENDERER_RENDERER_SHADERLOADER_HPP
 
 #include <cstddef>
 #include <expected>
@@ -85,3 +86,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_SHADERLOADER_HPP

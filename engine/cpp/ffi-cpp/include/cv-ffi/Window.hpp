@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP
 
 #include <chrono>
 #include <cstdint>
@@ -435,3 +436,5 @@ struct RunConfig {
 [[nodiscard]] std::expected<int, std::string> Run(App& app, const RunConfig& config = {});
 
 } // namespace cv_ffi::window
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP

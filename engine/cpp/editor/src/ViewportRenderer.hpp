@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_VIEWPORTRENDERER_HPP
+#define COREVERSE_EDITOR_VIEWPORTRENDERER_HPP
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -273,3 +274,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_VIEWPORTRENDERER_HPP

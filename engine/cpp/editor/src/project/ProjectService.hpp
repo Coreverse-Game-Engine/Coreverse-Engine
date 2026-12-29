@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP
+#define COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP
 
 #include <QObject>
 #include <QString>
@@ -180,3 +181,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP

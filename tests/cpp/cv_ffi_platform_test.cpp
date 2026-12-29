@@ -35,9 +35,9 @@ std::string ToLower(std::string text)
 
 constexpr platform::Platform ExpectedPlatform()
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     return platform::Platform::Windows;
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     return platform::Platform::MacOS;
 #elif defined(__linux__)
     return platform::Platform::Linux;

@@ -109,7 +109,8 @@ void TestTrackingResource()
         std::pmr::vector<int> values(&resource);
         values.reserve(1000);
         Check(
-            memory::TagStats(tag).currentBytes >= before + 1000 * sizeof(int), "a pmr container's memory is registered"
+            memory::TagStats(tag).currentBytes >= before + (1000 * sizeof(int)),
+            "a pmr container's memory is registered"
         );
     }
     Check(memory::TagStats(tag).currentBytes == before, "freeing the container releases it");

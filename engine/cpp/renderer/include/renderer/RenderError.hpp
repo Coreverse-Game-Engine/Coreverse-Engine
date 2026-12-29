@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_RENDERERROR_HPP
+#define COREVERSE_RENDERER_RENDERER_RENDERERROR_HPP
 
 #include <string>
 
@@ -30,8 +31,10 @@ enum class RenderErrorCode {
 /// VkResult) for logging; callers that only need to branch on failure
 /// kind should switch on `code` and treat `detail` as opaque.
 struct RenderError {
-    RenderErrorCode code;
+    RenderErrorCode code = RenderErrorCode::Unknown;
     std::string detail;
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_RENDERERROR_HPP

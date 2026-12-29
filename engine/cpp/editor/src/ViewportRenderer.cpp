@@ -81,7 +81,10 @@ renderer::ClearColor ClearColorAt(qint64 elapsedMs)
     const float hue = std::fmod(seconds / kColorCycleSeconds, 1.0F);
     const QColor color = QColor::fromHsvF(hue, 0.55F, 0.55F);
     return renderer::ClearColor{
-        static_cast<float>(color.redF()), static_cast<float>(color.greenF()), static_cast<float>(color.blueF()), 1.0F
+        .r = static_cast<float>(color.redF()),
+        .g = static_cast<float>(color.greenF()),
+        .b = static_cast<float>(color.blueF()),
+        .a = 1.0F,
     };
 }
 
@@ -450,7 +453,9 @@ std::expected<void, renderer::RenderError> ViewportRenderer::recordFrame(rendere
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const m::Mat4 model = m::Mat4::fromRotationY(seconds * kCubeSpinRadiansPerSecond) *
                           m::Mat4::fromRotationX(seconds * kCubeSpinRadiansPerSecond * 0.66F);
-    const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+    const m::Mat4 view = m::Mat4::lookAtRh(
+        {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+    );
     const m::Mat4 proj = m::Mat4::perspectiveRh(kFovYRadians, aspect, 0.1F, 100.0F);
     const m::Mat4 viewProjection = proj * view;
 

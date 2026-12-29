@@ -30,9 +30,9 @@ QPaintEngine* ViewportWidget::paintEngine() const
     return nullptr;
 }
 
-bool ViewportWidget::event(QEvent* event)
+bool ViewportWidget::event(QEvent* qtEvent)
 {
-    const bool handled = QWidget::event(event);
+    const bool handled = QWidget::event(qtEvent);
     const qreal ratio = devicePixelRatioF();
     if (!qFuzzyCompare(ratio, m_lastDevicePixelRatio)) {
         const bool first = m_lastDevicePixelRatio == 0.0;
@@ -44,21 +44,21 @@ bool ViewportWidget::event(QEvent* event)
     return handled;
 }
 
-void ViewportWidget::resizeEvent(QResizeEvent* event)
+void ViewportWidget::resizeEvent(QResizeEvent* qtEvent)
 {
-    QWidget::resizeEvent(event);
+    QWidget::resizeEvent(qtEvent);
     emit pixelSizeChanged(pixelSize());
 }
 
-void ViewportWidget::showEvent(QShowEvent* event)
+void ViewportWidget::showEvent(QShowEvent* qtEvent)
 {
-    QWidget::showEvent(event);
+    QWidget::showEvent(qtEvent);
     emit visibleChanged(true);
 }
 
-void ViewportWidget::hideEvent(QHideEvent* event)
+void ViewportWidget::hideEvent(QHideEvent* qtEvent)
 {
-    QWidget::hideEvent(event);
+    QWidget::hideEvent(qtEvent);
     emit visibleChanged(false);
 }
 

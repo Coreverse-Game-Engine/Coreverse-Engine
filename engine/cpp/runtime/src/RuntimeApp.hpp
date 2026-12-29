@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RUNTIME_RUNTIMEAPP_HPP
+#define COREVERSE_RUNTIME_RUNTIMEAPP_HPP
 
 #include <cstdint>
 #include <memory>
@@ -78,3 +79,5 @@ private:
 [[nodiscard]] std::string Describe(const cv_ffi::window::Event& event);
 
 } // namespace runtime
+
+#endif // COREVERSE_RUNTIME_RUNTIMEAPP_HPP

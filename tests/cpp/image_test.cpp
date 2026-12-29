@@ -51,7 +51,7 @@ using renderer::ImageUsage;
 /// flagged as unsafe by MSVC (C4996), hence the _dupenv_s.
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -81,12 +81,12 @@ bool Fail(const std::string& what, const renderer::RenderError& error)
 std::vector<std::byte> Pattern(std::size_t size, std::uint32_t seed)
 {
     std::vector<std::byte> bytes(size);
-    std::uint32_t state = seed * 2654435761u + 12345u;
+    std::uint32_t state = (seed * 2654435761U) + 12345U;
     for (std::byte& b : bytes) {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        b = static_cast<std::byte>(state & 0xFFu);
+        b = static_cast<std::byte>(state & 0xFFU);
     }
     return bytes;
 }
@@ -165,14 +165,14 @@ constexpr ImageFormat kAllFormats[] = {
     ImageFormat::Rg8Unorm,
     ImageFormat::Rgba8Unorm,
     ImageFormat::Rgba8Srgb,
-    ImageFormat::Rgba16Float
+    ImageFormat::Rgba16Float,
 };
 
 bool TestFormatRoundTrips(renderer::RenderDevice& device)
 {
     for (const ImageFormat format : kAllFormats) {
         // Odd sizes on purpose: rows of 37 and 23 pixels are not multiples of anything.
-        for (const auto& [w, h] : {std::pair{37u, 23u}, std::pair{1u, 1u}, std::pair{64u, 1u}, std::pair{1u, 64u}}) {
+        for (const auto& [w, h] : {std::pair{37U, 23U}, std::pair{1U, 1U}, std::pair{64U, 1U}, std::pair{1U, 64U}}) {
             auto image = MakeImage(device, w, h, 1, format, kTexture);
             if (!image) {
                 return Fail(std::string("CreateImage ") + Name(format), image.error());
@@ -181,7 +181,7 @@ bool TestFormatRoundTrips(renderer::RenderDevice& device)
                 image->GetFormat() != format) {
                 return Fail("Image getters do not match the description");
             }
-            const auto data = Pattern(image->GetMipSizeBytes(0), 1 + static_cast<std::uint32_t>(format) * 7 + w + h);
+            const auto data = Pattern(image->GetMipSizeBytes(0), 1 + (static_cast<std::uint32_t>(format) * 7) + w + h);
             if (data.size() != static_cast<std::size_t>(w) * h * renderer::BytesPerPixel(format)) {
                 return Fail("GetMipSizeBytes is not width*height*bytes-per-pixel");
             }
@@ -254,8 +254,8 @@ bool TestLevelsAreIndependent(renderer::RenderDevice& device)
 std::vector<std::byte>
 BoxDownsample(const std::vector<std::byte>& src, std::uint32_t w, std::uint32_t h, std::uint32_t channels)
 {
-    const std::uint32_t dw = std::max(w / 2, 1u);
-    const std::uint32_t dh = std::max(h / 2, 1u);
+    const std::uint32_t dw = std::max(w / 2, 1U);
+    const std::uint32_t dh = std::max(h / 2, 1U);
     std::vector<std::byte> dst(static_cast<std::size_t>(dw) * dh * channels);
     for (std::uint32_t y = 0; y < dh; ++y) {
         for (std::uint32_t x = 0; x < dw; ++x) {
@@ -263,12 +263,12 @@ BoxDownsample(const std::vector<std::byte>& src, std::uint32_t w, std::uint32_t 
                 unsigned sum = 0;
                 for (std::uint32_t dy = 0; dy < 2; ++dy) {
                     for (std::uint32_t dx = 0; dx < 2; ++dx) {
-                        const std::uint32_t sx = std::min(x * 2 + dx, w - 1);
-                        const std::uint32_t sy = std::min(y * 2 + dy, h - 1);
-                        sum += static_cast<unsigned>(src[(static_cast<std::size_t>(sy) * w + sx) * channels + c]);
+                        const std::uint32_t sx = std::min((x * 2) + dx, w - 1);
+                        const std::uint32_t sy = std::min((y * 2) + dy, h - 1);
+                        sum += static_cast<unsigned>(src[(((static_cast<std::size_t>(sy) * w) + sx) * channels) + c]);
                     }
                 }
-                dst[(static_cast<std::size_t>(y) * dw + x) * channels + c] = static_cast<std::byte>((sum + 2) / 4);
+                dst[(((static_cast<std::size_t>(y) * dw) + x) * channels) + c] = static_cast<std::byte>((sum + 2) / 4);
             }
         }
     }
@@ -299,8 +299,8 @@ bool TestGenerateMips(renderer::RenderDevice& device)
         std::vector<std::byte> previous = expected; // level 0 as uploaded
         for (std::uint32_t level = 1; level < image->GetMipLevels(); ++level) {
             expected = BoxDownsample(previous, w, h, channels);
-            w = std::max(w / 2, 1u);
-            h = std::max(h / 2, 1u);
+            w = std::max(w / 2, 1U);
+            h = std::max(h / 2, 1U);
             std::vector<std::byte> back;
             if (!ReadBackLevel(device, *image, level, back)) {
                 return false;
@@ -344,7 +344,7 @@ bool TestGenerateMips(renderer::RenderDevice& device)
             }
         } else {
             for (std::size_t i = 0; i < flat.size(); ++i) {
-                flat[i] = static_cast<std::byte>(0x30 + (i % renderer::BytesPerPixel(format)) * 0x30);
+                flat[i] = static_cast<std::byte>(0x30 + ((i % renderer::BytesPerPixel(format)) * 0x30));
             }
         }
         if (!device.UploadImage(*image, flat.data(), flat.size()) || !device.GenerateMips(*image)) {
@@ -426,7 +426,7 @@ bool TestSamplers(renderer::RenderDevice& device)
         }
     }
     // Anisotropy beyond what the device supports is clamped, not rejected; so is 'off' and nonsense-high.
-    for (const float anisotropy : {0.0f, 1.0f, 2.0f, 16.0f, 1000.0f}) {
+    for (const float anisotropy : {0.0F, 1.0F, 2.0F, 16.0F, 1000.0F}) {
         SamplerDesc desc{};
         desc.maxAnisotropy = anisotropy;
         if (!device.CreateSampler(desc)) {
@@ -434,20 +434,20 @@ bool TestSamplers(renderer::RenderDevice& device)
         }
     }
     SamplerDesc lod{};
-    lod.minLod = 1.0f;
-    lod.maxLod = 3.0f;
+    lod.minLod = 1.0F;
+    lod.maxLod = 3.0F;
     if (!device.CreateSampler(lod)) {
         return Fail("CreateSampler with a LOD range failed");
     }
 
     const float nan = std::numeric_limits<float>::quiet_NaN();
     SamplerDesc bad{};
-    bad.maxLod = -1.0f;
+    bad.maxLod = -1.0F;
     if (device.CreateSampler(bad)) {
         return Fail("CreateSampler with maxLod < minLod unexpectedly succeeded");
     }
     bad = {};
-    bad.minLod = -0.5f;
+    bad.minLod = -0.5F;
     if (device.CreateSampler(bad)) {
         return Fail("CreateSampler with a negative minLod unexpectedly succeeded");
     }
@@ -494,7 +494,7 @@ bool TestMisuse(renderer::RenderDevice& device)
             "at most 4"
         ) ||
         !expectError(
-            MakeImage(device, 1u << 30, 1u << 30, 1, ImageFormat::Rgba8Unorm, kTexture),
+            MakeImage(device, 1U << 30, 1U << 30, 1, ImageFormat::Rgba8Unorm, kTexture),
             "CreateImage far beyond the device limit",
             "supports at most"
         )) {

@@ -195,6 +195,7 @@ void TestStaleContextIsRefused()
     ScriptedApp app;
     window::Context* stale = nullptr;
     alignas(window::Context) unsigned char storage[sizeof(window::Context)];
+    // cppcheck-suppress constParameterReference
     app.onResumed = [&](window::Context& ctx) {
         void* raw = nullptr;
         static_assert(sizeof(window::Context) == sizeof(void*), "Context wraps exactly the raw pointer");

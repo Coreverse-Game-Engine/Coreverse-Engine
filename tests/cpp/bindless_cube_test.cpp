@@ -46,15 +46,15 @@
 #include "renderer/ShaderLoader.hpp"
 #include "renderer/UniformRing.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -104,7 +104,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -118,6 +118,7 @@ struct DummyWindow {
     }
 
     /// Keeps the window responsive while the loop runs.
+    // cppcheck-suppress functionStatic
     void Pump() const
     {
         MSG msg;
@@ -136,7 +137,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -206,7 +207,7 @@ constexpr std::uint32_t kInitialHeight = 240;
 /// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
-    #if defined(_WIN32)
+    #ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -247,24 +248,26 @@ struct TextureSpec {
     {
         const auto& t = texels[static_cast<std::size_t>(q)];
         return {
-            static_cast<float>(t[0]) / 255.0F, static_cast<float>(t[1]) / 255.0F, static_cast<float>(t[2]) / 255.0F
+            .r = static_cast<float>(t[0]) / 255.0F,
+            .g = static_cast<float>(t[1]) / 255.0F,
+            .b = static_cast<float>(t[2]) / 255.0F,
         };
     }
 };
 
 const TextureSpec kTextureA{{{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}}}}; // red green / blue yellow
 const TextureSpec kTextureB{
-    {{{0, 255, 255}, {255, 0, 255}, {255, 255, 255}, {128, 128, 128}}}
+    {{{0, 255, 255}, {255, 0, 255}, {255, 255, 255}, {128, 128, 128}}},
 }; // cyan magenta / white gray
 const TextureSpec kTextureC{
-    {{{255, 128, 0}, {128, 0, 255}, {0, 128, 128}, {255, 192, 204}}}
+    {{{255, 128, 0}, {128, 0, 255}, {0, 128, 128}, {255, 192, 204}}},
 }; // orange purple / teal pink
 
-constexpr renderer::ClearColor kClear{0.05F, 0.05F, 0.08F, 1.0F};
+constexpr renderer::ClearColor kClear{.r = 0.05F, .g = 0.05F, .b = 0.08F, .a = 1.0F};
 
 float EncodeSrgb(float linear)
 {
-    return linear <= 0.0031308F ? 12.92F * linear : 1.055F * std::pow(linear, 1.0F / 2.4F) - 0.055F;
+    return linear <= 0.0031308F ? 12.92F * linear : (1.055F * std::pow(linear, 1.0F / 2.4F)) - 0.055F;
 }
 
 namespace m = cv_math;
@@ -285,7 +288,7 @@ struct Pixels {
     }
     void At(std::uint32_t x, std::uint32_t y, int out[3]) const
     {
-        const std::size_t i = (static_cast<std::size_t>(y) * width + x) * 4;
+        const std::size_t i = ((static_cast<std::size_t>(y) * width) + x) * 4;
         out[0] = bytes[i + (IsBgra() ? 2 : 0)];
         out[1] = bytes[i + 1];
         out[2] = bytes[i + (IsBgra() ? 0 : 2)];
@@ -338,7 +341,9 @@ bool VerifyPixels(const Pixels& pixels, const TextureSpec& texture, const std::s
         for (const std::uint32_t y : cornersY) {
             int actual[3];
             pixels.At(x, y, actual);
-            if (!NearlyEqual(actual, Rgb{kClear.r, kClear.g, kClear.b}, pixels, label + ": background")) {
+            if (!NearlyEqual(
+                    actual, Rgb{.r = kClear.r, .g = kClear.g, .b = kClear.b}, pixels, label + ": background"
+                )) {
                 return false;
             }
         }
@@ -473,10 +478,10 @@ struct Scene {
         }
         std::uint8_t bytes[16];
         for (std::size_t i = 0; i < 4; ++i) {
-            bytes[i * 4 + 0] = spec.texels[i][0];
-            bytes[i * 4 + 1] = spec.texels[i][1];
-            bytes[i * 4 + 2] = spec.texels[i][2];
-            bytes[i * 4 + 3] = 255;
+            bytes[(i * 4) + 0] = spec.texels[i][0];
+            bytes[(i * 4) + 1] = spec.texels[i][1];
+            bytes[(i * 4) + 2] = spec.texels[i][2];
+            bytes[(i * 4) + 3] = 255;
         }
         if (auto r = device->UploadImage(*image, bytes, sizeof(bytes)); !r) {
             return Fail("UploadImage failed", r.error());
@@ -532,7 +537,9 @@ struct Scene {
         const renderer::Extent2D extent = swapchain.GetExtent();
         const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(0.0F);
-        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 view = m::Mat4::lookAtRh(
+            {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+        );
         const m::Mat4 proj = m::Mat4::perspectiveRh(1.0471976F, aspect, 0.1F, 100.0F);
         const m::Mat4 viewProjection = proj * view;
         renderer::TexturedMeshFrameParams params{};
@@ -687,8 +694,8 @@ struct Path {
         }
 
         renderer::GraphicsPipelineDesc pipelineDesc{};
-        pipelineDesc.vertex = {&shader->module, renderer::kTexturedMeshVertexEntry};
-        pipelineDesc.fragment = {&shader->module, renderer::kTexturedMeshFragmentEntry};
+        pipelineDesc.vertex = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshVertexEntry};
+        pipelineDesc.fragment = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshFragmentEntry};
         pipelineDesc.vertexStride = sizeof(renderer::TexturedVertex);
         pipelineDesc.vertexAttributes = renderer::kTexturedVertexAttributes;
         pipelineDesc.pushConstantSize = renderer::kTexturedMeshPushConstantSize;
@@ -753,7 +760,7 @@ bool MakeBindlessMaterial(
     if (!buffer) {
         return Fail("CreateBuffer (material indices) failed", buffer.error());
     }
-    const renderer::TexturedMeshBindlessMaterial data{texture.index, sampler.index};
+    const renderer::TexturedMeshBindlessMaterial data{.albedoTexture = texture.index, .albedoSampler = sampler.index};
     if (auto r = buffer->Write(&data, sizeof(data)); !r) {
         return Fail("Buffer::Write (material indices) failed", r.error());
     }
@@ -783,8 +790,8 @@ bool DrawAndVerify(
 )
 {
     BoundSet sets[2] = {
-        {renderer::kTexturedMeshMaterialSet, &material.block},
-        {renderer::kTexturedMeshBindlessTableSet, &path.table.GetParameterBlock()},
+        {.set = renderer::kTexturedMeshMaterialSet, .block = &material.block},
+        {.set = renderer::kTexturedMeshBindlessTableSet, .block = &path.table.GetParameterBlock()},
     };
     const std::size_t setCount = path.bindless ? 2U : 1U;
     bool captured = false;
@@ -968,8 +975,6 @@ int RunScenario()
         Path path;
         Material materialA;
         Material materialB;
-        auto samplerHandle = renderer::SamplerHandle{};
-        auto handleA = renderer::TextureHandle{};
         ok = path.Build(scene, true);
         if (ok) {
             auto s = path.table.RegisterSampler(scene.sampler);
@@ -978,8 +983,8 @@ int RunScenario()
             if (!s || !ta || !tb) {
                 ok = Fail("registering the textures and the sampler failed");
             } else {
-                samplerHandle = *s;
-                handleA = *ta;
+                auto samplerHandle = *s;
+                auto handleA = *ta;
                 ok = MakeBindlessMaterial(scene, path, *ta, samplerHandle, materialA) &&
                      MakeBindlessMaterial(scene, path, *tb, samplerHandle, materialB) &&
                      RunAlternation(scene, window, path, materialA, materialB, bindlessA, bindlessB, pixelChecks) &&

@@ -222,6 +222,7 @@ int RunSettingsSmokeTest()
     Check(OnlyDirty(dialog, Tab::Build), "the Build tab is marked");
     const int savedBefore = buildConfigSaved;
     Check(dialog.save(), "save both platforms");
+    // cppcheck-suppress duplicateExpression
     Check(buildConfigSaved - savedBefore == 2, "one buildConfigSaved event per changed platform");
     const auto linux = service.loadBuildConfig(Platform::Linux);
     const auto windows = service.loadBuildConfig(Platform::Windows);

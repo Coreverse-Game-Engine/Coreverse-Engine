@@ -33,6 +33,7 @@ std::expected<std::unique_ptr<NativeWindowBridge>, QString> NativeWindowBridge::
     return bridge;
 }
 
+// cppcheck-suppress functionStatic
 void NativeWindowBridge::pixelSizeChanged(const QSize& /*pixelSize*/, qreal /*devicePixelRatio*/) noexcept
 {
     // The Win32 surface reads the client rectangle itself.

@@ -33,7 +33,7 @@ QSize RecentProjectDelegate::sizeHint(const QStyleOptionViewItem& option, const 
     bold.setBold(true);
     const int nameHeight = QFontMetrics(bold).height();
     const int pathHeight = QFontMetrics(option.font).height();
-    return {option.rect.width(), nameHeight + kLineGap + pathHeight + 2 * kPaddingY};
+    return {option.rect.width(), nameHeight + kLineGap + pathHeight + (2 * kPaddingY)};
 }
 
 void RecentProjectDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const

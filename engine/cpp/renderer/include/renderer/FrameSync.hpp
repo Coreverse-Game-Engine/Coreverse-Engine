@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP
+#define COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP
 
 #include <cstdint>
 #include <expected>
@@ -163,3 +164,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP

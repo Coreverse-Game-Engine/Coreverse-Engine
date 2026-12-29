@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_SHADERMODULE_HPP
+#define COREVERSE_RENDERER_RENDERER_SHADERMODULE_HPP
 
 namespace renderer {
 
@@ -49,3 +50,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_SHADERMODULE_HPP

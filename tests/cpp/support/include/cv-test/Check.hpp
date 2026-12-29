@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_SUPPORT_CV_TEST_CHECK_HPP
+#define COREVERSE_SUPPORT_CV_TEST_CHECK_HPP
 
 #include <gtest/gtest.h>
 #include <source_location>
@@ -16,3 +17,5 @@ inline void Check(bool ok, std::string_view what, std::source_location where = s
 }
 
 } // namespace cv_test
+
+#endif // COREVERSE_SUPPORT_CV_TEST_CHECK_HPP

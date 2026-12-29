@@ -40,7 +40,7 @@ using renderer::BufferUsage;
 /// flagged as unsafe by MSVC (C4996), hence the _dupenv_s.
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -70,12 +70,12 @@ bool Fail(const std::string& what, const renderer::RenderError& error)
 std::vector<std::byte> Pattern(std::size_t size, std::uint32_t seed)
 {
     std::vector<std::byte> bytes(size);
-    std::uint32_t state = seed * 2654435761u + 12345u;
+    std::uint32_t state = (seed * 2654435761U) + 12345U;
     for (std::byte& b : bytes) {
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
-        b = static_cast<std::byte>(state & 0xFFu);
+        b = static_cast<std::byte>(state & 0xFFU);
     }
     return bytes;
 }
@@ -189,7 +189,7 @@ bool TestRoundTrips(renderer::RenderDevice& device)
 
     // --- staging buffer growth: small, then bigger than its minimum, then small again ---
     {
-        constexpr std::size_t kBig = 3 * 1024 * 1024 + 17;
+        constexpr std::size_t kBig = (3 * 1024 * 1024) + 17;
         auto gpu = MakeBuffer(device, kBig + 64, kUploadable, BufferMemoryUsage::GpuOnly);
         if (!gpu) {
             return Fail("CreateBuffer (GpuOnly, growth)", gpu.error());
@@ -213,7 +213,7 @@ bool TestRoundTrips(renderer::RenderDevice& device)
 
     // --- larger than the staging maximum: chunked transparently ---
     {
-        constexpr std::size_t kHuge = 16 * 1024 * 1024 + 12345;
+        constexpr std::size_t kHuge = (16 * 1024 * 1024) + 12345;
         auto gpu = MakeBuffer(device, kHuge, kUploadable, BufferMemoryUsage::GpuOnly);
         if (!gpu) {
             return Fail("CreateBuffer (GpuOnly, huge)", gpu.error());

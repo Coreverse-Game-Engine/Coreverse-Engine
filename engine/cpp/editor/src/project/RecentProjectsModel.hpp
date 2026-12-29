@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP
+#define COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP
 
 #include <QAbstractListModel>
 #include <QDateTime>
@@ -64,3 +65,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP

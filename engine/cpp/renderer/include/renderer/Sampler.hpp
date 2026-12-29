@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_SAMPLER_HPP
+#define COREVERSE_RENDERER_RENDERER_SAMPLER_HPP
 
 namespace renderer {
 
@@ -29,9 +30,9 @@ struct SamplerDesc {
     AddressMode addressModeV = AddressMode::Repeat;
     /// Anisotropic filtering: values <= 1 turn it off; larger values are clamped to what the
     /// device supports (and to 1 when the device does not offer the feature at all).
-    float maxAnisotropy = 1.0f;
-    float minLod = 0.0f;
-    float maxLod = 1000.0f; ///< Effectively "all levels"; clamped by the image's own level count.
+    float maxAnisotropy = 1.0F;
+    float minLod = 0.0F;
+    float maxLod = 1000.0F; ///< Effectively "all levels"; clamped by the image's own level count.
 };
 
 /// Move-only RAII handle to a sampler state object. Created by RenderDevice::CreateSampler();
@@ -71,3 +72,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_SAMPLER_HPP

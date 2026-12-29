@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_NATIVEWINDOWBRIDGE_HPP
+#define COREVERSE_EDITOR_NATIVEWINDOWBRIDGE_HPP
 
 #include <QSize>
 #include <QString>
@@ -70,3 +71,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_NATIVEWINDOWBRIDGE_HPP

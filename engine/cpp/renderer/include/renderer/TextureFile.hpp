@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_TEXTUREFILE_HPP
+#define COREVERSE_RENDERER_RENDERER_TEXTUREFILE_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -104,3 +105,5 @@ struct TextureData {
 [[nodiscard]] std::expected<std::vector<std::byte>, std::string> SerializeTextureFile(const TextureData& texture);
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_TEXTUREFILE_HPP

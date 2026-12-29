@@ -22,11 +22,11 @@ namespace renderer {
 
 namespace {
 
-constexpr std::size_t kUniformRingBytesPerFrame = 16 * 1024;
+constexpr std::size_t kUniformRingBytesPerFrame = std::size_t{16} * 1024;
 
 std::unexpected<RenderError> Error(std::string detail)
 {
-    return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(detail)});
+    return std::unexpected(RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(detail)});
 }
 
 /// Wraps a failed call's error with what the pass was doing; the code stays, so DeviceLost/Unsupported
@@ -227,7 +227,11 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
 
         reasons.insert(reasons.end(), why.begin(), why.end());
         if (accepted) {
-            return ShaderPair{std::move(shader->module), std::move(reflection->reflection), shader->origin};
+            return ShaderPair{
+                .module = std::move(shader->module),
+                .reflection = std::move(reflection->reflection),
+                .origin = shader->origin
+            };
         }
     }
 
@@ -245,7 +249,11 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
             "the built-in shader '" + std::string(name) + "' does not fit the textured mesh pass: " + fits.error()
         );
     }
-    return ShaderPair{std::move(shader->module), std::move(reflection->reflection), ShaderOrigin::Builtin};
+    return ShaderPair{
+        .module = std::move(shader->module),
+        .reflection = std::move(reflection->reflection),
+        .origin = ShaderOrigin::Builtin
+    };
 }
 
 /// Builds the pipeline, layouts, material and (bindless) table for one path. On failure nothing is
@@ -293,8 +301,8 @@ BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const Textured
     }
 
     GraphicsPipelineDesc pipelineDesc{};
-    pipelineDesc.vertex = {&pair->module, kTexturedMeshVertexEntry};
-    pipelineDesc.fragment = {&pair->module, kTexturedMeshFragmentEntry};
+    pipelineDesc.vertex = {.module = &pair->module, .entryPoint = kTexturedMeshVertexEntry};
+    pipelineDesc.fragment = {.module = &pair->module, .entryPoint = kTexturedMeshFragmentEntry};
     pipelineDesc.vertexStride = sizeof(TexturedVertex);
     pipelineDesc.vertexAttributes = kTexturedVertexAttributes;
     pipelineDesc.pushConstantSize = kTexturedMeshPushConstantSize;
@@ -330,7 +338,9 @@ BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const Textured
             return Wrap("material buffer", std::move(buffer.error()));
         }
         impl.materialIndices = std::move(*buffer);
-        const TexturedMeshBindlessMaterial indices{impl.textureHandle.index, impl.samplerHandle.index};
+        const TexturedMeshBindlessMaterial indices{
+            .albedoTexture = impl.textureHandle.index, .albedoSampler = impl.samplerHandle.index
+        };
         if (auto written = impl.materialIndices.Write(&indices, sizeof(indices)); !written) {
             return Wrap("material buffer write", std::move(written.error()));
         }

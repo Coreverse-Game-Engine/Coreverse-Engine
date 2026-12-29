@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_VFS_RENDERER_VFS_VFSTEXTUREREADER_HPP
+#define COREVERSE_RENDERER_VFS_RENDERER_VFS_VFSTEXTUREREADER_HPP
 
 #include <string_view>
 
@@ -24,3 +25,5 @@ MakeVfsTextureReader(cv_ffi::vfs::Root root = cv_ffi::vfs::Root::Assets)
 }
 
 } // namespace renderer_vfs
+
+#endif // COREVERSE_RENDERER_VFS_RENDERER_VFS_VFSTEXTUREREADER_HPP

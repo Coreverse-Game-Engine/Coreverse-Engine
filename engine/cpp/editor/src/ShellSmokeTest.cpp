@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 #include <cstdio>
 
 #include <QTemporaryDir>
@@ -56,10 +57,12 @@ bool WriteFile(const QString& path, const QByteArray& content)
 /// The action of a menu with this text (without mnemonics), or null.
 QAction* FindAction(const QMenu* menu, const QString& text)
 {
-    for (QAction* action : menu->actions()) {
-        if (action->text().remove(QLatin1Char('&')) == text) {
-            return action;
-        }
+    const auto actions = menu->actions();
+    if (const auto it = std::ranges::find_if(
+            actions, [&](const auto& action) { return action->text().remove(QLatin1Char('&')) == text; }
+        );
+        it != std::ranges::end(actions)) {
+        return *it;
     }
     return nullptr;
 }
@@ -93,14 +96,15 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     Check(window.menuBar()->actions().size() == 2, "the menu bar has File and View");
     Check(shell.fileMenu() != nullptr && shell.fileMenu()->title().remove(QLatin1Char('&')) == "File", "a File menu");
     Check(shell.viewMenu() != nullptr && shell.viewMenu()->title().remove(QLatin1Char('&')) == "View", "a View menu");
-    for (const char* text :
-         {"New Project…",
-          "Open Folder…",
-          "Open Project File…",
-          "Open Recent",
-          "Project Settings…",
-          "Close Project",
-          "Exit"}) {
+    for (const char* text : {
+             "New Project…",
+             "Open Folder…",
+             "Open Project File…",
+             "Open Recent",
+             "Project Settings…",
+             "Close Project",
+             "Exit",
+         }) {
         Check(FindAction(shell.fileMenu(), QString::fromUtf8(text)) != nullptr, text);
     }
     Check(shell.newAction()->isEnabled(), "New Project is enabled with a project service");
@@ -189,7 +193,9 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
         asked.clear();
         shell.requestOpen("/some/other/project");
         Check(
-            restart.pending && quits == 1 && asked.isEmpty(), "with nothing unsaved the editor leaves without asking"
+            // cppcheck-suppress knownConditionTrueFalse
+            restart.pending && quits == 1 && asked.isEmpty(),
+            "with nothing unsaved the editor leaves without asking"
         );
 
         dialog->setDescription("Edited in the dialog");
@@ -255,6 +261,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
         Reset(restart, quits);
         shell.exitEditor();
         Check(
+            // cppcheck-suppress knownConditionTrueFalse
             quits == 1 && asked.isEmpty() && !restart.pending,
             "with nothing unsaved Exit quits without asking or restarting"
         );
@@ -364,26 +371,28 @@ void TestGuard()
     bool bCanSave = true;
     int aSaves = 0;
     int bSaves = 0;
-    const int a = guard.addSource(
-        {"A",
-         [&] { return aDirty; },
-         [&] {
-             ++aSaves;
-             aDirty = false;
-             return true;
-         }}
-    );
-    guard.addSource(
-        {"B",
-         [&] { return bDirty; },
-         [&] {
-             ++bSaves;
-             if (bCanSave) {
-                 bDirty = false;
-             }
-             return bCanSave;
-         }}
-    );
+    const int a = guard.addSource({
+        .name = "A",
+        .isDirty = [&] { return aDirty; },
+        .save =
+            [&] {
+                ++aSaves;
+                aDirty = false;
+                return true;
+            },
+    });
+    guard.addSource({
+        .name = "B",
+        .isDirty = [&] { return bDirty; },
+        .save =
+            [&] {
+                ++bSaves;
+                if (bCanSave) {
+                    bDirty = false;
+                }
+                return bCanSave;
+            },
+    });
 
     Check(
         !guard.hasUnsavedChanges() && guard.confirmProceed(nullptr) && prompts == 0,

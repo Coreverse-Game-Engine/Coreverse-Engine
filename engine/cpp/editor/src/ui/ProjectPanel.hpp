@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_PROJECTPANEL_HPP
+#define COREVERSE_EDITOR_UI_PROJECTPANEL_HPP
 
 #include <QDockWidget>
 #include <QModelIndex>
@@ -95,3 +96,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_PROJECTPANEL_HPP

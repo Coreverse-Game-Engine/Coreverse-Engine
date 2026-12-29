@@ -56,7 +56,10 @@ CommandBuffer::PushConstants(const GraphicsPipeline& pipeline, const void* data,
 {
     if (size != pipeline.GetPushConstantSize() || (size != 0 && data == nullptr)) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "PushConstants size does not match the pipeline's block"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "PushConstants size does not match the pipeline's block"
+            }
         );
     }
     if (size == 0) {
@@ -71,13 +74,17 @@ std::expected<void, RenderError> CommandBuffer::BindParameterBlock(
 {
     if (!pipeline.IsValid() || !block.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "BindParameterBlock needs a valid pipeline and block"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BindParameterBlock needs a valid pipeline and block"
+            }
         );
     }
     if (RenderDevice::DeviceOf(block) != m_device) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "BindParameterBlock: the block belongs to another device"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BindParameterBlock: the block belongs to another device",
             }
         );
     }
@@ -91,8 +98,8 @@ std::expected<void, RenderError> CommandBuffer::CopySwapchainImageToBuffer(
     if (!swapchain.IsValid() || !dst.IsValid() || imageIndex >= swapchain.GetImageCount()) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "CopySwapchainImageToBuffer needs a valid swapchain, image index and destination buffer"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "CopySwapchainImageToBuffer needs a valid swapchain, image index and destination buffer",
             }
         );
     }

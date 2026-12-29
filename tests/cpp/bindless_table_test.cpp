@@ -86,7 +86,7 @@ bool Refused(
 
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
@@ -134,7 +134,13 @@ void TestUnsupported(renderer::RenderDevice& device, const renderer::ParameterLa
         "a bindless table on a device without bindless support"
     );
     renderer::ParameterLayoutDesc layout;
-    layout.bindings = {{0, renderer::DescriptorType::SampledImage, renderer::ShaderStages::Fragment, "t", 8}};
+    layout.bindings = {
+        {.binding = 0,
+         .type = renderer::DescriptorType::SampledImage,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "t",
+         .count = 8}
+    };
     layout.updateAfterBind = true;
     Refused(
         device.CreateParameterLayout(layout),
@@ -224,7 +230,12 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
 
     renderer::ParameterLayoutDesc withUniform = tableLayout;
-    withUniform.bindings.push_back({7, renderer::DescriptorType::UniformBuffer, renderer::ShaderStages::Fragment, "u"});
+    withUniform.bindings.push_back(
+        {.binding = 7,
+         .type = renderer::DescriptorType::UniformBuffer,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "u"}
+    );
     Refused(
         renderer::BindlessTable::Create(device, withUniform, {}),
         renderer::RenderErrorCode::InitializationFailed,
@@ -232,7 +243,12 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
         "a table layout with a uniform buffer"
     );
     renderer::ParameterLayoutDesc notArray;
-    notArray.bindings = {{0, renderer::DescriptorType::SampledImage, renderer::ShaderStages::Fragment, "plain"}};
+    notArray.bindings = {
+        {.binding = 0,
+         .type = renderer::DescriptorType::SampledImage,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "plain"}
+    };
     Refused(
         renderer::BindlessTable::Create(device, notArray, {}),
         renderer::RenderErrorCode::InitializationFailed,
@@ -240,7 +256,13 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
         "a single texture binding"
     );
     renderer::ParameterLayoutDesc samplersOnly;
-    samplersOnly.bindings = {{0, renderer::DescriptorType::Sampler, renderer::ShaderStages::Fragment, "s", 4}};
+    samplersOnly.bindings = {
+        {.binding = 0,
+         .type = renderer::DescriptorType::Sampler,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "s",
+         .count = 4}
+    };
     Refused(
         renderer::BindlessTable::Create(device, samplersOnly, {}),
         renderer::RenderErrorCode::InitializationFailed,
@@ -249,8 +271,16 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
     renderer::ParameterLayoutDesc twoTextureArrays;
     twoTextureArrays.bindings = {
-        {0, renderer::DescriptorType::SampledImage, renderer::ShaderStages::Fragment, "a", 4},
-        {1, renderer::DescriptorType::SampledImage, renderer::ShaderStages::Fragment, "b", 4},
+        {.binding = 0,
+         .type = renderer::DescriptorType::SampledImage,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "a",
+         .count = 4},
+        {.binding = 1,
+         .type = renderer::DescriptorType::SampledImage,
+         .stages = renderer::ShaderStages::Fragment,
+         .name = "b",
+         .count = 4},
     };
     Refused(
         renderer::BindlessTable::Create(device, twoTextureArrays, {}),
@@ -307,7 +337,8 @@ void TestSlotsAndHandles(renderer::RenderDevice& device, const renderer::Paramet
     Check(table.IsAlive(*first) && table.IsAlive(*second) && table.GetTextureCount() == 2, "two live textures");
     Check(!table.IsAlive(renderer::TextureHandle{}), "the default handle is never alive");
     Check(
-        !table.IsAlive(renderer::TextureHandle{0, 2}) && !table.IsAlive(renderer::TextureHandle{99, 1}),
+        !table.IsAlive(renderer::TextureHandle{.index = 0, .generation = 2}) &&
+            !table.IsAlive(renderer::TextureHandle{.index = 99, .generation = 1}),
         "a wrong generation or slot is not alive"
     );
 

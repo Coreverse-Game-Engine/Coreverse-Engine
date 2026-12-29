@@ -122,8 +122,8 @@ bool RunAll(const DummyWindow& window)
     }
 
     // ---- 2. the path the device picks ----
-    Pixels picked;
     {
+        Pixels picked;
         if (!RunCase(scene, window, base, picked, pixelChecks)) {
             return false;
         }
@@ -185,8 +185,8 @@ bool RunAll(const DummyWindow& window)
 
     // ---- 4. shader files that do not fit: back to the built-in pair, with a reason ----
     struct BadShader {
-        const char* what;
-        const char* inReason;
+        const char* what{};
+        const char* inReason{};
         MemoryFiles files;
     };
     std::vector<BadShader> bad;
@@ -194,7 +194,7 @@ bool RunAll(const DummyWindow& window)
         MemoryFiles brokenSpv = files;
         brokenSpv.files["shaders/textured_mesh.spv"] = std::vector<std::byte>(64, std::byte{0x55});
         brokenSpv.files["shaders/textured_mesh_bindless.spv"] = brokenSpv.files["shaders/textured_mesh.spv"];
-        bad.push_back({"a broken .spv", "textured_mesh", std::move(brokenSpv)});
+        bad.push_back({.what = "a broken .spv", .inReason = "textured_mesh", .files = std::move(brokenSpv)});
 
         MemoryFiles noReflection = files;
         for (const bool bindless : {false, true}) {
@@ -204,7 +204,9 @@ bool RunAll(const DummyWindow& window)
             noReflection.files["shaders/" + std::string(renderer::TexturedMeshShaderName(bindless)) + ".spv"] =
                 std::move(spv);
         }
-        bad.push_back({"a .spv without its reflection", "different sources", std::move(noReflection)});
+        bad.push_back(
+            {.what = "a .spv without its reflection", .inReason = "different sources", .files = std::move(noReflection)}
+        );
 
         MemoryFiles foreignReflection = files;
         for (const bool bindless : {false, true}) {
@@ -218,7 +220,11 @@ bool RunAll(const DummyWindow& window)
             std::memcpy(reflection.data(), json.data(), json.size());
             foreignReflection.files["shaders/" + name + ".reflection.json"] = std::move(reflection);
         }
-        bad.push_back({"the reflection of another shader", "does not fit", std::move(foreignReflection)});
+        bad.push_back(
+            {.what = "the reflection of another shader",
+             .inReason = "does not fit",
+             .files = std::move(foreignReflection)}
+        );
     }
     for (const BadShader& b : bad) {
         renderer::TexturedMeshPassDesc desc = base;

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_COMMANDBUFFER_HPP
+#define COREVERSE_RENDERER_RENDERER_COMMANDBUFFER_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -17,10 +18,10 @@ class Swapchain;
 /// A color to clear to; components are linear [0,1] regardless of the
 /// swapchain's actual pixel format — the backend converts as needed.
 struct ClearColor {
-    float r = 0.0f;
-    float g = 0.0f;
-    float b = 0.0f;
-    float a = 1.0f;
+    float r = 0.0F;
+    float g = 0.0F;
+    float b = 0.0F;
+    float a = 1.0F;
 };
 
 /// Non-owning handle to a command buffer borrowed from a device-owned
@@ -42,7 +43,7 @@ struct ClearColor {
 /// What BeginRendering() clears its attachments to.
 struct RenderingDesc {
     ClearColor color{};      ///< Clear value of the swapchain image.
-    float clearDepth = 1.0f; ///< Clear value of the depth buffer (if the swapchain has one).
+    float clearDepth = 1.0F; ///< Clear value of the depth buffer (if the swapchain has one).
 };
 
 enum class IndexType {
@@ -154,3 +155,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_COMMANDBUFFER_HPP
