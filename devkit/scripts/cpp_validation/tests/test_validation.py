@@ -12,8 +12,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
-from cpp_validation import cppcheck, host, tidy, toolchain
+from cpp_validation import cppcheck, findings, host, tidy, toolchain
 from cpp_validation.common import find_on_path
 from cpp_validation.context import Context
 from cpp_validation.debugger import Backend, as_int_set, run_tests_under_debugger, session_timeout_seconds
@@ -151,6 +152,13 @@ class TidyTests(unittest.TestCase):
         key = "tests/cpp/a.cpp|readability-identifier-naming|bad name"
         new = tidy.new_findings(findings, {key: 1})
         self.assertEqual([finding.line for finding in new], [9, 12])
+
+
+class BaselinePathTests(unittest.TestCase):
+    def test_one_baseline_per_platform(self):
+        ctx = SimpleNamespace(root=Path("repo"), profile=SimpleNamespace(system="linux"))
+        path = findings.platform_baseline(ctx, Path("baselines/cppcheck.json"))
+        self.assertEqual(path, Path("repo/baselines/cppcheck-linux.json"))
 
 
 class CppcheckTests(unittest.TestCase):

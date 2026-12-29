@@ -81,12 +81,17 @@ def save_baseline(path: Path, findings: set[Finding]) -> None:
     path.write_text(json.dumps(dict(sorted(counts.items())), indent=1) + "\n", encoding="utf-8")
 
 
+def platform_baseline(ctx: Context, baseline: Path) -> Path:
+    """The baseline of this host: findings differ between platforms (e.g. clang-tidy-windows.json)."""
+    return ctx.root / baseline.with_name(f"{baseline.stem}-{ctx.profile.system}{baseline.suffix}")
+
+
 def conclude(
     ctx: Context, phase: str, tool: str, findings: set[Finding], files: int, baseline: Path,
     update_baseline: bool,
 ) -> AnalysisOutcome:
     """Compare with the baseline (writing it first if asked to) and write logs/<phase>_report.txt."""
-    baseline_path = ctx.root / baseline
+    baseline_path = platform_baseline(ctx, baseline)
     compile_errors = [finding for finding in findings if finding.is_compile_error]
     if update_baseline and not compile_errors:
         save_baseline(baseline_path, findings)

@@ -118,7 +118,7 @@ event loop, the Vulkan device fixtures).
 `compile_commands.json`), then runs clang-tidy with the repository's `.clang-tidy` on every source of
 `engine/cpp` and `tests/cpp`. Third-party and generated files are left out.
 
-Findings recorded in `devkit/scripts/cpp_validation/baselines/clang-tidy.json` are accepted; any other
+Findings recorded in `devkit/scripts/cpp_validation/baselines/clang-tidy-<platform>.json` are accepted; any other
 finding, and every compile error, fails the phase. The report is `logs/tidy_report.txt`.
 
 Create or refresh the baseline, then commit it:
@@ -138,7 +138,7 @@ renaming a file does.
 applies to the Qt sources only. Suppressions, each with its reason, are in
 `devkit/scripts/cpp_validation/cppcheck-suppressions.txt`.
 
-It works like the clang-tidy phase: the baseline is `baselines/cppcheck.json`, a new finding fails the
+It works like the clang-tidy phase: the baseline is `baselines/cppcheck-<platform>.json`, a new finding fails the
 phase, and so does a file cppcheck could not analyse (e.g. `syntaxError`, `unknownMacro`). The reports
 are `logs/cppcheck_report.txt` and `logs/cppcheck_{plain,qt}.xml`.
 
@@ -161,4 +161,20 @@ No display is needed: the editor tests use Qt's `offscreen` platform in this bui
 ```
 python3 devkit/scripts/run_cpp_validation.py --phase tsan
 ```
+
+## In CI
+
+`validation.yml` runs on every C++ change (`ci.yml`) and nightly (`cache-warm.yml`):
+
+| Job | Phases | Runs |
+|---|---|---|
+| `linux`, `windows`, `macos` | `debugger`, `asan`, `ubsan` | Linux always, the others nightly |
+| `static` | `tidy`, `cppcheck` | always, on Linux |
+| `tsan` | `tsan` | always, on Linux |
+
+The jobs name their phases with `--phase`; a new phase has to be added to a job to run in CI.
+
+Baselines are per platform (`<platform>` is `windows`, `linux` or `macos`). While a Linux baseline is
+missing, the `static` job writes it, warns, and enforces nothing for that tool: download the
+`static-analysis-baselines` artifact and commit the file.
 

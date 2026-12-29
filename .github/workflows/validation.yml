@@ -1,11 +1,14 @@
 name: C++ validation
 
-# Builds the engine three times (normal, AddressSanitizer, UBSan) and runs the CTest suite
-# on each, the normal build also under a debugger. It is the same tool developers run
+# Builds the engine and runs the CTest suite: the normal build under a debugger,
+# AddressSanitizer, UBSan and ThreadSanitizer; and runs clang-tidy and cppcheck on the
+# sources. It is the same tool developers run
 # locally: devkit/scripts/run_cpp_validation.py (docs/src/cpp-validation.md).
 #
 #   selftest  - the unit tests of the tool itself, on all three OSes (a few seconds).
 #   linux     - GCC in the toolchain image, gdb as the debugger. Runs on every call.
+#   static    - clang-tidy and cppcheck (Linux). Runs on every call.
+#   tsan      - ThreadSanitizer (Linux).          Runs on every call.
 #   windows   - clang-cl + lldb (Bootstrap installs them).    Only when `all-platforms`.
 #   macos     - Apple clang + lldb (Xcode).                    Only when `all-platforms`.
 #
@@ -134,7 +137,8 @@ jobs:
               shell: bash
               run: |
                   xvfb-run -a --server-args="-screen 0 1280x800x24" \
-                      python3 devkit/scripts/run_cpp_validation.py --debugger gdb $VALIDATION_ARGS
+                      python3 devkit/scripts/run_cpp_validation.py --debugger gdb \
+                          --phase debugger --phase asan --phase ubsan $VALIDATION_ARGS
 
             - name: Save vcpkg binary cache
               if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
@@ -159,6 +163,181 @@ jobs:
               if: ${{ !cancelled() }}
               shell: bash
               run: bash .github/scripts/validation-logs.sh linux
+
+    # clang-tidy and cppcheck (docs/src/cpp-validation.md).
+    static:
+        runs-on: ubuntu-24.04
+
+        container:
+            image: ${{ inputs.image }}
+            credentials:
+                username: ${{ github.actor }}
+                password: ${{ secrets.GITHUB_TOKEN }}
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Cheaper Rust release profile
+              if: ${{ inputs.fast-rust }}
+              shell: bash
+              run: |
+                  echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+                  echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+
+            # The same packages as cpp.yml (GCC, x64-linux), so this restores the entry
+            # that the default branch saved there.
+            - name: vcpkg binary cache
+              id: vcpkg-cache
+              uses: ./.github/actions/vcpkg-cache
+
+            - name: Set up vcpkg
+              shell: bash
+              run: |
+                  bash devkit/scripts/setup/shell/scripts/toolchain/check-vcpkg.sh
+                  test -f third_party/vcpkg/scripts/buildsystems/vcpkg.cmake
+
+            - name: Compiler cache
+              id: compiler-cache
+              uses: ./.github/actions/compiler-cache
+              with:
+                  tool: ccache
+                  max-size: 600M
+                  revision: validation-static-1
+
+            - name: Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  key: validation-static-${{ inputs.fast-rust && 'fast-rust' || 'full-lto' }}
+                  workspaces: |
+                      . -> build/validation-tidy/cargo/build
+                  save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+
+            # The image has neither tool. clang-tidy 20: the default 18 cannot compile libstdc++'s
+            # std::expected.
+            - name: Install clang-tidy and cppcheck
+              shell: bash
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends clang-tidy-20 cppcheck
+                  ln -sf /usr/bin/clang-tidy-20 /usr/local/bin/clang-tidy
+                  clang-tidy --version
+                  cppcheck --version
+
+            # A missing Linux baseline is written by this run (and uploaded below) instead of failing
+            # the job: nothing is enforced for that tool until the file is committed.
+            - name: Validation (clang-tidy, cppcheck)
+              shell: bash
+              run: |
+                  args=(--phase tidy --phase cppcheck)
+                  baselines=devkit/scripts/cpp_validation/baselines
+                  for tool in tidy:clang-tidy cppcheck:cppcheck; do
+                      if [ ! -f "$baselines/${tool#*:}-linux.json" ]; then
+                          echo "::warning::No ${tool#*:} baseline for Linux: findings are not enforced. Commit the file from the 'static-analysis-baselines' artifact."
+                          args+=("--update-${tool%:*}-baseline")
+                      fi
+                  done
+                  python3 devkit/scripts/run_cpp_validation.py "${args[@]}" $VALIDATION_ARGS
+
+            - name: Upload baselines and reports
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: static-analysis-baselines
+                  path: |
+                      devkit/scripts/cpp_validation/baselines/*-linux.json
+                      logs/*_report.txt
+                  if-no-files-found: ignore
+
+            - name: Compiler cache statistics
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: ccache --show-stats
+
+            - name: Save compiler cache
+              if: ${{ !cancelled() && steps.compiler-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/compiler-cache
+                  key: ${{ steps.compiler-cache.outputs.key }}
+
+            - name: Validation logs
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: bash .github/scripts/validation-logs.sh static
+
+    # ThreadSanitizer, which only Linux (and macOS) has.
+    tsan:
+        runs-on: ubuntu-24.04
+
+        container:
+            image: ${{ inputs.image }}
+            credentials:
+                username: ${{ github.actor }}
+                password: ${{ secrets.GITHUB_TOKEN }}
+            # TSan restarts itself with address space randomisation off, a personality() call that
+            # Docker's default seccomp profile refuses.
+            options: --security-opt seccomp=unconfined
+
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Cheaper Rust release profile
+              if: ${{ inputs.fast-rust }}
+              shell: bash
+              run: |
+                  echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+                  echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+
+            # The same packages as cpp.yml (GCC, x64-linux), so this restores the entry
+            # that the default branch saved there.
+            - name: vcpkg binary cache
+              id: vcpkg-cache
+              uses: ./.github/actions/vcpkg-cache
+
+            - name: Set up vcpkg
+              shell: bash
+              run: |
+                  bash devkit/scripts/setup/shell/scripts/toolchain/check-vcpkg.sh
+                  test -f third_party/vcpkg/scripts/buildsystems/vcpkg.cmake
+
+            - name: Compiler cache
+              id: compiler-cache
+              uses: ./.github/actions/compiler-cache
+              with:
+                  tool: ccache
+                  max-size: 600M
+                  revision: validation-tsan-1
+
+            - name: Cargo cache
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  key: validation-tsan-${{ inputs.fast-rust && 'fast-rust' || 'full-lto' }}
+                  workspaces: |
+                      . -> build/validation-tsan/cargo/build
+                  save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+
+            # Not VALIDATION_ARGS' `gui` exclusion: in this build the editor tests use Qt's offscreen
+            # platform and need no display. The phase itself leaves out the `gpu` tests.
+            - name: Validation (ThreadSanitizer)
+              shell: bash
+              run: python3 devkit/scripts/run_cpp_validation.py --phase tsan --exclude-label gpu --no-validation
+
+            - name: Compiler cache statistics
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: ccache --show-stats
+
+            - name: Save compiler cache
+              if: ${{ !cancelled() && steps.compiler-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/compiler-cache
+                  key: ${{ steps.compiler-cache.outputs.key }}
+
+            - name: Validation logs
+              if: ${{ !cancelled() }}
+              shell: bash
+              run: bash .github/scripts/validation-logs.sh tsan
 
     windows:
         if: ${{ inputs.all-platforms }}
@@ -237,7 +416,7 @@ jobs:
                       Write-Host "$tool -> $($found.Source)"
                   }
 
-                  python devkit/scripts/run_cpp_validation.py $env:VALIDATION_ARGS.Split(' ')
+                  python devkit/scripts/run_cpp_validation.py --phase debugger --phase asan --phase ubsan $env:VALIDATION_ARGS.Split(' ')
                   exit $LASTEXITCODE
 
             - name: Save vcpkg binary cache
@@ -347,7 +526,7 @@ jobs:
 
             - name: Validation (debugger, AddressSanitizer, UBSan)
               shell: bash
-              run: python3 devkit/scripts/run_cpp_validation.py $VALIDATION_ARGS
+              run: python3 devkit/scripts/run_cpp_validation.py --phase debugger --phase asan --phase ubsan $VALIDATION_ARGS
 
             - name: Save vcpkg binary cache
               if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}
