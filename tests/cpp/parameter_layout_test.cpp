@@ -55,7 +55,7 @@ bool Rejects(std::string_view json, std::string_view needle, const char* what)
         ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
         return false;
     }
-    if (parsed.error().detail.find(needle) == std::string::npos) {
+    if (!parsed.error().detail.contains(needle)) {
         ADD_FAILURE() << cv_test_format(
             "FAIL: %s: message '%s' does not mention '%s'\n",
             what,
@@ -402,10 +402,13 @@ void TestCompatibility()
             .binding = 0,
             .type = DescriptorType::UniformBuffer,
             .stages = ShaderStages::Vertex | ShaderStages::Fragment,
-            .name = "a"
+            .name = "a",
         },
         DescriptorBindingDesc{
-            .binding = 1, .type = DescriptorType::SampledImage, .stages = ShaderStages::Fragment, .name = "b"
+            .binding = 1,
+            .type = DescriptorType::SampledImage,
+            .stages = ShaderStages::Fragment,
+            .name = "b",
         },
     };
     renderer::ParameterLayoutDesc renamedAndReordered;

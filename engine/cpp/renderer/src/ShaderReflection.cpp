@@ -115,7 +115,10 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
     if (block.hasUniformData) {
         block.layout.bindings.push_back(
             DescriptorBindingDesc{
-                .binding = block.uniformBinding, .type = DescriptorType::UniformBuffer, .stages = {}, .name = block.name
+                .binding = block.uniformBinding,
+                .type = DescriptorType::UniformBuffer,
+                .stages = {},
+                .name = block.name,
             }
         );
         // DescriptorBindingDesc's default stages are what we want; keep the explicit initializer readable.

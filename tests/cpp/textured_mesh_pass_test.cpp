@@ -220,11 +220,11 @@ bool RunAll(const DummyWindow& window)
             std::memcpy(reflection.data(), json.data(), json.size());
             foreignReflection.files["shaders/" + name + ".reflection.json"] = std::move(reflection);
         }
-        bad.push_back(
-            {.what = "the reflection of another shader",
-             .inReason = "does not fit",
-             .files = std::move(foreignReflection)}
-        );
+        bad.push_back({
+            .what = "the reflection of another shader",
+            .inReason = "does not fit",
+            .files = std::move(foreignReflection),
+        });
     }
     for (const BadShader& b : bad) {
         renderer::TexturedMeshPassDesc desc = base;
@@ -236,7 +236,7 @@ bool RunAll(const DummyWindow& window)
         }
         bool mentioned = false;
         for (const std::string& reason : scene.pass.GetFallbackReasons()) {
-            mentioned = mentioned || reason.find(b.inReason) != std::string::npos;
+            mentioned = mentioned || reason.contains(b.inReason);
         }
         if (!Expect(
                 scene.pass.GetShaderOrigin() == renderer::ShaderOrigin::Builtin && mentioned,
@@ -263,7 +263,7 @@ bool RunAll(const DummyWindow& window)
         if (!Expect(
                 scene.pass.GetTextureOrigin() == renderer::TextureOrigin::Builtin &&
                     scene.pass.GetFallbackReasons().size() == 1 &&
-                    scene.pass.GetFallbackReasons().front().find("textures/checker.cvtex") != std::string::npos,
+                    scene.pass.GetFallbackReasons().front().contains("textures/checker.cvtex"),
                 "a broken texture file was not reported as a fallback to the built-in checker"
             )) {
             return false;

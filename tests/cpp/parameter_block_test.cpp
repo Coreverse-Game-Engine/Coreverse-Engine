@@ -139,23 +139,29 @@ void TestLayouts(renderer::RenderDevice& device, const renderer::ShaderReflectio
 
     renderer::ParameterLayoutDesc duplicate;
     duplicate.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::UniformBuffer,
-         .stages = renderer::ShaderStages::Vertex,
-         .name = "a"},
-        {.binding = 0,
-         .type = renderer::DescriptorType::Sampler,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "b"},
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::UniformBuffer,
+            .stages = renderer::ShaderStages::Vertex,
+            .name = "a",
+        },
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::Sampler,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "b",
+        },
     };
     Refused(device.CreateParameterLayout(duplicate), "twice", "a layout with a duplicate binding");
 
     renderer::ParameterLayoutDesc noStage;
     noStage.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::UniformBuffer,
-         .stages = static_cast<renderer::ShaderStages>(0),
-         .name = "a"}
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::UniformBuffer,
+            .stages = static_cast<renderer::ShaderStages>(0),
+            .name = "a",
+        },
     };
     Refused(device.CreateParameterLayout(noStage), "no stage", "a binding visible to no stage");
 

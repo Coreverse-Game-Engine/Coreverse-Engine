@@ -35,7 +35,7 @@ struct Frame {
     /// Reset and ready to record: the caller does Begin() ... End(). Owned
     /// by the FrameSync and reused every framesInFlight frames — it must
     /// not be kept past EndFrame().
-    CommandBuffer commandBuffer{};
+    CommandBuffer commandBuffer;
 };
 
 enum class FrameStatus {

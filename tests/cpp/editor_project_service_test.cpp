@@ -68,7 +68,7 @@ void CheckError(
 std::string Utf8(const fs::path& path)
 {
     const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
 /// A fresh, empty folder under the temporary directory; removed by the destructor.

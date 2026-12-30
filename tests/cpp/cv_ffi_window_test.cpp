@@ -56,7 +56,7 @@ public:
         }
     }
 
-    void Suspended(window::Context&) override
+    void Suspended(window::Context& /*ctx*/) override
     {
         log.emplace_back("suspended");
     }
@@ -212,7 +212,7 @@ void TestStaleContextIsRefused()
         auto result = stale->Exit(7);
         Check(!result.has_value(), "a context used outside a running callback is refused");
         Check(
-            !result && result.error().find("running") != std::string::npos,
+            !result && result.error().contains("running"),
             "the refusal says the context is not that of a running callback"
         );
         Check(!stale->CreateWindow({}).has_value(), "creating a window with it is refused too");
@@ -228,16 +228,13 @@ void TestAnExceptionStopsTheLoop()
     app.onAboutToWait = [&](window::Context&) { ++callbacksAfterThrow; };
     auto code = window::Run(app, Headless());
     Check(!code.has_value(), "a callback that throws makes Run fail");
-    Check(!code && code.error().find("boom") != std::string::npos, "the message of the exception is returned");
+    Check(!code && code.error().contains("boom"), "the message of the exception is returned");
     Check(callbacksAfterThrow == 0, "callbacks after the throwing one are skipped");
 
     ScriptedApp other;
     other.onResumed = [](window::Context&) { throw 42; };
     auto unknown = window::Run(other, Headless());
-    Check(
-        !unknown && unknown.error().find("unknown exception") != std::string::npos,
-        "a non-std exception is reported too"
-    );
+    Check(!unknown && unknown.error().contains("unknown exception"), "a non-std exception is reported too");
 }
 
 void TestHeadlessReportsAnApplicationThatNeverExits()

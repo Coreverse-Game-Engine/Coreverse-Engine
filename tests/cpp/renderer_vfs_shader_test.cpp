@@ -58,7 +58,7 @@ public:
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
 
-    const fs::path& path() const
+    [[nodiscard]] const fs::path& path() const
     {
         return path_;
     }
@@ -104,7 +104,7 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
             );
         }
         if (shader->origin != renderer::ShaderOrigin::Builtin || shader->fallbackReason.empty() ||
-            shader->fallbackReason.find("shaders/colored_mesh.spv") == std::string::npos) {
+            !shader->fallbackReason.contains("shaders/colored_mesh.spv")) {
             return Fail(
                 "uninitialized VFS: expected the built-in shader with a reason naming the file, got '" +
                 shader->fallbackReason + "'"
@@ -177,7 +177,7 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
         }
         auto shader = loader.Load(renderer::kColoredMeshShaderName);
         if (!shader || shader->origin != renderer::ShaderOrigin::Builtin ||
-            shader->fallbackReason.find(expectedInReason) == std::string::npos) {
+            !shader->fallbackReason.contains(expectedInReason)) {
             return Fail(
                 std::string(what) + ": expected a fallback to the built-in shader with '" + expectedInReason +
                 "' in the reason"

@@ -161,7 +161,7 @@ Event ToInputEvent(const ::PlatformInputEvent& raw)
             return MouseButtonInput{
                 .button = static_cast<MouseButton>(button.button),
                 .other = button.other,
-                .state = ToButtonState(button.state)
+                .state = ToButtonState(button.state),
             };
         }
         case FFI_INPUT_MOUSE_WHEEL: {
@@ -177,7 +177,10 @@ Event ToInputEvent(const ::PlatformInputEvent& raw)
         case FFI_INPUT_TOUCH: {
             const ::PlatformTouchEvent& touch = raw.data.touch;
             return TouchInput{
-                .id = touch.id, .phase = static_cast<TouchPhase>(touch.phase), .x = touch.x, .y = touch.y
+                .id = touch.id,
+                .phase = static_cast<TouchPhase>(touch.phase),
+                .x = touch.x,
+                .y = touch.y,
             };
         }
         case FFI_INPUT_IME: {
@@ -408,10 +411,10 @@ std::expected<WindowInfo, std::string> Context::GetWindowInfo(WindowId window) c
 
 // --- App / Run ------------------------------------------------------------------
 
-void App::Resumed(Context&) {}
-void App::Suspended(Context&) {}
-void App::OnEvent(Context&, WindowId, const Event&) {}
-void App::AboutToWait(Context&) {}
+void App::Resumed(Context& /*unused*/) {}
+void App::Suspended(Context& /*unused*/) {}
+void App::OnEvent(Context& /*unused*/, WindowId /*unused*/, const Event& /*unused*/) {}
+void App::AboutToWait(Context& /*unused*/) {}
 
 std::expected<int, std::string> Run(App& app, const RunConfig& config)
 {

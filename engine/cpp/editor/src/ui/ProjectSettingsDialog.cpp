@@ -48,7 +48,7 @@ const QString kErrorStyle = QStringLiteral("border: 1px solid #c0392b;");
 
 QString PlatformLabel(int number)
 {
-    if (const auto it = std::ranges::find_if(
+    if (const auto* const it = std::ranges::find_if(
             kPlatforms, [&](const auto& entry) { return static_cast<int>(entry.platform) == number; }
         );
         it != std::ranges::end(kPlatforms)) {

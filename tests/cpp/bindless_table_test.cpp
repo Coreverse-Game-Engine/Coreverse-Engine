@@ -135,11 +135,13 @@ void TestUnsupported(renderer::RenderDevice& device, const renderer::ParameterLa
     );
     renderer::ParameterLayoutDesc layout;
     layout.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::SampledImage,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "t",
-         .count = 8}
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::SampledImage,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "t",
+            .count = 8,
+        },
     };
     layout.updateAfterBind = true;
     Refused(
@@ -230,12 +232,12 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
 
     renderer::ParameterLayoutDesc withUniform = tableLayout;
-    withUniform.bindings.push_back(
-        {.binding = 7,
-         .type = renderer::DescriptorType::UniformBuffer,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "u"}
-    );
+    withUniform.bindings.push_back({
+        .binding = 7,
+        .type = renderer::DescriptorType::UniformBuffer,
+        .stages = renderer::ShaderStages::Fragment,
+        .name = "u",
+    });
     Refused(
         renderer::BindlessTable::Create(device, withUniform, {}),
         renderer::RenderErrorCode::InitializationFailed,
@@ -244,10 +246,12 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
     renderer::ParameterLayoutDesc notArray;
     notArray.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::SampledImage,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "plain"}
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::SampledImage,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "plain",
+        },
     };
     Refused(
         renderer::BindlessTable::Create(device, notArray, {}),
@@ -257,11 +261,13 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
     renderer::ParameterLayoutDesc samplersOnly;
     samplersOnly.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::Sampler,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "s",
-         .count = 4}
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::Sampler,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "s",
+            .count = 4,
+        },
     };
     Refused(
         renderer::BindlessTable::Create(device, samplersOnly, {}),
@@ -271,16 +277,20 @@ void TestTableCreation(renderer::RenderDevice& device, const renderer::Parameter
     );
     renderer::ParameterLayoutDesc twoTextureArrays;
     twoTextureArrays.bindings = {
-        {.binding = 0,
-         .type = renderer::DescriptorType::SampledImage,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "a",
-         .count = 4},
-        {.binding = 1,
-         .type = renderer::DescriptorType::SampledImage,
-         .stages = renderer::ShaderStages::Fragment,
-         .name = "b",
-         .count = 4},
+        {
+            .binding = 0,
+            .type = renderer::DescriptorType::SampledImage,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "a",
+            .count = 4,
+        },
+        {
+            .binding = 1,
+            .type = renderer::DescriptorType::SampledImage,
+            .stages = renderer::ShaderStages::Fragment,
+            .name = "b",
+            .count = 4,
+        },
     };
     Refused(
         renderer::BindlessTable::Create(device, twoTextureArrays, {}),

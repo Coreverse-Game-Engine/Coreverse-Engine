@@ -245,7 +245,7 @@ bool TestFiles(renderer::RenderDevice& device)
                 return Fail("'" + name + "' was not taken from its file");
             }
         }
-        if (std::find(memory.asked.begin(), memory.asked.end(), "textures/checker.cvtex") == memory.asked.end()) {
+        if (std::ranges::find(memory.asked, "textures/checker.cvtex") == memory.asked.end()) {
             return Fail("the reader was not asked for textures/checker.cvtex");
         }
     }
@@ -261,8 +261,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // Missing.
     {
         auto loaded = loader.Load(renderer::kCheckerTextureName);
-        if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin ||
-            loaded->fallbackReason.find(path) == std::string::npos) {
+        if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin || !loaded->fallbackReason.contains(path)) {
             return Fail("a missing file did not fall back to the built-in texture with a reason naming the file");
         }
         std::printf("  missing  -> built-in, reason: %s\n", loaded->fallbackReason.c_str());
@@ -288,7 +287,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
         memory.files[path] = *bad.bytes;
         auto loaded = loader.Load(renderer::kCheckerTextureName);
         if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin ||
-            loaded->fallbackReason.find(bad.inReason) == std::string::npos) {
+            !loaded->fallbackReason.contains(bad.inReason)) {
             return Fail(
                 std::string(bad.what) + ": expected the built-in texture with '" + bad.inReason + "' in the reason"
             );
@@ -299,8 +298,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // A bad file for a name without a built-in is an error naming both.
     memory.files[renderer::TextureLoader::PathFor("only_file")] = wrongMagic;
     auto error = loader.Load("only_file");
-    if (error || error.error().detail.find("magic") == std::string::npos ||
-        error.error().detail.find("no built-in") == std::string::npos) {
+    if (error || !error.error().detail.contains("magic") || !error.error().detail.contains("no built-in")) {
         return Fail("a bad file without a built-in was not reported with both reasons");
     }
 

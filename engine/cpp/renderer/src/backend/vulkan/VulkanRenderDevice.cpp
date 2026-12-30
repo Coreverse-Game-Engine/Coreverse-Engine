@@ -253,7 +253,7 @@ VkImageSubresourceRange ColorRange(std::uint32_t baseMipLevel, std::uint32_t lev
         .baseMipLevel = baseMipLevel,
         .levelCount = levelCount,
         .baseArrayLayer = 0,
-        .layerCount = 1
+        .layerCount = 1,
     };
 }
 
@@ -279,7 +279,7 @@ ImageBarrier BeginTransfer(
         .srcStage = kAllCommandsStage,
         .srcAccess = 0,
         .dstStage = dstStage,
-        .dstAccess = dstAccess
+        .dstAccess = dstAccess,
     };
 }
 
@@ -302,7 +302,7 @@ ImageBarrier EndTransfer(
         .srcStage = srcStage,
         .srcAccess = srcAccess,
         .dstStage = kAllCommandsStage,
-        .dstAccess = kMemoryReadWrite
+        .dstAccess = kMemoryReadWrite,
     };
 }
 
@@ -720,7 +720,7 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed"
+                .detail = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed",
             }
         );
     }
@@ -804,7 +804,7 @@ std::expected<SwapchainConfig, RenderError> QuerySwapchainConfig(
             return std::unexpected(
                 RenderError{
                     .code = RenderErrorCode::NoSuitableDevice,
-                    .detail = "the device supports no depth attachment format"
+                    .detail = "the device supports no depth attachment format",
                 }
             );
         }
@@ -875,7 +875,8 @@ std::expected<void, RenderError> CreateDepthBuffer(
         handle.depthView = VK_NULL_HANDLE;
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "vkCreateImageView failed for the depth buffer"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateImageView failed for the depth buffer",
             }
         );
     }
@@ -973,7 +974,7 @@ std::expected<VulkanSwapchainHandle, RenderError> CreateSwapchainResources(
             return std::unexpected(
                 RenderError{
                     .code = RenderErrorCode::InitializationFailed,
-                    .detail = "vkCreateImageView failed for a swapchain image"
+                    .detail = "vkCreateImageView failed for a swapchain image",
                 }
             );
         }
@@ -1315,7 +1316,8 @@ std::expected<void, RenderError> VulkanRenderDevice::SetupDebugMessenger()
         result != VK_SUCCESS) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "vkCreateDebugUtilsMessengerEXT failed"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "vkCreateDebugUtilsMessengerEXT failed",
             }
         );
     }
@@ -1367,7 +1369,7 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
     vkGetPhysicalDeviceQueueFamilyProperties(m_physicalDevice, &familyCount, families.data());
 
     for (uint32_t i = 0; i < familyCount; ++i) {
-        if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0u) {
             m_graphicsQueueFamily = i;
             break;
         }
@@ -1377,7 +1379,7 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::NoSuitableDevice,
-                .detail = "Selected device has no graphics-capable queue family"
+                .detail = "Selected device has no graphics-capable queue family",
             }
         );
     }
@@ -1742,11 +1744,11 @@ VulkanRenderDevice::CreateSwapchain(const Surface& surface, const SwapchainDesc&
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "CreateSwapchain called with an invalid Surface"
+                .detail = "CreateSwapchain called with an invalid Surface",
             }
         );
     }
-    const auto vkSurface = static_cast<VkSurfaceKHR>(surface.GetNativeHandle());
+    auto* const vkSurface = static_cast<VkSurfaceKHR>(surface.GetNativeHandle());
 
     auto config = QuerySwapchainConfig(m_physicalDevice, m_graphicsQueueFamily, vkSurface, desc);
     if (!config) {
@@ -1772,12 +1774,12 @@ std::expected<void, RenderError> VulkanRenderDevice::RebuildSwapchain(
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "Swapchain::Recreate called with an invalid Surface"
+                .detail = "Swapchain::Recreate called with an invalid Surface",
             }
         );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
-    const auto vkSurface = static_cast<VkSurfaceKHR>(surface.GetNativeHandle());
+    auto* const vkSurface = static_cast<VkSurfaceKHR>(surface.GetNativeHandle());
 
     if (vkSurface != handle->surface) {
         return std::unexpected(
@@ -1837,7 +1839,7 @@ VulkanRenderDevice::AcquireSwapchainImage(void* nativeHandle, void* signalSemaph
         );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
-    const auto semaphore = static_cast<VkSemaphore>(signalSemaphore);
+    auto* const semaphore = static_cast<VkSemaphore>(signalSemaphore);
 
     // Emptied by a failed Swapchain::Recreate(): there is nothing to
     // acquire from until a later Recreate() succeeds.
@@ -1894,7 +1896,7 @@ VulkanRenderDevice::PresentSwapchainImage(void* nativeHandle, std::uint32_t imag
         );
     }
     auto* handle = static_cast<VulkanSwapchainHandle*>(nativeHandle);
-    const auto semaphore = static_cast<VkSemaphore>(waitSemaphore);
+    auto* const semaphore = static_cast<VkSemaphore>(waitSemaphore);
 
     if (handle->swapchain == VK_NULL_HANDLE) {
         return SwapchainStatus::OutOfDate; // emptied by a failed Recreate(), see Acquire
@@ -1962,7 +1964,7 @@ std::expected<CommandBuffer, RenderError> VulkanRenderDevice::AcquireCommandBuff
 
 std::expected<void, RenderError> VulkanRenderDevice::BeginCommandBuffer(void* commandBufferHandle) noexcept
 {
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
 
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -1976,7 +1978,7 @@ std::expected<void, RenderError> VulkanRenderDevice::BeginCommandBuffer(void* co
 
 std::expected<void, RenderError> VulkanRenderDevice::EndCommandBuffer(void* commandBufferHandle) noexcept
 {
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
 
     if (const VkResult result = vkEndCommandBuffer(commandBuffer); result != VK_SUCCESS) {
         return std::unexpected(MakeVkError(RenderErrorCode::Unknown, "vkEndCommandBuffer", result));
@@ -1987,8 +1989,8 @@ std::expected<void, RenderError> VulkanRenderDevice::EndCommandBuffer(void* comm
 std::expected<void, RenderError>
 VulkanRenderDevice::RecordClearColor(void* commandBufferHandle, void* imageHandle, const ClearColor& color) noexcept
 {
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
-    const auto image = static_cast<VkImage>(imageHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const image = static_cast<VkImage>(imageHandle);
 
     // A freshly acquired swapchain image starts life in
     // VK_IMAGE_LAYOUT_UNDEFINED; vkCmdClearColorImage needs it in
@@ -2057,10 +2059,10 @@ std::expected<void, RenderError> VulkanRenderDevice::Submit(
             RenderError{.code = RenderErrorCode::DeviceLost, .detail = "simulated device loss (testing)"}
         );
     }
-    const auto vkCommandBuffer = static_cast<VkCommandBuffer>(commandBuffer.GetNativeHandle());
-    const auto wait = static_cast<VkSemaphore>(waitSemaphore);
-    const auto signal = static_cast<VkSemaphore>(signalSemaphore);
-    const auto vkFence = static_cast<VkFence>(fence);
+    auto* const vkCommandBuffer = static_cast<VkCommandBuffer>(commandBuffer.GetNativeHandle());
+    auto* const wait = static_cast<VkSemaphore>(waitSemaphore);
+    auto* const signal = static_cast<VkSemaphore>(signalSemaphore);
+    auto* const vkFence = static_cast<VkFence>(fence);
 
     // Matches RecordClearColor()'s first barrier: whatever waits on
     // `wait` only needs to block the transfer stage, not the whole
@@ -2100,7 +2102,7 @@ VulkanRenderDevice::CreateFrameSync(const Swapchain& swapchain, const FrameSyncD
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "CreateFrameSync called with an invalid Swapchain"
+                .detail = "CreateFrameSync called with an invalid Swapchain",
             }
         );
     }
@@ -2184,7 +2186,7 @@ VulkanRenderDevice::BeginFrameSync(void* frameSyncHandle, Swapchain& swapchain) 
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::Unknown,
-                .detail = "FrameSync is unusable after an earlier failure; recreate it"
+                .detail = "FrameSync is unusable after an earlier failure; recreate it",
             }
         );
     }
@@ -2301,7 +2303,7 @@ VulkanRenderDevice::EndFrameSync(void* frameSyncHandle, Swapchain& swapchain, co
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::Unknown,
-                .detail = "FrameSync is unusable after an earlier failure; recreate it"
+                .detail = "FrameSync is unusable after an earlier failure; recreate it",
             }
         );
     }
@@ -2317,7 +2319,7 @@ VulkanRenderDevice::EndFrameSync(void* frameSyncHandle, Swapchain& swapchain, co
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::Unknown,
-                .detail = "EndFrame() called with a Frame that BeginFrame() did not hand out"
+                .detail = "EndFrame() called with a Frame that BeginFrame() did not hand out",
             }
         );
     }
@@ -2352,7 +2354,7 @@ VulkanRenderDevice::EndFrameSync(void* frameSyncHandle, Swapchain& swapchain, co
 
 void VulkanRenderDevice::SetLogCallback(LogCallback callback) noexcept
 {
-    const std::lock_guard<std::mutex> lock(m_logCallbackMutex);
+    const std::scoped_lock lock(m_logCallbackMutex);
     m_logCallback = std::move(callback);
 }
 
@@ -2364,7 +2366,7 @@ void VulkanRenderDevice::SetLogCallback(LogCallback callback) noexcept
 /// than something declared on RenderDevice itself.
 void VulkanRenderDevice::NotifyLogCallback(LogSeverity severity, std::string_view message) noexcept
 {
-    const std::lock_guard<std::mutex> lock(m_logCallbackMutex);
+    const std::scoped_lock lock(m_logCallbackMutex);
     if (m_logCallback) {
         m_logCallback(severity, message);
     }
@@ -2542,7 +2544,7 @@ VulkanRenderDevice::WriteBufferData(void* bufferHandle, const void* data, std::s
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::Unsupported,
-                .detail = "Buffer::Write needs a host-visible buffer (not GpuOnly)"
+                .detail = "Buffer::Write needs a host-visible buffer (not GpuOnly)",
             }
         );
     }
@@ -2570,7 +2572,8 @@ VulkanRenderDevice::ReadBufferData(void* bufferHandle, void* data, std::size_t s
     if (!handle->hostAccess) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::Unsupported, .detail = "Buffer::Read needs a host-visible buffer (not GpuOnly)"
+                .code = RenderErrorCode::Unsupported,
+                .detail = "Buffer::Read needs a host-visible buffer (not GpuOnly)",
             }
         );
     }
@@ -2682,7 +2685,8 @@ std::expected<void, RenderError> VulkanRenderDevice::EnsureStagingBuffer(std::si
         vmaDestroyBuffer(m_allocator, buffer, allocation);
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::OutOfMemory, .detail = "the staging buffer's memory could not be mapped"
+                .code = RenderErrorCode::OutOfMemory,
+                .detail = "the staging buffer's memory could not be mapped",
             }
         );
     }
@@ -2761,7 +2765,7 @@ VulkanRenderDevice::UploadBuffer(const Buffer& dst, const void* data, std::size_
         const VkBufferCopy region{
             .srcOffset = 0,
             .dstOffset = static_cast<VkDeviceSize>(dstOffset + done),
-            .size = static_cast<VkDeviceSize>(chunk)
+            .size = static_cast<VkDeviceSize>(chunk),
         };
         vkCmdCopyBuffer(m_uploadCommandBuffer, m_stagingBuffer, dstHandle->buffer, 1, &region);
         CmdMakeTransferWritesVisible(
@@ -2955,7 +2959,11 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
 
     // cppcheck-suppress unreadVariable
     auto* handle = new (std::nothrow) VulkanImageHandle{
-        .image = image, .view = view, .allocation = allocation, .format = format, .restingLayout = resting
+        .image = image,
+        .view = view,
+        .allocation = allocation,
+        .format = format,
+        .restingLayout = resting,
     };
     if (handle == nullptr) {
         vkDestroyImageView(m_device, view, nullptr);
@@ -3097,7 +3105,7 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
             return std::unexpected(
                 RenderError{
                     .code = RenderErrorCode::OutOfMemory,
-                    .detail = "UploadImage: the staging buffer cannot hold one row"
+                    .detail = "UploadImage: the staging buffer cannot hold one row",
                 }
             );
         }
@@ -3129,7 +3137,10 @@ VulkanRenderDevice::UploadImage(const Image& dst, const void* data, std::size_t 
         region.bufferRowLength = 0; // tightly packed
         region.bufferImageHeight = 0;
         region.imageSubresource = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mipLevel, .baseArrayLayer = 0, .layerCount = 1
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = mipLevel,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
         };
         region.imageOffset = {.x = 0, .y = static_cast<std::int32_t>(row), .z = 0};
         region.imageExtent = {.width = width, .height = static_cast<std::uint32_t>(bandRows), .depth = 1};
@@ -3227,7 +3238,10 @@ std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& i
     for (std::uint32_t level = 1; level < levels; ++level) {
         VkImageBlit blit{};
         blit.srcSubresource = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level - 1, .baseArrayLayer = 0, .layerCount = 1
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = level - 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
         };
         blit.srcOffsets[1] = {
             .x = static_cast<std::int32_t>(image.GetMipWidth(level - 1)),
@@ -3235,7 +3249,10 @@ std::expected<void, RenderError> VulkanRenderDevice::GenerateMips(const Image& i
             .z = 1,
         };
         blit.dstSubresource = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = 0, .layerCount = 1
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mipLevel = level,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
         };
         blit.dstOffsets[1] = {
             .x = static_cast<std::int32_t>(image.GetMipWidth(level)),
@@ -3349,7 +3366,10 @@ std::expected<void, RenderError> VulkanRenderDevice::CopyImageToBuffer(
     region.bufferRowLength = 0; // tightly packed
     region.bufferImageHeight = 0;
     region.imageSubresource = {
-        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mipLevel, .baseArrayLayer = 0, .layerCount = 1
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .mipLevel = mipLevel,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
     };
     region.imageExtent = {.width = src.GetMipWidth(mipLevel), .height = src.GetMipHeight(mipLevel), .depth = 1};
     vkCmdCopyImageToBuffer(
@@ -3631,7 +3651,10 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
 
     // cppcheck-suppress unreadVariable
     auto* handle = new (std::nothrow) VulkanPipelineHandle{
-        .pipeline = pipeline, .layout = layout, .pushConstantSize = desc.pushConstantSize, .sets = std::move(setDescs)
+        .pipeline = pipeline,
+        .layout = layout,
+        .pushConstantSize = desc.pushConstantSize,
+        .sets = std::move(setDescs),
     };
     if (handle == nullptr) {
         vkDestroyPipeline(m_device, pipeline, nullptr);
@@ -3666,11 +3689,11 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "BeginRendering: invalid swapchain or image index"
+                .detail = "BeginRendering: invalid swapchain or image index",
             }
         );
     }
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
 
     // Color: the image arrives from vkAcquireNextImageKHR (contents irrelevant, it is cleared);
     // Submit() waits for the acquire semaphore at the color attachment output stage, which is
@@ -3681,11 +3704,13 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
         {
             .image = target->images[imageIndex],
             .range =
-                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                 .baseMipLevel = 0,
-                 .levelCount = 1,
-                 .baseArrayLayer = 0,
-                 .layerCount = 1},
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
             .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -3708,11 +3733,13 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordBeginRendering(
             {
                 .image = target->depthImage,
                 .range =
-                    {.aspectMask = DepthAspectOf(target->depthFormat),
-                     .baseMipLevel = 0,
-                     .levelCount = 1,
-                     .baseArrayLayer = 0,
-                     .layerCount = 1},
+                    {
+                        .aspectMask = DepthAspectOf(target->depthFormat),
+                        .baseMipLevel = 0,
+                        .levelCount = 1,
+                        .baseArrayLayer = 0,
+                        .layerCount = 1,
+                    },
                 .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // contents are cleared below
                 .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 .srcStage = depthStages,
@@ -3779,11 +3806,11 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordEndRendering(
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "EndRendering: invalid swapchain or image index"
+                .detail = "EndRendering: invalid swapchain or image index",
             }
         );
     }
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
     vkCmdEndRendering(commandBuffer);
 
     CmdImageBarrier(
@@ -3792,11 +3819,13 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordEndRendering(
         {
             .image = target->images[imageIndex],
             .range =
-                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                 .baseMipLevel = 0,
-                 .levelCount = 1,
-                 .baseArrayLayer = 0,
-                 .layerCount = 1},
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
             .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             .srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -4051,7 +4080,7 @@ VulkanRenderDevice::CreateParameterBlock(const ParameterLayout& layout) noexcept
         .desc = layout.GetDesc(),
         .written = {},
         .layout = layoutHandle->owner,
-        .ownsPool = exclusive
+        .ownsPool = exclusive,
     };
     if (handle == nullptr) {
         if (exclusive) {
@@ -4089,7 +4118,8 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
     if (frameSync == nullptr || frameIndex >= frameSync->slots.size()) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "AllocateParameterBlock: invalid frame slot"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "AllocateParameterBlock: invalid frame slot",
             }
         );
     }
@@ -4103,7 +4133,11 @@ std::expected<ParameterBlock, RenderError> VulkanRenderDevice::AllocateFramePara
     // pool stays VK_NULL_HANDLE in the handle: the slot's pool is reset as a whole, never per set.
     // cppcheck-suppress unreadVariable
     auto* handle = new (std::nothrow) VulkanParameterBlockHandle{
-        .set = *set, .pool = VK_NULL_HANDLE, .desc = layout.GetDesc(), .written = {}, .layout = layoutHandle->owner
+        .set = *set,
+        .pool = VK_NULL_HANDLE,
+        .desc = layout.GetDesc(),
+        .written = {},
+        .layout = layoutHandle->owner,
     };
     if (handle == nullptr) {
         return std::unexpected(
@@ -4216,7 +4250,9 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockImage(
         );
     }
     const VkDescriptorImageInfo info{
-        .sampler = VK_NULL_HANDLE, .imageView = imageHandle->view, .imageLayout = imageHandle->restingLayout
+        .sampler = VK_NULL_HANDLE,
+        .imageView = imageHandle->view,
+        .imageLayout = imageHandle->restingLayout,
     };
     WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
     return {};
@@ -4229,7 +4265,9 @@ std::expected<void, RenderError> VulkanRenderDevice::UpdateParameterBlockSampler
     auto* block = static_cast<VulkanParameterBlockHandle*>(blockHandle);
     const auto* samplerHandle = static_cast<const VulkanSamplerHandle*>(sampler.GetNativeHandle());
     const VkDescriptorImageInfo info{
-        .sampler = samplerHandle->sampler, .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED
+        .sampler = samplerHandle->sampler,
+        .imageView = VK_NULL_HANDLE,
+        .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
     WriteDescriptor(m_device, *block, binding, arrayElement, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &info);
     return {};
@@ -4345,14 +4383,14 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToB
         );
     }
 
-    const auto commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
+    auto* const commandBuffer = static_cast<VkCommandBuffer>(commandBufferHandle);
     const VkImage image = target->images[imageIndex];
     const VkImageSubresourceRange range{
         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
         .baseMipLevel = 0,
         .levelCount = 1,
         .baseArrayLayer = 0,
-        .layerCount = 1
+        .layerCount = 1,
     };
     // EndRendering() left the image in PRESENT_SRC with its color writes made available to the
     // bottom of the pipe; this transition waits for the same writes again (source = color output)
@@ -4373,7 +4411,10 @@ std::expected<void, RenderError> VulkanRenderDevice::RecordCopySwapchainImageToB
     );
     VkBufferImageCopy region{};
     region.imageSubresource = {
-        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .mipLevel = 0,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
     };
     region.imageExtent = {.width = target->extent.width, .height = target->extent.height, .depth = 1};
     vkCmdCopyImageToBuffer(commandBuffer, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstHandle->buffer, 1, &region);

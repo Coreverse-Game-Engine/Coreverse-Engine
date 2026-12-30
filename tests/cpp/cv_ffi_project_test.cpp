@@ -91,14 +91,14 @@ void CheckError(
 std::string Utf8(const fs::path& path)
 {
     const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
 /// The other way round: UTF-8 text from the FFI as a path (on Windows `fs::path(std::string)` would use the ANSI code
 /// page).
 fs::path FromUtf8(std::string_view text)
 {
-    return fs::path(std::u8string(text.begin(), text.end()));
+    return {std::u8string(text.begin(), text.end())};
 }
 
 /// A fresh, empty folder under the temporary directory; removed by the destructor.
@@ -259,7 +259,7 @@ void TestCreateAndInfo(const TempDir& temp, Recorder& recorder)
     Check(!info->engineVersion.empty(), "engine version");
     Check(info->createdAt.has_value(), "a created project has a creation time");
     Check(info->manifestPath.ends_with("My Game.coreproject"), "the manifest is <name>.coreproject");
-    Check(info->rootDir.find("My Game") != std::string::npos, "the root folder carries the name");
+    Check(info->rootDir.contains("My Game"), "the root folder carries the name");
     Check(!info->engineOlder && !info->manifestMigrated, "a fresh project is neither older nor migrated");
     Check(info->warningCount == 0, "a fresh project has no warnings");
     Check(info->id.size() == 36, "the id is a hyphenated UUID");

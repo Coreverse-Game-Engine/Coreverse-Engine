@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -649,7 +650,7 @@ struct Scene {
     }
 
     /// Misuse of the new recording calls is refused with a message (nothing reaches the driver).
-    bool CheckBindMisuse(renderer::CommandBuffer& cb)
+    bool CheckBindMisuse(renderer::CommandBuffer& cb) const
     {
         // A block nobody wrote to.
         auto persistentUnwritten = device->CreateParameterBlock(frameLayout);
@@ -770,7 +771,7 @@ bool VerifyPixels(const Pixels& pixels, const FrameSpec& spec, const char* label
     const std::uint32_t cx = pixels.width / 2;
     const std::uint32_t cy = pixels.height / 2;
     // The face spans about +-16% of the width around the center; its quadrants are half that far out.
-    const std::uint32_t d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
+    const auto d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
     const std::uint32_t xs[4] = {cx - d, cx + d, cx - d, cx + d};
     const std::uint32_t ys[4] = {cy - d, cy - d, cy + d, cy + d};
     static const char* const kNames[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -900,12 +901,13 @@ int RunScenario()
     const FrameSpec specs[] = {
         {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 0.0F},
         {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
-        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 3.14159265F}, // the back face: same picture, other vertices
+        {.tint = {1.0F, 1.0F, 1.0F, 1.0F},
+         .modelYaw = std::numbers::pi_v<float>}, // the back face: same picture, other vertices
         {.tint = {0.25F, 1.0F, 0.5F, 1.0F}, .modelYaw = 0.0F},
         {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 0.0F},
         {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
         {.tint = {1.0F, 0.5F, 1.0F, 1.0F}, .modelYaw = 0.0F},
-        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 3.14159265F},
+        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = std::numbers::pi_v<float>},
         {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
     };
     int index = 0;

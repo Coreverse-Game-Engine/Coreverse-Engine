@@ -144,7 +144,7 @@ void RuntimeApp::Resumed(window::Context& ctx)
     }
 }
 
-void RuntimeApp::Suspended(window::Context&)
+void RuntimeApp::Suspended(window::Context& /*ctx*/)
 {
     if (m_options.trace) {
         std::puts("Suspended");
@@ -168,10 +168,10 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
                 if (m_renderer == nullptr) {
                     m_renderer = std::make_unique<RendererBridge>();
                     if (m_options.projectAssets) {
-                        m_renderer->SetAssetSource(
-                            {.shaders = renderer_vfs::MakeVfsShaderReader(),
-                             .textures = renderer_vfs::MakeVfsTextureReader()}
-                        );
+                        m_renderer->SetAssetSource({
+                            .shaders = renderer_vfs::MakeVfsShaderReader(),
+                            .textures = renderer_vfs::MakeVfsTextureReader(),
+                        });
                     }
                 }
                 std::uint32_t width = 1;

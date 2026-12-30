@@ -126,7 +126,7 @@ using NamedText = std::pair<std::string_view, std::string_view>;
 std::optional<Error> FindNul(std::initializer_list<NamedText> texts)
 {
     for (const auto& [argument, value] : texts) {
-        if (value.find('\0') != std::string_view::npos) {
+        if (value.contains('\0')) {
             return Error{
                 .kind = ErrorKind::InvalidArgument,
                 .code = std::string{},
@@ -236,7 +236,7 @@ void CvProjectOnEvent(std::uint8_t kind, const char* projectId, std::uint8_t pla
 {
     std::shared_ptr<const EventHandler> handler;
     {
-        const std::lock_guard lock(g_handlerMutex);
+        const std::scoped_lock lock(g_handlerMutex);
         handler = g_handler;
     }
     if (!handler || !*handler) {
@@ -616,7 +616,7 @@ Result<void> StartVfs(vfs::Mode mode, std::optional<std::string_view> archivePat
 void SetEventHandler(EventHandler handler)
 {
     {
-        const std::lock_guard lock(g_handlerMutex);
+        const std::scoped_lock lock(g_handlerMutex);
         g_handler = handler ? std::make_shared<const EventHandler>(std::move(handler)) : nullptr;
     }
     // The same trampoline every time; an empty handler just makes it do nothing. (Rust keeps the callback across

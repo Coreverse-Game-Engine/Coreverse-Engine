@@ -53,7 +53,7 @@ std::vector<std::byte> ToBytes(std::span<const std::uint32_t> words)
 
 bool Contains(const std::string& text, const char* needle)
 {
-    return text.find(needle) != std::string::npos;
+    return text.contains(needle);
 }
 
 /// An in-memory "VFS": path -> bytes. Also records every path it was asked for.

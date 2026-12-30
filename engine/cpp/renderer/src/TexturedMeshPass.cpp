@@ -230,7 +230,7 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
             return ShaderPair{
                 .module = std::move(shader->module),
                 .reflection = std::move(reflection->reflection),
-                .origin = shader->origin
+                .origin = shader->origin,
             };
         }
     }
@@ -252,7 +252,7 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
     return ShaderPair{
         .module = std::move(shader->module),
         .reflection = std::move(reflection->reflection),
-        .origin = ShaderOrigin::Builtin
+        .origin = ShaderOrigin::Builtin,
     };
 }
 
@@ -339,7 +339,8 @@ BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const Textured
         }
         impl.materialIndices = std::move(*buffer);
         const TexturedMeshBindlessMaterial indices{
-            .albedoTexture = impl.textureHandle.index, .albedoSampler = impl.samplerHandle.index
+            .albedoTexture = impl.textureHandle.index,
+            .albedoSampler = impl.samplerHandle.index,
         };
         if (auto written = impl.materialIndices.Write(&indices, sizeof(indices)); !written) {
             return Wrap("material buffer write", std::move(written.error()));
@@ -494,8 +495,8 @@ TexturedMeshPass::Record(FrameSync& frameSync, Frame& frame, const TexturedMeshD
     }
 
     TexturedMeshFrameParams params{};
-    std::copy(std::begin(draw.viewProjection), std::end(draw.viewProjection), std::begin(params.viewProjection));
-    std::copy(std::begin(draw.tint), std::end(draw.tint), std::begin(params.tint));
+    std::ranges::copy(draw.viewProjection, std::begin(params.viewProjection));
+    std::ranges::copy(draw.tint, std::begin(params.tint));
     auto slice = impl.ring.Push(params);
     if (!slice) {
         return Wrap("uniform ring", std::move(slice.error()));

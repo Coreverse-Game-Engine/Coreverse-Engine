@@ -253,7 +253,7 @@ bool RunLoop(
     LoopStats& stats
 )
 {
-    const auto rebuild = [&]() {
+    const auto rebuild = [&] {
         renderer::SwapchainDesc desc{};
         desc.preferredImageCount = 2;
         desc.width = width;
@@ -443,7 +443,7 @@ bool RunTest(const DummyWindow& window, renderer::RenderDevice& device)
     constexpr Phase phases[] = {
         {.framesInFlight = 1, .resizeWidth = 400, .resizeHeight = 300},
         {.framesInFlight = 2, .resizeWidth = 320, .resizeHeight = 240},
-        {.framesInFlight = 6, .resizeWidth = 480, .resizeHeight = 360}
+        {.framesInFlight = 6, .resizeWidth = 480, .resizeHeight = 360},
     };
 
     std::uint32_t currentWidth = kInitialWidth;

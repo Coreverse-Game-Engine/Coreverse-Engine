@@ -81,9 +81,9 @@ renderer::ClearColor ClearColorAt(qint64 elapsedMs)
     const float hue = std::fmod(seconds / kColorCycleSeconds, 1.0F);
     const QColor color = QColor::fromHsvF(hue, 0.55F, 0.55F);
     return renderer::ClearColor{
-        .r = static_cast<float>(color.redF()),
-        .g = static_cast<float>(color.greenF()),
-        .b = static_cast<float>(color.blueF()),
+        .r = color.redF(),
+        .g = color.greenF(),
+        .b = color.blueF(),
         .a = 1.0F,
     };
 }
@@ -272,7 +272,7 @@ bool ViewportRenderer::validationEnabled() const noexcept
 QSize ViewportRenderer::swapchainExtent() const noexcept
 {
     const renderer::Extent2D extent = m_swapchain.GetExtent();
-    return QSize(static_cast<int>(extent.width), static_cast<int>(extent.height));
+    return {static_cast<int>(extent.width), static_cast<int>(extent.height)};
 }
 
 void ViewportRenderer::scheduleSwapchainRebuild()

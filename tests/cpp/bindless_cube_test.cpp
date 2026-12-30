@@ -324,7 +324,7 @@ bool VerifyPixels(const Pixels& pixels, const TextureSpec& texture, const std::s
 {
     const std::uint32_t cx = pixels.width / 2;
     const std::uint32_t cy = pixels.height / 2;
-    const std::uint32_t d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
+    const auto d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
     const std::uint32_t xs[4] = {cx - d, cx + d, cx - d, cx + d};
     const std::uint32_t ys[4] = {cy - d, cy - d, cy + d, cy + d};
     static const char* const kNames[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -465,7 +465,7 @@ struct Scene {
     }
 
     /// A 2x2 sampled texture with `spec`'s texels.
-    bool MakeTexture(const TextureSpec& spec, renderer::Image& out)
+    bool MakeTexture(const TextureSpec& spec, renderer::Image& out) const
     {
         renderer::ImageDesc imageDesc{};
         imageDesc.width = 2;
@@ -612,7 +612,7 @@ struct Scene {
         return true;
     }
 
-    bool ReadPixels(Pixels& out)
+    bool ReadPixels(Pixels& out) const
     {
         device->WaitIdle();
         const renderer::Extent2D extent = swapchain.GetExtent();

@@ -85,7 +85,9 @@ std::expected<LoadedReflection, RenderError> ShaderLoader::LoadReflection(std::s
                 reason = path + ": " + parsed.error().detail;
             } else {
                 return LoadedReflection{
-                    .reflection = std::move(*parsed), .origin = ShaderOrigin::Loaded, .fallbackReason = {}
+                    .reflection = std::move(*parsed),
+                    .origin = ShaderOrigin::Loaded,
+                    .fallbackReason = {},
                 };
             }
         }
@@ -103,7 +105,9 @@ std::expected<LoadedReflection, RenderError> ShaderLoader::LoadReflection(std::s
         return std::unexpected(std::move(parsed.error()));
     }
     return LoadedReflection{
-        .reflection = std::move(*parsed), .origin = ShaderOrigin::Builtin, .fallbackReason = std::move(reason)
+        .reflection = std::move(*parsed),
+        .origin = ShaderOrigin::Builtin,
+        .fallbackReason = std::move(reason),
     };
 }
 
@@ -140,7 +144,9 @@ std::expected<LoadedShader, RenderError> ShaderLoader::Load(std::string_view nam
         return std::unexpected(std::move(module.error()));
     }
     return LoadedShader{
-        .module = std::move(*module), .origin = ShaderOrigin::Builtin, .fallbackReason = std::move(reason)
+        .module = std::move(*module),
+        .origin = ShaderOrigin::Builtin,
+        .fallbackReason = std::move(reason),
     };
 }
 

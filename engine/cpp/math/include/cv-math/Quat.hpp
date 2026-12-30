@@ -110,7 +110,7 @@ inline Quat slerp(Quat a, Quat b, float t) noexcept
         .x = (a.x * wa) + (b.x * wb),
         .y = (a.y * wa) + (b.y * wb),
         .z = (a.z * wa) + (b.z * wb),
-        .w = (a.w * wa) + (b.w * wb)
+        .w = (a.w * wa) + (b.w * wb),
     };
 }
 

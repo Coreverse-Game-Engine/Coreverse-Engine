@@ -369,7 +369,7 @@ struct Scene {
         return true;
     }
 
-    bool RecordFrame(renderer::Frame& frame)
+    bool RecordFrame(renderer::Frame& frame) const
     {
         namespace m = cv_math;
         const float time = static_cast<float>(frameCounter) / 60.0F;

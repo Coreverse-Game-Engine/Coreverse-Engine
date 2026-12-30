@@ -92,7 +92,7 @@ template <std::size_t N> void expectFloats(const std::string& name, const std::a
     }
     for (std::size_t i = 0; i < N; ++i) {
         const double expected = std::strtod(it->second[i].c_str(), nullptr);
-        const double got = static_cast<double>(actual[i]);
+        const auto got = static_cast<double>(actual[i]);
         const double diff = got > expected ? got - expected : expected - got;
         const double magnitude = expected < 0.0 ? -expected : expected;
         if (!(diff <= 1e-5 * (1.0 + magnitude))) {
@@ -237,7 +237,7 @@ TEST_F(MathGolden, Inverse)
         const std::array<float, 16> id = arrayOf(srt * *inv);
         for (std::size_t i = 0; i < 16; ++i) {
             const float want = (i % 5 == 0) ? 1.0F : 0.0F;
-            if (!(id[i] - want < 1e-4F && want - id[i] < 1e-4F)) {
+            if (id[i] - want >= 1e-4F || want - id[i] >= 1e-4F) {
                 fail("srt * inverse(srt) is not the identity at element " + std::to_string(i));
                 break;
             }

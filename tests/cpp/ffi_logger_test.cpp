@@ -53,7 +53,7 @@ public:
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
 
-    const std::filesystem::path& path() const
+    [[nodiscard]] const std::filesystem::path& path() const
     {
         return path_;
     }
@@ -70,7 +70,7 @@ bool ReadFileContains(const std::filesystem::path& file, const std::string& need
     }
     std::ostringstream contents;
     contents << in.rdbuf();
-    return contents.str().find(needle) != std::string::npos;
+    return contents.str().contains(needle);
 }
 
 bool TestProducerRegistration()

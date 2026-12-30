@@ -203,7 +203,9 @@ void TestWelcomeDialog(ProjectService& service, const QString& parent)
     lists.show();
     QCoreApplication::processEvents(); // showing the dialog looks at the folders again
     const RecentProjectsModel* model = service.recentProjects();
-    Check(model->entryAt(0) && !model->entryAt(0)->exists, "the list marks the project whose folder is gone");
+    Check(
+        (model->entryAt(0) != nullptr) && !model->entryAt(0)->exists, "the list marks the project whose folder is gone"
+    );
     Check(!lists.grab().toImage().isNull(), "a row with a missing folder renders");
     lists.removeMissing();
     Check(

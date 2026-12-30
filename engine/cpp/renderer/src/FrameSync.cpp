@@ -47,14 +47,16 @@ std::expected<BeginFrameResult, RenderError> FrameSync::BeginFrame(Swapchain& sw
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "BeginFrame() called on an invalid FrameSync"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BeginFrame() called on an invalid FrameSync",
             }
         );
     }
     if (!swapchain.IsValid()) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "BeginFrame() called with an invalid Swapchain"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BeginFrame() called with an invalid Swapchain",
             }
         );
     }
@@ -66,14 +68,16 @@ std::expected<SwapchainStatus, RenderError> FrameSync::EndFrame(Swapchain& swapc
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "EndFrame() called on an invalid FrameSync"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "EndFrame() called on an invalid FrameSync",
             }
         );
     }
     if (!swapchain.IsValid()) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "EndFrame() called with an invalid Swapchain"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "EndFrame() called with an invalid Swapchain",
             }
         );
     }

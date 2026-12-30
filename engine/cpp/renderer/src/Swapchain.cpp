@@ -51,7 +51,8 @@ std::expected<void, RenderError> Swapchain::Recreate(const Surface& surface, con
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
             RenderError{
-                .code = RenderErrorCode::InitializationFailed, .detail = "Recreate() called on an invalid Swapchain"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "Recreate() called on an invalid Swapchain",
             }
         );
     }

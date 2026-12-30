@@ -241,11 +241,11 @@ void ProjectPanel::populate(QStandardItem* item)
         }
         const std::string relUtf8 = relPath.toStdString();
         const auto metadata = cv_ffi::vfs::GetMetadata(root, relUtf8);
-        children.push_back(
-            {.name = relPath.mid(relPath.lastIndexOf(QLatin1Char('/')) + 1),
-             .rel = relPath,
-             .isDir = metadata && metadata->isDir}
-        );
+        children.push_back({
+            .name = relPath.mid(relPath.lastIndexOf(QLatin1Char('/')) + 1),
+            .rel = relPath,
+            .isDir = metadata && metadata->isDir,
+        });
     }
     std::ranges::sort(children, [](const Child& a, const Child& b) {
         if (a.isDir != b.isDir) {

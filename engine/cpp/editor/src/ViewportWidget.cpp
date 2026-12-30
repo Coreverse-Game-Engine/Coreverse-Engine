@@ -22,7 +22,7 @@ ViewportWidget::ViewportWidget(QWidget* parent) : QWidget(parent)
 QSize ViewportWidget::pixelSize() const
 {
     const qreal ratio = devicePixelRatioF();
-    return QSize(static_cast<int>(std::lround(width() * ratio)), static_cast<int>(std::lround(height() * ratio)));
+    return {static_cast<int>(std::lround(width() * ratio)), static_cast<int>(std::lround(height() * ratio))};
 }
 
 QPaintEngine* ViewportWidget::paintEngine() const

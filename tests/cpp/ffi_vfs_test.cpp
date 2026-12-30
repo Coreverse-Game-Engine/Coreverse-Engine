@@ -56,7 +56,7 @@ public:
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
 
-    const std::filesystem::path& path() const
+    [[nodiscard]] const std::filesystem::path& path() const
     {
         return path_;
     }

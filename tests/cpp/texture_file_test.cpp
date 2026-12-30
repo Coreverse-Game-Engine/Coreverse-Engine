@@ -71,7 +71,7 @@ bool ExpectError(const std::vector<std::byte>& bytes, const char* expectedInMess
     if (parsed) {
         return Fail(label + ": a damaged file was accepted");
     }
-    if (parsed.error().find(expectedInMessage) == std::string::npos) {
+    if (!parsed.error().contains(expectedInMessage)) {
         return Fail(label + ": the message '" + parsed.error() + "' does not mention '" + expectedInMessage + "'");
     }
     return true;
@@ -116,7 +116,7 @@ bool TestRoundTrips()
         std::size_t offset = 0;
         for (std::uint32_t level = 0; level < c.mips; ++level) {
             const auto bytes = parsed->Level(level);
-            const std::size_t size =
+            const auto size =
                 static_cast<std::size_t>(renderer::TextureLevelSizeBytes(c.width, c.height, c.format, level));
             if (bytes.size() != size || parsed->LevelOffset(level) != offset ||
                 (size != 0 && bytes.data() != parsed->pixels.data() + offset)) {
@@ -238,10 +238,7 @@ bool TestRefusals()
     WriteWord(bad, 12, renderer::kTextureFileMaxDimension);
     WriteWord(bad, 16, 5); // Rgba16Float: 8 bytes per pixel
     WriteWord(bad, 20, 1);
-    if (!ExpectError(bad, "truncated", "a header that lies about a 2 GiB texture")) {
-        return false;
-    }
-    return true;
+    return ExpectError(bad, "truncated", "a header that lies about a 2 GiB texture");
 }
 
 bool TestDamage()

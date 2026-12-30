@@ -130,7 +130,9 @@ TextureLoader::Load(std::string_view name, const TextureLoadOptions& options) co
         return std::unexpected(std::move(image.error()));
     }
     return LoadedTexture{
-        .image = std::move(*image), .origin = TextureOrigin::Builtin, .fallbackReason = std::move(reason)
+        .image = std::move(*image),
+        .origin = TextureOrigin::Builtin,
+        .fallbackReason = std::move(reason),
     };
 }
 

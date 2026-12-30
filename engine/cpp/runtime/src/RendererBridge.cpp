@@ -68,7 +68,10 @@ renderer::ClearColor ClearColorAt(double seconds)
     }
     const double m = value - chroma;
     return renderer::ClearColor{
-        .r = static_cast<float>(r + m), .g = static_cast<float>(g + m), .b = static_cast<float>(b + m), .a = 1.0F
+        .r = static_cast<float>(r + m),
+        .g = static_cast<float>(g + m),
+        .b = static_cast<float>(b + m),
+        .a = 1.0F,
     };
 }
 
@@ -325,7 +328,7 @@ std::expected<bool, std::string> RendererBridge::DrawFrame(double seconds)
         }
     } else {
         namespace m = cv_math;
-        const float time = static_cast<float>(seconds);
+        const auto time = static_cast<float>(seconds);
         const float aspect = static_cast<float>(frame.extent.width) / static_cast<float>(frame.extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(time * kCubeSpinRadiansPerSecond) *
                               m::Mat4::fromRotationX(time * kCubeSpinRadiansPerSecond * 0.66F);

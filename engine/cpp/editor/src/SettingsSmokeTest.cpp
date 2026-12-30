@@ -18,7 +18,7 @@ namespace editor {
 namespace {
 
 namespace project = cv_ffi::project;
-using Platform = project::Platform;
+using project::Platform;
 using Tab = ProjectSettingsDialog::Tab;
 
 int g_failures = 0;

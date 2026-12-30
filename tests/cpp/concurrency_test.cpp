@@ -57,7 +57,7 @@ TEST(FfiConcurrency, DiagnosticsFromSeveralThreads)
     int lines = 0;
     std::ifstream log(project.path() / "Logs" / "latest.log");
     for (std::string line; std::getline(log, line);) {
-        lines += line.find("concurrent diagnostic") != std::string::npos ? 1 : 0;
+        lines += line.contains("concurrent diagnostic") ? 1 : 0;
     }
     EXPECT_EQ(lines, kThreads * kIterations) << "diagnostics were lost or interleaved";
 

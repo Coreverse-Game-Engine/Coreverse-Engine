@@ -58,7 +58,7 @@ CommandBuffer::PushConstants(const GraphicsPipeline& pipeline, const void* data,
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "PushConstants size does not match the pipeline's block"
+                .detail = "PushConstants size does not match the pipeline's block",
             }
         );
     }
@@ -76,7 +76,7 @@ std::expected<void, RenderError> CommandBuffer::BindParameterBlock(
         return std::unexpected(
             RenderError{
                 .code = RenderErrorCode::InitializationFailed,
-                .detail = "BindParameterBlock needs a valid pipeline and block"
+                .detail = "BindParameterBlock needs a valid pipeline and block",
             }
         );
     }

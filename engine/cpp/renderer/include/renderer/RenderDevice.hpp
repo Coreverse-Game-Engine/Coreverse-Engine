@@ -325,67 +325,67 @@ protected:
     /// actually calls to produce the Buffer it returns.
     static Buffer MakeBuffer(RenderDevice* device, void* nativeHandle, std::size_t size) noexcept
     {
-        return Buffer(device, nativeHandle, size);
+        return {device, nativeHandle, size};
     }
 
     /// Same purpose as MakeBuffer(), for Surface — see there.
     static Surface MakeSurface(RenderDevice* device, void* nativeHandle) noexcept
     {
-        return Surface(device, nativeHandle);
+        return {device, nativeHandle};
     }
 
     /// Same purpose as MakeBuffer(), for Swapchain — see there.
     static Swapchain
     MakeSwapchain(RenderDevice* device, void* nativeHandle, std::uint32_t imageCount, Extent2D extent) noexcept
     {
-        return Swapchain(device, nativeHandle, imageCount, extent);
+        return {device, nativeHandle, imageCount, extent};
     }
 
     /// Same purpose as MakeBuffer(), for CommandBuffer — see there.
     static CommandBuffer MakeCommandBuffer(RenderDevice* device, void* nativeHandle) noexcept
     {
-        return CommandBuffer(device, nativeHandle);
+        return {device, nativeHandle};
     }
 
     /// Same purpose as MakeBuffer(), for FrameSync — see there.
     static FrameSync MakeFrameSync(RenderDevice* device, void* nativeHandle, std::uint32_t framesInFlight) noexcept
     {
-        return FrameSync(device, nativeHandle, framesInFlight);
+        return {device, nativeHandle, framesInFlight};
     }
 
     /// Same purpose as MakeBuffer(), for GraphicsPipeline - see there.
     static GraphicsPipeline
     MakeGraphicsPipeline(RenderDevice* device, void* nativeHandle, std::uint32_t pushConstantSize) noexcept
     {
-        return GraphicsPipeline(device, nativeHandle, pushConstantSize);
+        return {device, nativeHandle, pushConstantSize};
     }
 
     /// Same purpose as MakeBuffer(), for ShaderModule - see there.
     static ShaderModule MakeShaderModule(RenderDevice* device, void* nativeHandle) noexcept
     {
-        return ShaderModule(device, nativeHandle);
+        return {device, nativeHandle};
     }
 
     /// Same purpose as MakeBuffer(), for Image (`resolvedDesc.mipLevels` already resolved) and Sampler.
     static Image MakeImage(RenderDevice* device, void* nativeHandle, const ImageDesc& resolvedDesc) noexcept
     {
-        return Image(device, nativeHandle, resolvedDesc);
+        return {device, nativeHandle, resolvedDesc};
     }
     static Sampler MakeSampler(RenderDevice* device, void* nativeHandle) noexcept
     {
-        return Sampler(device, nativeHandle);
+        return {device, nativeHandle};
     }
 
     /// Same purpose as MakeBuffer(), for ParameterLayout and ParameterBlock (`desc` is copied into the object).
     static ParameterLayout
     MakeParameterLayout(RenderDevice* device, void* nativeHandle, ParameterLayoutDesc desc) noexcept
     {
-        return ParameterLayout(device, nativeHandle, std::move(desc));
+        return {device, nativeHandle, std::move(desc)};
     }
     static ParameterBlock
     MakeParameterBlock(RenderDevice* device, void* nativeHandle, ParameterLayoutDesc desc) noexcept
     {
-        return ParameterBlock(device, nativeHandle, std::move(desc));
+        return {device, nativeHandle, std::move(desc)};
     }
 
     static const RenderDevice* DeviceOf(const Image& image) noexcept
