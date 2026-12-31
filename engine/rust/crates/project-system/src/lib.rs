@@ -66,6 +66,8 @@
 pub mod build_config;
 mod clock;
 pub mod create;
+#[cfg(feature = "logging")]
+mod diagnostics;
 mod document;
 pub mod error;
 pub mod events;
@@ -85,7 +87,7 @@ pub mod user_settings;
 pub use build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig, OptimizationLevel};
 pub use create::CreateOptions;
 pub use document::{FORMAT_VERSION_FIELD, FileWarning};
-pub use error::{ProjectError, ProjectResult};
+pub use error::{ErrorCode, ProjectError, ProjectResult};
 pub use events::{
     BuildConfigSaved, ManifestSaved, ProjectClosed, ProjectCreated, ProjectOpened,
     RecentProjectsChanged, SettingsSaved, UserSettingsSaved,
@@ -98,7 +100,7 @@ pub use layout::{ROOT_LAYOUT, RootLayout, root_dir_name};
 pub use manager::{Opened, ProjectManager};
 pub use manifest::{
     MANIFEST_EXTENSION, MAX_AUTHOR_LEN, MAX_DESCRIPTION_LEN, MAX_NAME_LEN, ProjectId,
-    ProjectManifest, engine_version, validate_name,
+    ProjectManifest, engine_version, parse_engine_version, validate_name,
 };
 pub use platform::Platform;
 pub use project::{

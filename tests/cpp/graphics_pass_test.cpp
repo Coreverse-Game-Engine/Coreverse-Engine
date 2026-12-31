@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -26,15 +27,15 @@
 #include "renderer/RenderDeviceFactory.hpp"
 #include "renderer/ShaderLoader.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -84,7 +85,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -98,10 +99,13 @@ struct DummyWindow {
     }
 
     /// Keeps the window responsive while the loop runs.
+    // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -116,7 +120,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -165,6 +169,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -187,13 +193,15 @@ constexpr int kSkipExitCode = 0;
 /// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
-    #if defined(_WIN32)
+    #ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -308,8 +316,8 @@ struct Scene {
         }
 
         renderer::GraphicsPipelineDesc pipelineDesc{};
-        pipelineDesc.vertex = {&shader->module, renderer::kColoredMeshVertexEntry};
-        pipelineDesc.fragment = {&shader->module, renderer::kColoredMeshFragmentEntry};
+        pipelineDesc.vertex = {.module = &shader->module, .entryPoint = renderer::kColoredMeshVertexEntry};
+        pipelineDesc.fragment = {.module = &shader->module, .entryPoint = renderer::kColoredMeshFragmentEntry};
         pipelineDesc.vertexStride = sizeof(renderer::ColoredVertex);
         pipelineDesc.vertexAttributes = renderer::kColoredVertexAttributes;
         pipelineDesc.pushConstantSize = renderer::kColoredMeshPushConstantSize;
@@ -367,14 +375,16 @@ struct Scene {
         return true;
     }
 
-    bool RecordFrame(renderer::Frame& frame)
+    bool RecordFrame(renderer::Frame& frame) const
     {
         namespace m = cv_math;
         const float time = static_cast<float>(frameCounter) / 60.0F;
         const renderer::Extent2D extent = swapchain.GetExtent();
         const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(time * 0.9F) * m::Mat4::fromRotationX(time * 0.6F);
-        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 view = m::Mat4::lookAtRh(
+            {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+        );
         const m::Mat4 proj = m::Mat4::perspectiveRh(1.0471976F, aspect, 0.1F, 100.0F);
         const m::Mat4 mvp = proj * view * model;
 
@@ -383,7 +393,7 @@ struct Scene {
             return Fail("CommandBuffer::Begin failed", r.error());
         }
         renderer::RenderingDesc rendering{};
-        rendering.color = {0.05F, 0.05F, 0.08F, 1.0F};
+        rendering.color = {.r = 0.05F, .g = 0.05F, .b = 0.08F, .a = 1.0F};
         rendering.clearDepth = 1.0F;
         if (auto r = cb.BeginRendering(swapchain, frame.imageIndex, rendering); !r) {
             return Fail("BeginRendering failed", r.error());
@@ -529,8 +539,8 @@ bool CheckMisuse(Scene& scene)
         return Fail("ShaderLoader::Load(colored_mesh) failed", shader.error());
     }
     renderer::GraphicsPipelineDesc badPush{};
-    badPush.vertex = {&shader->module, renderer::kColoredMeshVertexEntry};
-    badPush.fragment = {&shader->module, renderer::kColoredMeshFragmentEntry};
+    badPush.vertex = {.module = &shader->module, .entryPoint = renderer::kColoredMeshVertexEntry};
+    badPush.fragment = {.module = &shader->module, .entryPoint = renderer::kColoredMeshFragmentEntry};
     badPush.pushConstantSize = 130;
     if (scene.device->CreateGraphicsPipeline(scene.swapchain, badPush)) {
         return Fail("CreateGraphicsPipeline with an oversized push constant block unexpectedly succeeded");
@@ -540,22 +550,22 @@ bool CheckMisuse(Scene& scene)
     // stage mix-up (the fragment entry as the vertex stage) all fail with a message, and none of
     // them reaches the validation layer.
     renderer::GraphicsPipelineDesc badEntry{};
-    badEntry.vertex = {&shader->module, "noSuchEntry"};
-    badEntry.fragment = {&shader->module, renderer::kColoredMeshFragmentEntry};
+    badEntry.vertex = {.module = &shader->module, .entryPoint = "noSuchEntry"};
+    badEntry.fragment = {.module = &shader->module, .entryPoint = renderer::kColoredMeshFragmentEntry};
     if (scene.device->CreateGraphicsPipeline(scene.swapchain, badEntry)) {
         return Fail("CreateGraphicsPipeline with an unknown entry point unexpectedly succeeded");
     }
-    badEntry.vertex = {&shader->module, ""};
+    badEntry.vertex = {.module = &shader->module, .entryPoint = ""};
     if (scene.device->CreateGraphicsPipeline(scene.swapchain, badEntry)) {
         return Fail("CreateGraphicsPipeline with an empty entry point name unexpectedly succeeded");
     }
-    badEntry.vertex = {&shader->module, renderer::kColoredMeshFragmentEntry}; // wrong stage
+    badEntry.vertex = {.module = &shader->module, .entryPoint = renderer::kColoredMeshFragmentEntry}; // wrong stage
     if (scene.device->CreateGraphicsPipeline(scene.swapchain, badEntry)) {
         return Fail("CreateGraphicsPipeline with a fragment entry point as the vertex stage unexpectedly succeeded");
     }
     renderer::GraphicsPipelineDesc noModule{};
-    noModule.vertex = {nullptr, renderer::kColoredMeshVertexEntry};
-    noModule.fragment = {&shader->module, renderer::kColoredMeshFragmentEntry};
+    noModule.vertex = {.module = nullptr, .entryPoint = renderer::kColoredMeshVertexEntry};
+    noModule.fragment = {.module = &shader->module, .entryPoint = renderer::kColoredMeshFragmentEntry};
     if (scene.device->CreateGraphicsPipeline(scene.swapchain, noModule)) {
         return Fail("CreateGraphicsPipeline without a vertex module unexpectedly succeeded");
     }
@@ -566,7 +576,10 @@ bool CheckMisuse(Scene& scene)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "graphics_pass_test: no dummy window implementation for this platform\n");
@@ -590,7 +603,7 @@ int main()
     }
     std::printf(
         "device: %s, validation %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off"
     );
 
@@ -643,4 +656,11 @@ int main()
     std::printf("graphics pass OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(GraphicsPass, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

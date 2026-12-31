@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_IMAGE_HPP
+#define COREVERSE_RENDERER_RENDERER_IMAGE_HPP
 
 #include <algorithm>
 #include <bit>
@@ -45,9 +46,9 @@ enum class ImageFormat {
 /// GenerateMips() need.
 enum class ImageUsage : std::uint32_t {
     None = 0,
-    Sampled = 1u << 0,
-    TransferSrc = 1u << 1,
-    TransferDst = 1u << 2,
+    Sampled = 1U << 0,
+    TransferSrc = 1U << 1,
+    TransferDst = 1U << 2,
 };
 
 constexpr ImageUsage operator|(ImageUsage lhs, ImageUsage rhs) noexcept
@@ -63,13 +64,13 @@ constexpr bool HasFlag(ImageUsage value, ImageUsage flag) noexcept
 /// Number of mip levels of a full chain down to 1x1 for a width x height base level.
 [[nodiscard]] constexpr std::uint32_t FullMipChainLength(std::uint32_t width, std::uint32_t height) noexcept
 {
-    return static_cast<std::uint32_t>(std::bit_width(std::max({width, height, 1u})));
+    return static_cast<std::uint32_t>(std::bit_width(std::max({width, height, 1U})));
 }
 
 /// Size of mip `level` for a base dimension (halved per level, never below 1).
 [[nodiscard]] constexpr std::uint32_t MipDimension(std::uint32_t baseDimension, std::uint32_t level) noexcept
 {
-    return std::max(baseDimension >> std::min(level, 31u), 1u);
+    return std::max(baseDimension >> std::min(level, 31U), 1U);
 }
 
 /// A single-layer 2D image.
@@ -165,3 +166,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_IMAGE_HPP

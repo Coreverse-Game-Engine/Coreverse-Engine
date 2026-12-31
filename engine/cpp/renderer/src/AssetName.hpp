@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_ASSETNAME_HPP
+#define COREVERSE_RENDERER_ASSETNAME_HPP
 
 #include <algorithm>
 #include <string_view>
@@ -31,3 +32,5 @@ namespace renderer::detail {
 }
 
 } // namespace renderer::detail
+
+#endif // COREVERSE_RENDERER_ASSETNAME_HPP

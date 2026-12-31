@@ -1,0 +1,18 @@
+# ThreadSanitizer suppressions of the validation phase. Every entry needs its reason.
+
+# Rust is not instrumented: TSan does not see Rust's locks (futex based), so memory that one thread's
+# Rust code hands to another's through a lock looks like a race. The names match unsymbolised (v0 mangled) frames, the paths match the source files of
+# the standard library and of the engine's crates when the symbolizer demangles the names.
+race:^_RN
+race:^_RIN
+race:library/std/src/
+race:library/core/src/
+race:library/alloc/src/
+race:engine/rust/
+
+# Qt is not instrumented either: its mutexes and event queue are invisible to TSan, so posted events
+# (freed by the receiving thread) look like races. The first form is for a shared Qt, the symbol form
+# also matches a statically linked one (the default vcpkg triplet on Linux).
+called_from_lib:libQt6Core.so
+called_from_lib:libQt6Gui.so
+race:QCoreApplicationPrivate::sendPostedEvents

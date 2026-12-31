@@ -11,7 +11,7 @@ pub mod context;
 pub mod error;
 /// Free functions for reading/writing through the global [`VfsContext`].
 pub mod file_manager;
-/// On-disk layout of the packed archive format (`.coreproject`-adjacent).
+/// On-disk layout of the packed archive format (`.cvpack`).
 pub mod format;
 /// Root-relative path type ([`VfsPath`]) and its parsing/validation.
 pub mod path;

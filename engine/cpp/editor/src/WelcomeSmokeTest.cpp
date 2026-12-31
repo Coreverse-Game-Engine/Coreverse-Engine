@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <algorithm>
 #include <cstdio>
 
 #include <QTemporaryDir>
@@ -24,6 +25,8 @@ namespace {
 
 namespace project = cv_ffi::project;
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_failures = 0;
 
 void Check(bool ok, const char* what)
@@ -36,12 +39,7 @@ void Check(bool ok, const char* what)
 
 bool Contains(const QStringList& list, const QString& part)
 {
-    for (const QString& entry : list) {
-        if (entry.contains(part)) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(list, [&](const auto& entry) { return entry.contains(part); });
 }
 
 /// Makes a file with this content (and its folders).
@@ -207,7 +205,9 @@ void TestWelcomeDialog(ProjectService& service, const QString& parent)
     lists.show();
     QCoreApplication::processEvents(); // showing the dialog looks at the folders again
     const RecentProjectsModel* model = service.recentProjects();
-    Check(model->entryAt(0) && !model->entryAt(0)->exists, "the list marks the project whose folder is gone");
+    Check(
+        (model->entryAt(0) != nullptr) && !model->entryAt(0)->exists, "the list marks the project whose folder is gone"
+    );
     Check(!lists.grab().toImage().isNull(), "a row with a missing folder renders");
     lists.removeMissing();
     Check(

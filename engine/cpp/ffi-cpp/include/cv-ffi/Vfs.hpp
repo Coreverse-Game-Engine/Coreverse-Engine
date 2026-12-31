@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_VFS_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_VFS_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -46,7 +47,7 @@ struct Metadata {
 /// Initializes the global VFS context against the real OS filesystem (see
 /// `vfs_crate::VfsContext::init`). `projectRoot` is the directory each
 /// registered root's dev path is relative to; `archivePath` is the
-/// `.coreproject` file to serve packed roots from — leave it unset unless
+/// `.cvpack` file to serve packed roots from — leave it unset unless
 /// `mode` is `Mode::Release` and at least one registered root is packed.
 ///
 /// **Can only succeed once per process** (see `vfs_crate::VfsContext`'s
@@ -88,3 +89,5 @@ AddFile(std::string_view src, Root destRoot, std::optional<std::string_view> des
 [[nodiscard]] std::expected<std::pair<Root, std::string>, std::string> NewTempPath(std::string_view nameHint);
 
 } // namespace cv_ffi::vfs
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_VFS_HPP

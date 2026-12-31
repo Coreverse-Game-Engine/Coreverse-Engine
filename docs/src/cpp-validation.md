@@ -22,7 +22,7 @@ python devkit/scripts/run_cpp_validation.py --self-test          # unit tests of
 
 ## In CI
 
-`.github/workflows/validation.yml` runs the tool with `--exclude-label gpu --no-validation`: Linux on every C++ change,
+`.github/workflows/validation.yml` runs the tool with `--exclude-label gpu --exclude-label gui --no-validation`: Linux on every C++ change,
 Windows and macOS every night. Details: [Continuous integration](ci.md#c-validation-jobs).
 
 ## Per-platform defaults
@@ -61,7 +61,7 @@ permission the first time (Developer Tools access).
 | `--compiler auto\|clang\|gcc` | Linux compiler |
 | `--config NAME` | CMake configuration (default `RelWithDebInfo`) |
 | `--validation` / `--no-validation` | request / skip the Vulkan validation layers |
-| `--exclude-label LABEL` | skip the CTest tests with this label (repeatable), for example `gpu` on a machine without a Vulkan device |
+| `--exclude-label LABEL` | skip the CTest tests with this label (repeatable), for example `gpu` on a machine without a Vulkan device, or `gui` where there is no display for the editor tests |
 | `--no-editor` | do not build the Qt editor |
 | `--keep-build` | keep `build/validation-*` of earlier runs |
 | `--clean-vcpkg` | delete `vcpkg_installed` first (full dependency rebuild) |
@@ -102,3 +102,79 @@ The exit code is 0 only when every selected phase passed (2 when a prerequisite 
   cannot cause `0xC0000139`.
 * On clang-cl, UBSan's `object-size` check is off by default: it reports empty lambda base classes
   (`std::visit` over an overload set) as "insufficient space". `-DCV_SANITIZE_OBJECT_SIZE=ON` re-enables it.
+
+## GoogleTest
+
+GoogleTest (from vcpkg) is the framework for the C++ tests; the test binaries use it. Command-line checks of
+programs (`ExpectRun.cmake`, the editor smoke runs) stay plain CTest tests.
+`tests/cpp/CMakeLists.txt` registers a binary with `cv_discover_gtests(<target> <labels>)`: each `TEST`
+becomes a CTest test named `<target>.<Suite>.<Case>`, so the validation phases run them one by one.
+Shared test code is in `tests/cpp/support` (`cv_test::TempDir`, a `main()` for tests that need a Qt
+event loop, the Vulkan device fixtures).
+
+## clang-tidy
+
+`--phase tidy` configures and builds `build/validation-tidy` (for the generated headers and
+`compile_commands.json`), then runs clang-tidy with the repository's `.clang-tidy` on every source of
+`engine/cpp` and `tests/cpp`. Third-party and generated files are left out.
+
+Findings recorded in `devkit/scripts/cpp_validation/baselines/clang-tidy-<platform>.json` are accepted; any other
+finding, and every compile error, fails the phase. The report is `logs/tidy_report.txt`.
+
+Create or refresh the baseline, then commit it:
+
+```
+python devkit/scripts/run_cpp_validation.py --phase tidy --update-tidy-baseline
+```
+
+The baseline depends on the platform and the clang-tidy version: create it on the host and with the
+LLVM release that run the check. It stores no line numbers, so moving code does not create new findings;
+renaming a file does.
+
+## cppcheck
+
+`--phase cppcheck` needs no configure or build: it reads the sources and the project's own headers of
+`engine/cpp` and `tests/cpp` (third-party headers are left out) and finishes quickly. `--library=qt`
+applies to the Qt sources only. Suppressions, each with its reason, are in
+`devkit/scripts/cpp_validation/cppcheck-suppressions.txt`.
+
+It works like the clang-tidy phase: the baseline is `baselines/cppcheck-<platform>.json`, a new finding fails the
+phase, and so does a file cppcheck could not analyse (e.g. `syntaxError`, `unknownMacro`). The reports
+are `logs/cppcheck_report.txt` and `logs/cppcheck_{plain,qt}.xml`.
+
+```
+python devkit/scripts/run_cpp_validation.py --phase cppcheck --update-cppcheck-baseline
+```
+
+## ThreadSanitizer
+
+`--phase tsan` builds with `CV_SANITIZE=thread` and runs every CTest test except the `gpu` ones (the
+Vulkan loader, layer and drivers are not instrumented). It runs on Linux (also WSL2) and macOS; on
+Windows, which has no ThreadSanitizer, the summary reports it as SKIPPED.
+
+Only the C++ code is instrumented. A race inside the Rust static library is not seen, and ordering that
+Rust or an uninstrumented library (Qt) provides can look like a race. Suppress such a report in
+`devkit/scripts/cpp_validation/tsan-suppressions.txt`, with the reason.
+
+No display is needed: the editor tests use Qt's `offscreen` platform in this build.
+
+```
+python3 devkit/scripts/run_cpp_validation.py --phase tsan
+```
+
+## In CI
+
+`validation.yml` runs on every C++ change (`ci.yml`) and nightly (`cache-warm.yml`):
+
+| Job | Phases | Runs |
+|---|---|---|
+| `linux`, `windows`, `macos` | `debugger`, `asan`, `ubsan` | Linux always, the others nightly |
+| `static` | `tidy`, `cppcheck` | always, on Linux |
+| `tsan` | `tsan` | always, on Linux |
+
+The jobs name their phases with `--phase`; a new phase has to be added to a job to run in CI.
+
+Baselines are per platform (`<platform>` is `windows`, `linux` or `macos`). While a Linux baseline is
+missing, the `static` job writes it, warns, and enforces nothing for that tool: download the
+`static-analysis-baselines` artifact and commit the file.
+

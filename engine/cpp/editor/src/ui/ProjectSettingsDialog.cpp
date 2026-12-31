@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <array>
 
 #include <QTabWidget>
@@ -28,27 +29,35 @@ namespace project = cv_ffi::project;
 using project::Platform;
 
 struct PlatformEntry {
-    Platform platform;
-    const char* label;
+    Platform platform{};
+    const char* label{};
 };
-constexpr std::array<PlatformEntry, 5> kPlatforms{{
-    {Platform::Windows, "Windows"},
-    {Platform::Linux, "Linux"},
-    {Platform::MacOS, "macOS"},
-    {Platform::Android, "Android"},
-    {Platform::IOS, "iOS"},
-}};
+constexpr std::array<PlatformEntry, 5> kPlatforms{
+    {
+        {.platform = Platform::Windows, .label = "Windows"},
+        {.platform = Platform::Linux, .label = "Linux"},
+        {.platform = Platform::MacOS, .label = "macOS"},
+        {.platform = Platform::Android, .label = "Android"},
+        {.platform = Platform::IOS, .label = "iOS"},
+    },
+};
 
 constexpr std::array<const char*, 3> kOptimizations{"Debug", "Release", "Dist"};
 
+// QStringLiteral does not allocate
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const QString kErrorStyle = QStringLiteral("border: 1px solid #c0392b;");
 
 QString PlatformLabel(int number)
 {
-    for (const PlatformEntry& entry : kPlatforms) {
-        if (static_cast<int>(entry.platform) == number) {
-            return QString::fromLatin1(entry.label);
-        }
+    // Not "auto*": a std::array iterator is a pointer in libstdc++, but a class type in MSVC's STL.
+    //
+    // NOLINTNEXTLINE(readability-qualified-auto)
+    if (const auto it = std::ranges::find_if(
+            kPlatforms, [&](const auto& entry) { return static_cast<int>(entry.platform) == number; }
+        );
+        it != std::ranges::end(kPlatforms)) {
+        return QString::fromLatin1(it->label);
     }
     return {};
 }
@@ -323,7 +332,7 @@ ProjectSettingsDialog::ProjectSettingsDialog(ProjectService& service, QWidget* p
 
 ProjectSettingsDialog::GeneralState ProjectSettingsDialog::readGeneral() const
 {
-    return {m_description->text().trimmed(), m_author->text().trimmed()};
+    return {.description = m_description->text().trimmed(), .author = m_author->text().trimmed()};
 }
 
 void ProjectSettingsDialog::writeGeneral(const GeneralState& state)
@@ -369,10 +378,10 @@ void ProjectSettingsDialog::writeUserSettings(const SettingsState& state)
 ProjectSettingsDialog::BuildState ProjectSettingsDialog::readBuild() const
 {
     return {
-        m_buildOptimization->currentIndex(),
-        m_buildTriple->text().trimmed(),
-        m_buildDir->text().trimmed(),
-        m_buildName->text().trimmed()
+        .optimization = m_buildOptimization->currentIndex(),
+        .triple = m_buildTriple->text().trimmed(),
+        .dir = m_buildDir->text().trimmed(),
+        .name = m_buildName->text().trimmed(),
     };
 }
 
@@ -586,7 +595,8 @@ void ProjectSettingsDialog::loadAll()
 
     if (const auto& info = m_service.info(); info) {
         m_loadedGeneral = {
-            QString::fromStdString(info->description), info->author ? QString::fromStdString(*info->author) : QString()
+            .description = QString::fromStdString(info->description),
+            .author = info->author ? QString::fromStdString(*info->author) : QString(),
         };
     }
     writeGeneral(m_loadedGeneral);
@@ -654,12 +664,13 @@ bool ProjectSettingsDialog::loadBuildConfigs()
 
     const bool any = m_buildPlatform->count() > 0;
     m_buildNone->setVisible(!any);
-    for (QWidget* widget :
-         {static_cast<QWidget*>(m_buildPlatform),
-          static_cast<QWidget*>(m_buildOptimization),
-          static_cast<QWidget*>(m_buildTriple),
-          static_cast<QWidget*>(m_buildDir),
-          static_cast<QWidget*>(m_buildName)}) {
+    for (QWidget* widget : {
+             static_cast<QWidget*>(m_buildPlatform),
+             static_cast<QWidget*>(m_buildOptimization),
+             static_cast<QWidget*>(m_buildTriple),
+             static_cast<QWidget*>(m_buildDir),
+             static_cast<QWidget*>(m_buildName),
+         }) {
         widget->setEnabled(any);
     }
     if (any) {

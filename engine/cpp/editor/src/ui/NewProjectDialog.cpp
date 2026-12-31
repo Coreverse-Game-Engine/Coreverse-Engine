@@ -15,6 +15,7 @@
 #include <QRegularExpressionValidator>
 #include <QStandardPaths>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <utility>
@@ -29,18 +30,22 @@ using cv_ffi::project::Platform;
 
 /// The platforms in the order the dialog lists them.
 struct PlatformEntry {
-    Platform platform;
-    const char* label;
+    Platform platform{};
+    const char* label{};
 };
-constexpr std::array<PlatformEntry, 5> kPlatforms{{
-    {Platform::Windows, "Windows"},
-    {Platform::Linux, "Linux"},
-    {Platform::MacOS, "macOS"},
-    {Platform::Android, "Android"},
-    {Platform::IOS, "iOS"},
-}};
+constexpr std::array<PlatformEntry, 5> kPlatforms{
+    {
+        {.platform = Platform::Windows, .label = "Windows"},
+        {.platform = Platform::Linux, .label = "Linux"},
+        {.platform = Platform::MacOS, .label = "macOS"},
+        {.platform = Platform::Android, .label = "Android"},
+        {.platform = Platform::IOS, .label = "iOS"},
+    },
+};
 
 /// Characters that cannot be in a folder name on some platform the editor runs on.
+// QStringLiteral does not allocate
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const QString kIllegalNameCharacters = QStringLiteral("<>:\"/\\|?*");
 
 QString DefaultLocation()
@@ -54,12 +59,14 @@ QString DefaultLocation()
 
 } // namespace
 
-NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : QDialog(parent), m_service(service)
+NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent)
+    : QDialog(parent), m_service(service), m_name(new QLineEdit(this)), m_description(new QLineEdit(this)),
+      m_author(new QLineEdit(this)), m_engineVersion(new QLineEdit(this)), m_preview(new QLabel(this)),
+      m_error(new QLabel(this)), m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
 {
     setWindowTitle(tr("New Project"));
     setModal(true);
 
-    m_name = new QLineEdit(this);
     m_name->setPlaceholderText(tr("My Game"));
     m_name->setMaxLength(64);
 
@@ -71,10 +78,6 @@ NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : Q
     locationRow->addWidget(m_location, 1);
     locationRow->addWidget(browse);
 
-    m_description = new QLineEdit(this);
-    m_author = new QLineEdit(this);
-
-    m_engineVersion = new QLineEdit(this);
     m_engineVersion->setPlaceholderText(tr("the version of this engine"));
     m_engineVersion->setValidator(
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{1,4}(\\.[0-9]{0,4}){0,2}")), this)
@@ -96,14 +99,14 @@ NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : Q
         m_platformBoxes.push_back(check);
     }
 
-    m_preview = new QLabel(this);
+    // the Qt parent owns the object
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
     m_preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_preview->setWordWrap(true);
-    m_error = new QLabel(this);
+
     m_error->setWordWrap(true);
     m_error->setStyleSheet(QStringLiteral("color: #c0392b;"));
 
-    m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     m_buttons->button(QDialogButtonBox::Ok)->setText(tr("Create"));
 
     auto* layout = new QVBoxLayout(this);
@@ -212,10 +215,10 @@ QString NewProjectDialog::textProblem(bool* complete) const
         *complete = false;
         return {};
     }
-    for (const QChar character : name) {
-        if (kIllegalNameCharacters.contains(character) || character.unicode() < 0x20) {
-            return tr("The name cannot contain any of these characters: %1").arg(kIllegalNameCharacters);
-        }
+    if (std::ranges::any_of(name, [](const QChar character) {
+            return kIllegalNameCharacters.contains(character) || character.unicode() < 0x20;
+        })) {
+        return tr("The name cannot contain any of these characters: %1").arg(kIllegalNameCharacters);
     }
     if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')) || name == QLatin1String(".") ||
         name == QLatin1String("..")) {

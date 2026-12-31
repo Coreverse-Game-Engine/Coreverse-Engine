@@ -38,17 +38,19 @@ struct RootEntry {
 };
 
 /// The folders of a project: the ones kept in version control first, then the generated ones.
-constexpr std::array<RootEntry, 9> kRoots{{
-    {cv_ffi::vfs::Root::Assets, "Assets"},
-    {cv_ffi::vfs::Root::Config, "Config"},
-    {cv_ffi::vfs::Root::Mods, "Mods"},
-    {cv_ffi::vfs::Root::Packages, "Packages"},
-    {cv_ffi::vfs::Root::Source, "Source"},
-    {cv_ffi::vfs::Root::Build, "Build"},
-    {cv_ffi::vfs::Root::Cache, "Cache"},
-    {cv_ffi::vfs::Root::Logs, "Logs"},
-    {cv_ffi::vfs::Root::Temp, "Temp"},
-}};
+constexpr std::array<RootEntry, 9> kRoots{
+    {
+        {.root = cv_ffi::vfs::Root::Assets, .name = "Assets"},
+        {.root = cv_ffi::vfs::Root::Config, .name = "Config"},
+        {.root = cv_ffi::vfs::Root::Mods, .name = "Mods"},
+        {.root = cv_ffi::vfs::Root::Packages, .name = "Packages"},
+        {.root = cv_ffi::vfs::Root::Source, .name = "Source"},
+        {.root = cv_ffi::vfs::Root::Build, .name = "Build"},
+        {.root = cv_ffi::vfs::Root::Cache, .name = "Cache"},
+        {.root = cv_ffi::vfs::Root::Logs, .name = "Logs"},
+        {.root = cv_ffi::vfs::Root::Temp, .name = "Temp"},
+    },
+};
 
 QLabel* MakeValueLabel(QWidget* parent)
 {
@@ -69,23 +71,19 @@ QStandardItem* MakePlaceholder()
 } // namespace
 
 ProjectPanel::ProjectPanel(ProjectService& service, QWidget* parent)
-    : QDockWidget(tr("Project"), parent), m_service(service)
+    : QDockWidget(tr("Project"), parent), m_service(service), m_nameLabel(new QLabel(this)),
+      m_engineLabel(MakeValueLabel(this)), m_authorLabel(MakeValueLabel(this)),
+      m_descriptionLabel(MakeValueLabel(this)), m_folderLabel(MakeValueLabel(this)), m_idLabel(MakeValueLabel(this)),
+      m_warningsLabel(MakeValueLabel(this)), m_tree(new QTreeView(this)), m_model(new QStandardItemModel(this))
 {
     setObjectName(QStringLiteral("ProjectPanel"));
     takeSnapshot();
 
-    m_nameLabel = new QLabel(this);
     QFont nameFont = m_nameLabel->font();
     nameFont.setBold(true);
     nameFont.setPointSizeF(nameFont.pointSizeF() * 1.25);
     m_nameLabel->setFont(nameFont);
     m_nameLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_engineLabel = MakeValueLabel(this);
-    m_authorLabel = MakeValueLabel(this);
-    m_descriptionLabel = MakeValueLabel(this);
-    m_folderLabel = MakeValueLabel(this);
-    m_idLabel = MakeValueLabel(this);
-    m_warningsLabel = MakeValueLabel(this);
 
     auto* form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
@@ -96,8 +94,6 @@ ProjectPanel::ProjectPanel(ProjectService& service, QWidget* parent)
     form->addRow(tr("Id"), m_idLabel);
     form->addRow(tr("Notes"), m_warningsLabel);
 
-    m_model = new QStandardItemModel(this);
-    m_tree = new QTreeView(this);
     m_tree->setModel(m_model);
     m_tree->setHeaderHidden(true);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -228,7 +224,7 @@ void ProjectPanel::populate(QStandardItem* item)
     struct Child {
         QString name;
         QString rel;
-        bool isDir;
+        bool isDir{};
     };
     std::vector<Child> children;
     children.reserve(listed->size());
@@ -239,9 +235,11 @@ void ProjectPanel::populate(QStandardItem* item)
         }
         const std::string relUtf8 = relPath.toStdString();
         const auto metadata = cv_ffi::vfs::GetMetadata(root, relUtf8);
-        children.push_back(
-            {relPath.mid(relPath.lastIndexOf(QLatin1Char('/')) + 1), relPath, metadata && metadata->isDir}
-        );
+        children.push_back({
+            .name = relPath.mid(relPath.lastIndexOf(QLatin1Char('/')) + 1),
+            .rel = relPath,
+            .isDir = metadata && metadata->isDir,
+        });
     }
     std::ranges::sort(children, [](const Child& a, const Child& b) {
         if (a.isDir != b.isDir) {
@@ -304,7 +302,7 @@ void ProjectPanel::expand(const QModelIndex& index)
     m_tree->expand(index);
 }
 
-bool ProjectPanel::isAvailable(const QModelIndex& index) const
+bool ProjectPanel::isAvailable(const QModelIndex& index)
 {
     return index.isValid() && index.data(kAvailableRole).toBool();
 }

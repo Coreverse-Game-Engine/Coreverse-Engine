@@ -1,0 +1,7 @@
+// cppcheck suppressions of the validation phase. Every entry needs its reason.
+// A single finding in the code is silenced next to it instead: // cppcheck-suppress <id>
+
+// Third-party and system headers (Qt, Vulkan, the standard library, GoogleTest, the generated ffi.h)
+// are not given to cppcheck: analysing them takes far longer and reports nothing about this project.
+missingInclude
+missingIncludeSystem

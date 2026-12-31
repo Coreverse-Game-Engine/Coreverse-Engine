@@ -531,6 +531,7 @@ name = "ecs"
 version = "0.1.0"
 dependencies = [
  "ccore",
+ "criterion",
  "event",
  "math",
  "object-system",
@@ -585,10 +586,14 @@ version = "0.1.0"
 dependencies = [
  "camino",
  "ccore",
+ "event",
+ "fs",
  "log-core",
  "log-sinks",
  "memory",
  "platform",
+ "project-system",
+ "tempfile",
  "vfs",
 ]
 
@@ -1309,6 +1314,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 name = "oop"
 version = "0.1.0"
 dependencies = [
+ "ecs",
  "event",
  "math",
  "object-system",
@@ -1481,6 +1487,7 @@ dependencies = [
  "event",
  "fs",
  "inventory",
+ "log-core",
  "platform",
  "reflection",
  "root",

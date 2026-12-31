@@ -5,11 +5,11 @@ from __future__ import annotations
 import argparse
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 
-from . import toolchain
+from . import cppcheck, tidy, toolchain
 from .common import print_status, remove_tree, run_logged, which_tool
 from .context import Context
 from .ctest_tools import discover_tests, run_ctest_phase
@@ -20,6 +20,9 @@ PHASES = (
     ("debugger", "Debugger"),
     ("asan", "AddressSanitizer"),
     ("ubsan", "UndefinedBehaviorSanitizer"),
+    ("tsan", "ThreadSanitizer"),
+    ("tidy", "clang-tidy"),
+    ("cppcheck", "cppcheck"),
 )
 PHASE_ALIASES = {"lldb": "debugger", "gdb": "debugger"}   # --phase lldb is the old spelling
 
@@ -34,9 +37,12 @@ class PhaseResult:
     failures: int = 0
     skipped: int = 0
     detail: str = ""
+    not_applicable: str = ""     # why the phase cannot run on this host; it then does not fail the run
 
     @property
     def ok(self) -> bool:
+        if self.not_applicable:
+            return True
         return self.configured and self.built and self.tested and self.failures == 0
 
 
@@ -48,8 +54,8 @@ def repo_root() -> Path:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="run_cpp_validation.py",
-        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer and UBSan "
-                    "(Windows, Linux, macOS).",
+        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, UBSan, TSan, "
+                    "clang-tidy and cppcheck (Windows, Linux, macOS).",
     )
     parser.add_argument("--phase", action="append",
                         choices=[name for name, _ in PHASES] + sorted(PHASE_ALIASES),
@@ -76,6 +82,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--strict-debugger", action="store_true",
                         help="a test whose debugger session crashed or hung counts as failed "
                              "(also CV_DEBUGGER_STRICT=1)")
+    parser.add_argument("--update-tidy-baseline", action="store_true",
+                        help="record the current clang-tidy findings as the accepted baseline")
+    parser.add_argument("--update-cppcheck-baseline", action="store_true",
+                        help="record the current cppcheck findings as the accepted baseline")
     parser.add_argument("--dry-run", action="store_true",
                         help="print what would run (commands, directories) without running anything")
     parser.add_argument("--self-test", action="store_true", help="run the unit tests of this package and exit")
@@ -111,6 +121,9 @@ def write_summary(ctx: Context, results: list[PhaseResult], started: float) -> b
         "",
     ]
     for result in results:
+        if result.not_applicable:
+            lines.append(f"{result.name.upper()}: SKIPPED | {result.not_applicable}")
+            continue
         status = "PASS" if result.ok else "FAIL / INCOMPLETE"
         lines.append(
             f"{result.name.upper()}: {status} | configured={result.configured} "
@@ -204,7 +217,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     # Clean only this runner's build trees and logs; regular build presets stay untouched.
     if not ctx.keep_build:
-        for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan")]:
+        for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan"),
+                     ctx.build_dir("tidy"), ctx.build_dir("tsan")]:
             if path.exists():
                 print_status(f"Cleaning: {path}")
                 if not ctx.dry_run:
@@ -231,8 +245,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = PhaseResult(name=display)
         results.append(result)
         position = f"[{len(results)}/{total}] {display}"
+        if phase == "tsan" and profile.system == "windows":
+            result.not_applicable = "ThreadSanitizer does not exist on Windows; run this phase on Linux (WSL2) or CI."
+            print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
+            continue
 
         print_status("")
+        if phase == "cppcheck":
+            print_status(f"{position}: analyse the C++ sources")
+            result.configured = result.built = True     # it reads the sources only
+            outcome = cppcheck.run_cppcheck_phase(ctx, env, update_baseline=args.update_cppcheck_baseline)
+            result.tested = outcome.ran
+            result.test_count = outcome.files
+            result.failures = outcome.new_findings
+            if not outcome.ran or outcome.new_findings:
+                result.detail = outcome.detail
+            continue
+
         print_status(f"{position}: configure")
         result.configured = toolchain.configure_phase(ctx, phase, env, run_logged)
         if not result.configured:
@@ -245,12 +274,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             result.detail = "Build failed; see build log."
             continue
 
+        if phase == "tidy":
+            print_status(f"{position}: analyse the C++ sources")
+            outcome = tidy.run_tidy_phase(ctx, env, update_baseline=args.update_tidy_baseline)
+            result.tested = outcome.ran
+            result.test_count = outcome.files
+            result.failures = outcome.new_findings
+            if not outcome.ran or outcome.new_findings:
+                result.detail = outcome.detail
+            continue
+
         print_status(f"{position}: execute the complete CTest suite")
         phase_env = env.copy()
         toolchain.apply_validation_layer_env(ctx, phase_env, phase)
         toolchain.sanitizer_env(phase, phase_env)
         if phase == "debugger":
             ok, count, failures, skipped = run_debugger_phase(ctx, phase_env)
+        elif phase == "tsan":
+            # The Vulkan loader, layer and drivers are not instrumented: CPU tests only.
+            cpu_only = replace(ctx, exclude_labels=tuple(dict.fromkeys((*ctx.exclude_labels, "gpu"))))
+            ok, count, failures, skipped = run_ctest_phase(cpu_only, phase, phase_env)
         else:
             ok, count, failures, skipped = run_ctest_phase(ctx, phase, phase_env)
         result.tested = ok

@@ -253,6 +253,21 @@ Settings is enabled and, once the project manager moved on, refuses to open.
 On Windows (shared Qt) the build copies Qt's platform plugin to `bin/platforms` next to
 `editor.exe`, which is where Qt looks for it; no `QT_*PLUGIN_PATH` variables are needed.
 
+### Test labels and where the editor tests run
+
+Every editor test carries `editor` and `qt` (it needs the Qt runtime); the ones that open a window also carry `gui`, the ones that render
+`gpu` (`gpu;editor;qt;gui`). `tests/cpp/CMakeLists.txt` refuses, at configure time, a test whose labels would send it to the wrong job
+(`editor` or `gui` without `qt`, `gui` without `editor`). Where each group runs:
+
+| Job | What it runs |
+|:----|:-------------|
+| `cpp.yml`, Linux | everything, in two steps: `-LE editor` first, then `-L editor` under a virtual X server with software Vulkan (the `gpu;editor` tests with the validation layer on) |
+| `cpp.yml`, Windows and macOS (`*-nogpu` presets) | the `ffi` tests only: the presets skip `gpu|qt`, because the editor is only proven on Linux so far |
+| `validation.yml` (sanitizers and the debugger; Linux on every C++ change, all three nightly) | everything except `gpu` and `gui`: no display, no Vulkan device. The one editor test that needs only QtCore - `editor_project_service_test` - runs there, so the project service, its signals and the thread hand-over of its events are checked under ASan, UBSan and the debugger |
+
+The windowed editor tests (`--smoke-welcome`, `--smoke-shell`, `--smoke-settings`) were run under ASan and UBSan during development with
+Qt's offscreen platform; in CI they run on Linux under the virtual X server.
+
 ## Not there yet
 
 Switching projects without restarting, editing a project's folder layout or

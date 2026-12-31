@@ -27,9 +27,11 @@ feature), `thiserror` and `uuid`, has no `unsafe` code, and has one feature: `te
 | `Component` | Any `Typed + Send + Sync + 'static` type (a blanket implementation; nothing to implement). |
 | `ObjectDesc` | What to create an object with: name, parent, uuid, enabled; built with `new`, `with_parent`, `with_uuid`, `disabled`. |
 | `Transform` | The one component both models agree on: `translation`, `rotation`, `scale`, plain data, `T * R * S`. `to_matrix`, `from_matrix`, `transform_point`, `mul_transform`. |
+| `GlobalTransform` | The world matrix of an object. Derived data and `transient`: each model computes it, no scene saves it (D9). |
+| `ObjectRef` | A saveable reference from a component to another object, held as its persistent id. `resolve(&scene)` finds it; `ObjectRef::NONE` refers to nothing (D10). |
 | `FrameContext` | What one `Scene::update` is told: frame number, delta seconds, elapsed seconds. Plain data; a scene never reads a clock. |
 | `events::*` | `ObjectCreated`, `ObjectDestroyed`, `ObjectReparented`, `ObjectRenamed`, `ObjectEnabledChanged`, `ComponentAdded`, `ComponentRemoved`. |
-| `SceneError` | Why an operation was refused (`UnknownObject`, `DuplicateUuid`, `NilUuid`, `HierarchyCycle`, `ComponentNotRegistered`, `ComponentExists`, `ComponentMissing`, `InvalidComponent`, `Unsupported`); converts into `ccore::CoreError`. |
+| `SceneError` | Why an operation was refused (`UnknownObject`, `DuplicateUuid`, `NilUuid`, `HierarchyCycle`, `ComponentNotRegistered`, `ComponentExists`, `ComponentMissing`, `ComponentBusy`, `InvalidComponent`, `Unsupported`); converts into `ccore::CoreError`. |
 | `SceneData`, `capture`, `apply` | The model-neutral form of a scene (below). |
 
 ## The `Scene` contract
@@ -84,10 +86,10 @@ With the `testing` feature there are two more modules:
 * `reference::ReferenceScene`: a deliberately simple scene (a table of slots with generations, every component a boxed
   reflected value). It is neither fast nor meant for games; it is the oracle other models are compared with.
 * `conformance`: the tests every model has to pass, with fixture components (`Health`, `Label`, `Marker`,
-  `Scratch`, `Unregistered`). A model runs the whole suite with one line in its own tests,
+  `Scratch`, `Link`, `Unregistered`). A model runs the whole suite with one line in its own tests,
   `object_system::conformance::run_all(|| MyScene::new())`, where `MyScene` is a `Scene + ComponentRegistrar`; each
   check is also public. The suite covers lifecycle and stale ids, names and flags, uuids, hierarchy and its order,
-  subtree destruction, components (also from dynamic values), registration, events, update, scene data (round trip
+  subtree destruction, object references, components (also from dynamic values), registration, events, update, scene data (round trip
   through `Value` and JSON, atomic `apply`, any order) and a hierarchy 5000 levels deep.
 
 ```sh
@@ -106,3 +108,7 @@ cargo test -p object-system --all-features
 | D6 | `capture` and `validate` never recurse, so hostile or very deep data cannot overflow the stack. |
 | D7 | Registering a component type is generic and stays off the object-safe trait: the host registers on the concrete scene, then boxes it. One routine generic over `R: ComponentRegistrar` serves both models (found by the `oop` spike, O2). |
 | D8 | Behaviours are not part of the surface. The classic model makes a behaviour a reflected component with an update method, so scene data carries it like any component (O2). |
+| D9 | `GlobalTransform` is shared, so the renderer's extraction and physics read one type from either model. Computing it stays with each model (D3). It moved here from `ecs`, which re-exports it (O3). |
+| D10 | A component refers to another object with `ObjectRef` (the persistent id), never with an `ObjectId`. A reference does not keep its target alive and is not checked when data is loaded (O3). |
+| D11 | A component that is in use (a running behaviour) is refused with `ComponentBusy`, not `Unsupported`: the request can succeed later (O3). |
+| D12 | `capture` lists the components of an object by type path, unless the scene says their order means something (`Scene::keeps_component_order`, the classic model: behaviours run in that order). `GlobalTransform::relative_to` is the one formula both models use to move an object without moving it in the world (O8). |

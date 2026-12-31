@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_DIAGNOSTICS_HPP
+#define COREVERSE_RENDERER_RENDERER_DIAGNOSTICS_HPP
 
 #include <cstdint>
 
@@ -24,3 +25,5 @@ void NoteValidationError() noexcept;
 } // namespace detail
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_DIAGNOSTICS_HPP

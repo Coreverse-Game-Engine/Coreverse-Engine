@@ -19,6 +19,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <memory>
 #include <utility>
 #include <wayland-client.h>
@@ -118,7 +119,10 @@ struct DummyWaylandWindow {
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
     DummyWaylandWindow window;
     if (!window.IsValid()) {
@@ -233,4 +237,11 @@ int main()
 
     device->Shutdown();
     return 0;
+}
+
+} // namespace
+
+TEST(WaylandRenderLoop, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

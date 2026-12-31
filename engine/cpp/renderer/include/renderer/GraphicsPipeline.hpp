@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_GRAPHICSPIPELINE_HPP
+#define COREVERSE_RENDERER_RENDERER_GRAPHICSPIPELINE_HPP
 
 #include <cstdint>
 #include <span>
@@ -117,3 +118,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_GRAPHICSPIPELINE_HPP

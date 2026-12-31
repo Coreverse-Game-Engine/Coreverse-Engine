@@ -142,7 +142,9 @@ void EditorWindow::enableDeviceLossTest()
 void EditorWindow::useProjectAssets()
 {
     if (m_renderer != nullptr) {
-        m_renderer->setAssetSource({renderer_vfs::MakeVfsShaderReader(), renderer_vfs::MakeVfsTextureReader()});
+        m_renderer->setAssetSource(
+            {.shaders = renderer_vfs::MakeVfsShaderReader(), .textures = renderer_vfs::MakeVfsTextureReader()}
+        );
     }
 }
 

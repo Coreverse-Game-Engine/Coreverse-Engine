@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_EDITORWINDOW_HPP
+#define COREVERSE_EDITOR_EDITORWINDOW_HPP
 
 #include <QMainWindow>
 #include <QString>
@@ -59,6 +60,10 @@ class EditorWindow : public QMainWindow
 public:
     EditorWindow();
     ~EditorWindow() override;
+    EditorWindow(const EditorWindow&) = delete;
+    EditorWindow& operator=(const EditorWindow&) = delete;
+    EditorWindow(EditorWindow&&) = delete;
+    EditorWindow& operator=(EditorWindow&&) = delete;
 
     /// Smoke-test mode (`editor --smoke-frames N`): renders `frames` frames,
     /// resizes the window half-way through, and quits the application with
@@ -136,3 +141,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_EDITORWINDOW_HPP

@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <gtest/gtest.h>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -29,20 +30,13 @@
 
 #include "cv-ffi/Keys.hpp"
 #include "cv-ffi/Window.hpp"
+#include "cv-test/Check.hpp"
 
 namespace window = cv_ffi::window;
 
 namespace {
 
-int g_failures = 0;
-
-void Check(bool condition, const char* what)
-{
-    if (!condition) {
-        std::fprintf(stderr, "FAIL: %s\n", what);
-        ++g_failures;
-    }
-}
+using cv_test::Check;
 
 /// An application whose behaviour is a set of std::function hooks, recording
 /// what the loop called.
@@ -62,7 +56,7 @@ public:
         }
     }
 
-    void Suspended(window::Context&) override
+    void Suspended(window::Context& /*ctx*/) override
     {
         log.emplace_back("suspended");
     }
@@ -201,10 +195,11 @@ void TestStaleContextIsRefused()
     ScriptedApp app;
     window::Context* stale = nullptr;
     alignas(window::Context) unsigned char storage[sizeof(window::Context)];
+    // cppcheck-suppress constParameterReference
     app.onResumed = [&](window::Context& ctx) {
         void* raw = nullptr;
         static_assert(sizeof(window::Context) == sizeof(void*), "Context wraps exactly the raw pointer");
-        std::memcpy(&raw, &ctx, sizeof raw);
+        std::memcpy(static_cast<void*>(&raw), &ctx, sizeof raw);
         stale = new (storage) window::Context(raw);
     };
     app.onAboutToWait = [&](window::Context& ctx) { (void)ctx.Exit(0); };
@@ -217,7 +212,7 @@ void TestStaleContextIsRefused()
         auto result = stale->Exit(7);
         Check(!result.has_value(), "a context used outside a running callback is refused");
         Check(
-            !result && result.error().find("running") != std::string::npos,
+            !result && result.error().contains("running"),
             "the refusal says the context is not that of a running callback"
         );
         Check(!stale->CreateWindow({}).has_value(), "creating a window with it is refused too");
@@ -233,16 +228,15 @@ void TestAnExceptionStopsTheLoop()
     app.onAboutToWait = [&](window::Context&) { ++callbacksAfterThrow; };
     auto code = window::Run(app, Headless());
     Check(!code.has_value(), "a callback that throws makes Run fail");
-    Check(!code && code.error().find("boom") != std::string::npos, "the message of the exception is returned");
+    Check(!code && code.error().contains("boom"), "the message of the exception is returned");
     Check(callbacksAfterThrow == 0, "callbacks after the throwing one are skipped");
 
     ScriptedApp other;
+    // tests a non-std exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     other.onResumed = [](window::Context&) { throw 42; };
     auto unknown = window::Run(other, Headless());
-    Check(
-        !unknown && unknown.error().find("unknown exception") != std::string::npos,
-        "a non-std exception is reported too"
-    );
+    Check(!unknown && unknown.error().contains("unknown exception"), "a non-std exception is reported too");
 }
 
 void TestHeadlessReportsAnApplicationThatNeverExits()
@@ -275,20 +269,37 @@ void TestKeyTablesAndModifiers()
 
 } // namespace
 
-int main()
+TEST(CvFfiWindow, LifecycleAndExitCode)
 {
     TestLifecycleAndExitCode();
-    TestScaleAndMonitorConfig();
-    TestErrorsComeBackAsMessages();
-    TestStaleContextIsRefused();
-    TestAnExceptionStopsTheLoop();
-    TestHeadlessReportsAnApplicationThatNeverExits();
-    TestKeyTablesAndModifiers();
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return EXIT_FAILURE;
-    }
-    std::puts("cv_ffi_window_test: all checks passed");
-    return EXIT_SUCCESS;
+TEST(CvFfiWindow, ScaleAndMonitorConfig)
+{
+    TestScaleAndMonitorConfig();
+}
+
+TEST(CvFfiWindow, ErrorsComeBackAsMessages)
+{
+    TestErrorsComeBackAsMessages();
+}
+
+TEST(CvFfiWindow, StaleContextIsRefused)
+{
+    TestStaleContextIsRefused();
+}
+
+TEST(CvFfiWindow, AnExceptionStopsTheLoop)
+{
+    TestAnExceptionStopsTheLoop();
+}
+
+TEST(CvFfiWindow, HeadlessReportsAnApplicationThatNeverExits)
+{
+    TestHeadlessReportsAnApplicationThatNeverExits();
+}
+
+TEST(CvFfiWindow, KeyTablesAndModifiers)
+{
+    TestKeyTablesAndModifiers();
 }

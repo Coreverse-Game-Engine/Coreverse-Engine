@@ -5,7 +5,7 @@
 #include <string>
 #include <variant>
 
-#if defined(CV_RUNTIME_RENDERER)
+#ifdef CV_RUNTIME_RENDERER
     #include "RendererBridge.hpp"
     #include "renderer_vfs/VfsShaderReader.hpp"
     #include "renderer_vfs/VfsTextureReader.hpp"
@@ -76,7 +76,8 @@ std::string Describe(const window::Event& event)
             [](const window::KeyInput& e) {
                 std::string text = "Key ";
                 text += window::KeyName(e.physical);
-                text += e.state == window::ButtonState::Pressed ? (e.repeat ? " repeat" : " pressed") : " released";
+                const char* pressed = e.repeat ? " repeat" : " pressed";
+                text += e.state == window::ButtonState::Pressed ? pressed : " released";
                 if (e.logical.kind == window::LogicalKey::Kind::Named) {
                     text += " logical=";
                     text += window::NamedKeyName(e.logical.named);
@@ -144,13 +145,15 @@ void RuntimeApp::Resumed(window::Context& ctx)
     }
 }
 
-void RuntimeApp::Suspended(window::Context&)
+void RuntimeApp::Suspended(window::Context& /*ctx*/)
 {
     if (m_options.trace) {
         std::puts("Suspended");
     }
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const window::Event& event)
 {
     if (m_options.trace) {
@@ -161,16 +164,17 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
         Overloaded{
             [&](const window::CloseRequested&) { (void)ctx.Exit(0); },
             [&](const window::SurfaceCreated& created) {
-#if defined(CV_RUNTIME_RENDERER)
+#ifdef CV_RUNTIME_RENDERER
                 if (!m_options.useRenderer) {
                     return;
                 }
                 if (m_renderer == nullptr) {
                     m_renderer = std::make_unique<RendererBridge>();
                     if (m_options.projectAssets) {
-                        m_renderer->SetAssetSource(
-                            {renderer_vfs::MakeVfsShaderReader(), renderer_vfs::MakeVfsTextureReader()}
-                        );
+                        m_renderer->SetAssetSource({
+                            .shaders = renderer_vfs::MakeVfsShaderReader(),
+                            .textures = renderer_vfs::MakeVfsTextureReader(),
+                        });
                     }
                 }
                 std::uint32_t width = 1;
@@ -189,7 +193,7 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
 #endif
             },
             [&](const window::SurfaceLost&) {
-#if defined(CV_RUNTIME_RENDERER)
+#ifdef CV_RUNTIME_RENDERER
                 // Everything built from the native handle goes before this returns.
                 if (m_renderer != nullptr) {
                     m_renderer->OnSurfaceLost();
@@ -197,7 +201,7 @@ void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const wi
 #endif
             },
             [&](const window::Resized& resized) {
-#if defined(CV_RUNTIME_RENDERER)
+#ifdef CV_RUNTIME_RENDERER
                 if (m_renderer != nullptr) {
                     if (auto result = m_renderer->Resize(resized.width, resized.height); !result) {
                         Fail(ctx, result.error());
@@ -239,7 +243,7 @@ void RuntimeApp::AboutToWait(window::Context& ctx)
 void RuntimeApp::DrawFrame(window::Context& ctx)
 {
     bool counted = true;
-#if defined(CV_RUNTIME_RENDERER)
+#ifdef CV_RUNTIME_RENDERER
     if (m_renderer != nullptr && m_renderer->HasSurface()) {
         auto drawn = m_renderer->DrawFrame(SecondsSinceStart());
         if (!drawn) {
@@ -251,6 +255,7 @@ void RuntimeApp::DrawFrame(window::Context& ctx)
 #else
     (void)SecondsSinceStart;
 #endif
+    // cppcheck-suppress knownConditionTrueFalse
     if (!counted) {
         return;
     }

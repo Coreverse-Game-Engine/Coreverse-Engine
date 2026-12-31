@@ -14,24 +14,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <string>
 #include <string_view>
 
 #include "cv-ffi/Platform.hpp"
+#include "cv-test/Check.hpp"
 
 namespace {
 
 namespace platform = cv_ffi::platform;
 
-int g_failures = 0;
-
-void Check(bool ok, std::string_view what)
-{
-    if (!ok) {
-        std::fprintf(stderr, "FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
-    }
-}
+using cv_test::Check;
 
 std::string ToLower(std::string text)
 {
@@ -41,9 +35,9 @@ std::string ToLower(std::string text)
 
 constexpr platform::Platform ExpectedPlatform()
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     return platform::Platform::Windows;
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     return platform::Platform::MacOS;
 #elif defined(__linux__)
     return platform::Platform::Linux;
@@ -132,12 +126,12 @@ void TestStandardDirs()
         }
         seen[i] = *dir;
         Check(std::filesystem::path(*dir).is_absolute(), "an application directory is absolute");
-        Check(dir->find(app) != std::string::npos, "an application directory carries the application name");
+        Check(dir->contains(app), "an application directory carries the application name");
         // The organization directory: lowercase on Linux, "Coreverse" elsewhere.
         const std::string_view organization =
             ExpectedPlatform() == platform::Platform::Linux ? "coreverse" : "Coreverse";
-        Check(dir->find(organization) != std::string::npos, "an application directory carries the organization name");
-        Check(ToLower(*dir).find("coreverse") != std::string::npos, "organization name is present case-insensitively");
+        Check(dir->contains(organization), "an application directory carries the organization name");
+        Check(ToLower(*dir).contains("coreverse"), "organization name is present case-insensitively");
     }
 
     // Config, data, cache and log never share a directory.
@@ -171,7 +165,7 @@ void TestFailures()
     const auto badKind = platform::StandardDir(static_cast<platform::DirKind>(200), "cv-ffi-test");
     Check(!badKind.has_value(), "an unknown directory kind fails");
     if (!badKind) {
-        Check(badKind.error().find("200") != std::string::npos, "the error names the bad kind byte");
+        Check(badKind.error().contains("200"), "the error names the bad kind byte");
     }
 
     for (const std::string_view name : {"", ".", "..", "a/b", "a\\b", "bad:name", "trailing."}) {
@@ -189,16 +183,17 @@ void TestFailures()
 
 } // namespace
 
-int main()
+TEST(CvFfiPlatform, Info)
 {
     TestInfo();
-    TestStandardDirs();
-    TestFailures();
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("cv_ffi_platform_test: all checks passed\n");
-    return 0;
+TEST(CvFfiPlatform, StandardDirs)
+{
+    TestStandardDirs();
+}
+
+TEST(CvFfiPlatform, Failures)
+{
+    TestFailures();
 }

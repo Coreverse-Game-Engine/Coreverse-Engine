@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_VIEWPORTRENDERER_HPP
+#define COREVERSE_EDITOR_VIEWPORTRENDERER_HPP
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -72,6 +73,8 @@ public:
 
     ViewportRenderer(const ViewportRenderer&) = delete;
     ViewportRenderer& operator=(const ViewportRenderer&) = delete;
+    ViewportRenderer(ViewportRenderer&&) = delete;
+    ViewportRenderer& operator=(ViewportRenderer&&) = delete;
 
     /// Creates the device, the surface, the swapchain and the frame
     /// synchronization, in that order, and starts the render loop. On
@@ -273,3 +276,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_VIEWPORTRENDERER_HPP

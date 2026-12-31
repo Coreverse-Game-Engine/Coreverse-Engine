@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_NEWPROJECTDIALOG_HPP
+#define COREVERSE_EDITOR_UI_NEWPROJECTDIALOG_HPP
 
 #include <QDialog>
 #include <QList>
@@ -82,3 +83,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_NEWPROJECTDIALOG_HPP

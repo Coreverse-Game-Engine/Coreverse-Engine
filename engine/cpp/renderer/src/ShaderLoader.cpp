@@ -42,7 +42,7 @@ std::expected<std::vector<std::uint32_t>, std::string> ToSpirvWords(const std::v
 
 std::unexpected<RenderError> Error(std::string detail)
 {
-    return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(detail)});
+    return std::unexpected(RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(detail)});
 }
 
 } // namespace
@@ -84,7 +84,11 @@ std::expected<LoadedReflection, RenderError> ShaderLoader::LoadReflection(std::s
             if (auto parsed = ParseShaderReflection(text); !parsed) {
                 reason = path + ": " + parsed.error().detail;
             } else {
-                return LoadedReflection{std::move(*parsed), ShaderOrigin::Loaded, {}};
+                return LoadedReflection{
+                    .reflection = std::move(*parsed),
+                    .origin = ShaderOrigin::Loaded,
+                    .fallbackReason = {},
+                };
             }
         }
     }
@@ -100,7 +104,11 @@ std::expected<LoadedReflection, RenderError> ShaderLoader::LoadReflection(std::s
     if (!parsed) {
         return std::unexpected(std::move(parsed.error()));
     }
-    return LoadedReflection{std::move(*parsed), ShaderOrigin::Builtin, std::move(reason)};
+    return LoadedReflection{
+        .reflection = std::move(*parsed),
+        .origin = ShaderOrigin::Builtin,
+        .fallbackReason = std::move(reason),
+    };
 }
 
 std::expected<LoadedShader, RenderError> ShaderLoader::Load(std::string_view name) const
@@ -120,7 +128,7 @@ std::expected<LoadedShader, RenderError> ShaderLoader::Load(std::string_view nam
         } else if (auto module = m_device->CreateShaderModule(*words); !module) {
             reason = path + ": " + module.error().detail;
         } else {
-            return LoadedShader{std::move(*module), ShaderOrigin::Loaded, {}};
+            return LoadedShader{.module = std::move(*module), .origin = ShaderOrigin::Loaded, .fallbackReason = {}};
         }
     }
 
@@ -135,7 +143,11 @@ std::expected<LoadedShader, RenderError> ShaderLoader::Load(std::string_view nam
     if (!module) {
         return std::unexpected(std::move(module.error()));
     }
-    return LoadedShader{std::move(*module), ShaderOrigin::Builtin, std::move(reason)};
+    return LoadedShader{
+        .module = std::move(*module),
+        .origin = ShaderOrigin::Builtin,
+        .fallbackReason = std::move(reason),
+    };
 }
 
 } // namespace renderer

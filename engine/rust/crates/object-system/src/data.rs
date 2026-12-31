@@ -459,7 +459,9 @@ pub fn capture(scene: &dyn Scene, registry: &TypeRegistry) -> Result<SceneData, 
                 value,
             });
         }
-        components.sort_by(|a, b| a.type_path.cmp(&b.type_path));
+        if !scene.keeps_component_order() {
+            components.sort_by(|a, b| a.type_path.cmp(&b.type_path));
+        }
         let parent = match scene.parent(id)? {
             Some(parent) => Some(scene.uuid(parent)?),
             None => None,

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RUNTIME_RUNTIMEAPP_HPP
+#define COREVERSE_RUNTIME_RUNTIMEAPP_HPP
 
 #include <cstdint>
 #include <memory>
@@ -44,6 +45,8 @@ public:
 
     RuntimeApp(const RuntimeApp&) = delete;
     RuntimeApp& operator=(const RuntimeApp&) = delete;
+    RuntimeApp(RuntimeApp&&) = delete;
+    RuntimeApp& operator=(RuntimeApp&&) = delete;
 
     void Resumed(cv_ffi::window::Context& ctx) override;
     void Suspended(cv_ffi::window::Context& ctx) override;
@@ -78,3 +81,5 @@ private:
 [[nodiscard]] std::string Describe(const cv_ffi::window::Event& event);
 
 } // namespace runtime
+
+#endif // COREVERSE_RUNTIME_RUNTIMEAPP_HPP

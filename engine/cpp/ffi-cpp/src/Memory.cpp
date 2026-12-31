@@ -114,7 +114,7 @@ std::string Report()
     return result;
 }
 
-std::uint32_t EmitReport(Logger& logger)
+std::uint32_t EmitReport(const Logger& logger)
 {
     // ffi_memory_report_diagnostics treats null as "emit nothing", but an
     // invalid Logger has no handle to pass anyway.

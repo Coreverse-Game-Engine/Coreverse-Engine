@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP
+#define COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +19,7 @@ struct UniformRingDesc {
     /// Bytes available to one frame in flight. Everything a frame allocates (camera, per-object
     /// data, ...) must fit, padding for alignment included. Rounded up to the device's uniform
     /// offset alignment.
-    std::size_t sizePerFrame = 64 * 1024;
+    std::size_t sizePerFrame = std::size_t{64} * 1024;
 
     /// Number of frames in flight the ring serves: the FrameSync's GetFramesInFlight(). One region
     /// per frame, so the CPU never overwrites data the GPU may still be reading.
@@ -114,3 +115,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_UNIFORMRING_HPP

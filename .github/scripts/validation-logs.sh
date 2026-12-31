@@ -26,7 +26,7 @@ fi
 
 echo "::warning::C++ validation ($job) did not pass; the logs follow."
 for pattern in "summary.txt" "tool_versions.log" "*_configure.log" "*_build.log" \
-               "*_ctest_console.log" "debugger_under_debugger.log" "*_loader_diagnosis.log" \
+               "*_ctest_console.log" "*_report.txt" "debugger_under_debugger.log" "*_loader_diagnosis.log" \
                "*_vulkan_layer.log"; do
     for file in "$logs"/$pattern; do
         [ -f "$file" ] || continue

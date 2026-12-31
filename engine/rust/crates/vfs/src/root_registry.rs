@@ -22,7 +22,7 @@ pub struct RootDescriptor {
     /// `Temp`) - if you rename a folder there, update it here too.
     pub dev_path: &'static str,
 
-    /// If `true`, this root's contents are baked into the `.coreproject`
+    /// If `true`, this root's contents are baked into the `.cvpack`
     /// archive at export time and served from it (read-only, memory-mapped)
     /// in `Release` mode - with the loose `dev_path` still available on top
     /// as a writable overlay for mod/patch overrides.

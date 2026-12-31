@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP
+#define COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP
 
 #include <QAbstractListModel>
 #include <QDateTime>
@@ -19,6 +20,8 @@ class RecentProjectsModel : public QAbstractListModel
     Q_OBJECT
 
 public:
+    // Qt item roles are plain ints
+    // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
     enum Role {
         IdRole = Qt::UserRole + 1, ///< QString: the project's id (a UUID).
         NameRole,                  ///< QString: the name the project had when it was last opened.
@@ -64,3 +67,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_PROJECT_RECENTPROJECTSMODEL_HPP

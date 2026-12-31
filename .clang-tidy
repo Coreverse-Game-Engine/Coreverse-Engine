@@ -1,6 +1,13 @@
 ---
 # Applies to engine/cpp (C++23 editor + renderer). The Rust side is
 # linted with clippy, not clang-tidy — see engine/rust/.
+# Disabled at the end of the list because they fight code this project needs:
+# Vulkan/Win32/X11 C APIs (vararg, C arrays, unions, array decay), Qt parent ownership
+# (owning-memory), bit-flag enums (signed-bitwise, EnumCastOutOfRange), hot-path math
+# (unchecked access, enum-size) and fprintf in test harnesses (std::print).
+# Qt's "slots"/"signals" sections look like repeated access specifiers to
+# readability-redundant-access-specifiers; removing them breaks moc.
+# A check with aliases has to be disabled under every name (avoid-c-arrays).
 Checks: >
     -*,
     bugprone-*,
@@ -16,23 +23,66 @@ Checks: >
     readability-*,
     -readability-magic-numbers,
     -readability-identifier-length,
-    clang-analyzer-*
+    clang-analyzer-*,
+    -modernize-use-std-print,
+    -cppcoreguidelines-pro-type-vararg,
+    -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+    -cppcoreguidelines-avoid-c-arrays,
+    -modernize-avoid-c-arrays,
+    -readability-redundant-access-specifiers,
+    -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+    -cppcoreguidelines-pro-bounds-constant-array-index,
+    -cppcoreguidelines-owning-memory,
+    -cppcoreguidelines-pro-type-union-access,
+    -performance-enum-size,
+    -bugprone-signed-bitwise,
+    -clang-analyzer-optin.core.EnumCastOutOfRange
 
 WarningsAsErrors: ''
-HeaderFilterRegex: '^.*/engine/cpp/.*'
+# Both separators: clang-tidy reports Windows paths with backslashes.
+HeaderFilterRegex: '.*[/\\](engine|tests)[/\\]cpp[/\\].*'
 FormatStyle: file
 
 CheckOptions:
+    # "(void)call();" is how a result is discarded on purpose.
+    - key: bugprone-unused-return-value.AllowCastToVoid
+      value: 'true'
+    # Zero-initialising Vulkan structs ("{}") is the normal Vulkan idiom.
+    - key: bugprone-invalid-enum-default-initialization.IgnoredEnums
+      value: '::Vk.*'
+    # An explicit noexcept means "terminate if this throws" (in practice std::bad_alloc), which
+    # is intended. Destructors, move operations, swap and main are still checked.
+    - key: bugprone-exception-escape.CheckNothrowFunctions
+      value: 'false'
     - key: readability-identifier-naming.ClassCase
       value: CamelCase
     - key: readability-identifier-naming.StructCase
       value: CamelCase
+    # Functions are PascalCase in the engine libraries and camelBack in Qt-style and math code;
+    # both are accepted, snake_case is not.
     - key: readability-identifier-naming.FunctionCase
       value: camelBack
+    - key: readability-identifier-naming.FunctionIgnoredRegexp
+      value: '^[A-Z][A-Za-z0-9]*$'
+    - key: readability-identifier-naming.MethodCase
+      value: camelBack
+    - key: readability-identifier-naming.MethodIgnoredRegexp
+      value: '^[A-Z][A-Za-z0-9]*$'
+    - key: readability-identifier-naming.GlobalVariableCase
+      value: camelBack
+    - key: readability-identifier-naming.GlobalVariablePrefix
+      value: 'g_'
     - key: readability-identifier-naming.VariableCase
       value: camelBack
-    - key: readability-identifier-naming.PrivateMemberSuffix
-      value: _
+    # Constants are kName.
+    - key: readability-identifier-naming.GlobalConstantCase
+      value: CamelCase
+    - key: readability-identifier-naming.GlobalConstantPrefix
+      value: k
+    - key: readability-identifier-naming.PrivateMemberPrefix
+      value: 'm_'
+    - key: readability-identifier-naming.PrivateMemberCase
+      value: camelBack
     - key: readability-identifier-naming.EnumCase
       value: CamelCase
     - key: readability-identifier-naming.EnumConstantCase

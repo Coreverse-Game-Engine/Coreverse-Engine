@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP
+#define COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP
 
 #include <QObject>
 #include <QString>
@@ -60,6 +61,8 @@ public:
 
     ProjectService(const ProjectService&) = delete;
     ProjectService& operator=(const ProjectService&) = delete;
+    ProjectService(ProjectService&&) = delete;
+    ProjectService& operator=(ProjectService&&) = delete;
 
     // -- the manager ---------------------------------------------------------------------------------------------
 
@@ -180,3 +183,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_PROJECT_PROJECTSERVICE_HPP

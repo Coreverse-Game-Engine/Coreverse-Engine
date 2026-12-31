@@ -39,6 +39,8 @@ public:
     InfoGuard() = default;
     InfoGuard(const InfoGuard&) = delete;
     InfoGuard& operator=(const InfoGuard&) = delete;
+    InfoGuard(InfoGuard&&) = delete;
+    InfoGuard& operator=(InfoGuard&&) = delete;
     ~InfoGuard()
     {
         ffi_platform_info_free(&raw);
@@ -146,7 +148,7 @@ std::expected<SystemInfo, std::string> Info()
     }
     // The name and version are present exactly when the OS version is known.
     if (raw.os_name != nullptr && raw.os_version != nullptr) {
-        info.os = OsVersion{raw.os_name, raw.os_version, OptionalString(raw.kernel)};
+        info.os = OsVersion{.name = raw.os_name, .version = raw.os_version, .kernel = OptionalString(raw.kernel)};
     }
     return info;
 }

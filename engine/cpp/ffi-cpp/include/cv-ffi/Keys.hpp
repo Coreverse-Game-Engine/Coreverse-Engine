@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_KEYS_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_KEYS_HPP
 
 // GENERATED from engine/rust/crates/ffi/src/keys.rs (the FFI_KEY_* and
 // FFI_NAMED_KEY_* constants) and engine/rust/crates/platform/src/input/key.rs
@@ -228,3 +229,5 @@ enum class NamedKey : std::uint16_t {
 [[nodiscard]] std::string_view NamedKeyName(NamedKey key) noexcept;
 
 } // namespace cv_ffi::window
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_KEYS_HPP

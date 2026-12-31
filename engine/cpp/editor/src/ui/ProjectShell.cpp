@@ -148,7 +148,7 @@ QList<ProjectShell::RecentEntry> ProjectShell::recentEntries() const
         if (entry.id == m_projectId) {
             continue; // the project this editor is for: nothing to switch to
         }
-        entries.push_back({entry.id, entry.name, entry.path, entry.exists});
+        entries.push_back({.id = entry.id, .name = entry.name, .path = entry.path, .exists = entry.exists});
     }
     return entries;
 }
@@ -162,8 +162,7 @@ void ProjectShell::rebuildRecentMenu()
         none->setEnabled(false);
         return;
     }
-    for (int row = 0; row < entries.size(); ++row) {
-        const RecentEntry& entry = entries.at(row);
+    for (const RecentEntry& entry : entries) {
         QAction* action = m_recentMenu->addAction(entry.name);
         action->setToolTip(QDir::toNativeSeparators(entry.path));
         action->setStatusTip(QDir::toNativeSeparators(entry.path));
@@ -249,9 +248,9 @@ void ProjectShell::openProjectSettings()
     m_settingsDialog = dialog;
     const QPointer<ProjectSettingsDialog> weak = dialog;
     const int sourceId = m_guard.addSource({
-        tr("Project Settings"),
-        [weak] { return weak != nullptr && weak->isDirty(); },
-        [weak] { return weak == nullptr || weak->save(); },
+        .name = tr("Project Settings"),
+        .isDirty = [weak] { return weak != nullptr && weak->isDirty(); },
+        .save = [weak] { return weak == nullptr || weak->save(); },
     });
     connect(dialog, &QObject::destroyed, this, [this, sourceId] { m_guard.removeSource(sourceId); });
     connect(dialog, &QDialog::finished, dialog, &QObject::deleteLater);

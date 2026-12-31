@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_PROJECTSHELL_HPP
+#define COREVERSE_EDITOR_UI_PROJECTSHELL_HPP
 
 #include <QObject>
 #include <QPointer>
@@ -184,3 +185,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_PROJECTSHELL_HPP

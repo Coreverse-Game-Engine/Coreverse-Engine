@@ -151,26 +151,37 @@ Event ToInputEvent(const ::PlatformInputEvent& raw)
         case FFI_INPUT_MODIFIERS_CHANGED:
             return ModifiersChanged{static_cast<Modifiers>(raw.data.modifiers)};
         case FFI_INPUT_CURSOR_MOVED:
-            return CursorMoved{raw.data.point.x, raw.data.point.y};
+            return CursorMoved{.x = raw.data.point.x, .y = raw.data.point.y};
         case FFI_INPUT_CURSOR_ENTERED:
             return CursorEntered{};
         case FFI_INPUT_CURSOR_LEFT:
             return CursorLeft{};
         case FFI_INPUT_MOUSE_BUTTON: {
             const ::PlatformMouseButtonEvent& button = raw.data.mouse_button;
-            return MouseButtonInput{static_cast<MouseButton>(button.button), button.other, ToButtonState(button.state)};
+            return MouseButtonInput{
+                .button = static_cast<MouseButton>(button.button),
+                .other = button.other,
+                .state = ToButtonState(button.state),
+            };
         }
         case FFI_INPUT_MOUSE_WHEEL: {
             const ::PlatformScrollEvent& scroll = raw.data.scroll;
             return MouseWheel{
-                scroll.unit == FFI_SCROLL_PIXELS ? ScrollUnit::Pixels : ScrollUnit::Lines, scroll.x, scroll.y
+                .unit = scroll.unit == FFI_SCROLL_PIXELS ? ScrollUnit::Pixels : ScrollUnit::Lines,
+                .x = scroll.x,
+                .y = scroll.y,
             };
         }
         case FFI_INPUT_RAW_MOUSE_MOTION:
-            return RawMouseMotion{raw.data.point.x, raw.data.point.y};
+            return RawMouseMotion{.dx = raw.data.point.x, .dy = raw.data.point.y};
         case FFI_INPUT_TOUCH: {
             const ::PlatformTouchEvent& touch = raw.data.touch;
-            return TouchInput{touch.id, static_cast<TouchPhase>(touch.phase), touch.x, touch.y};
+            return TouchInput{
+                .id = touch.id,
+                .phase = static_cast<TouchPhase>(touch.phase),
+                .x = touch.x,
+                .y = touch.y,
+            };
         }
         case FFI_INPUT_IME: {
             const ::PlatformImeEvent& ime = raw.data.ime;
@@ -195,14 +206,14 @@ Event ToEvent(const ::PlatformEvent& raw)
         case FFI_EVENT_DESTROYED:
             return Destroyed{};
         case FFI_EVENT_RESIZED:
-            return Resized{raw.data.size.width, raw.data.size.height};
+            return Resized{.width = raw.data.size.width, .height = raw.data.size.height};
         case FFI_EVENT_MOVED:
-            return Moved{raw.data.position.x, raw.data.position.y};
+            return Moved{.x = raw.data.position.x, .y = raw.data.position.y};
         case FFI_EVENT_SCALE_FACTOR_CHANGED:
             return ScaleFactorChanged{
-                raw.data.scale_factor_changed.scale_factor,
-                raw.data.scale_factor_changed.inner_size.width,
-                raw.data.scale_factor_changed.inner_size.height
+                .scaleFactor = raw.data.scale_factor_changed.scale_factor,
+                .width = raw.data.scale_factor_changed.inner_size.width,
+                .height = raw.data.scale_factor_changed.inner_size.height,
             };
         case FFI_EVENT_FOCUSED:
             return Focused{raw.data.flag};
@@ -235,7 +246,8 @@ RunState& State(void* userData) noexcept
 
 /// Runs `callback` for the application; an exception stops the loop (an
 /// exception must not unwind through the Rust frames below us).
-template <typename Callback> void Guarded(void* userData, ::PlatformContext* rawContext, Callback&& callback) noexcept
+template <typename Callback>
+void Guarded(void* userData, ::PlatformContext* rawContext, const Callback& callback) noexcept
 {
     RunState& state = State(userData);
     if (state.failed) {
@@ -391,19 +403,22 @@ std::expected<WindowInfo, std::string> Context::GetWindowInfo(WindowId window) c
     info.occluded = raw.occluded;
     info.visible = raw.visible;
     info.fullscreen = raw.fullscreen == FFI_FULLSCREEN_BORDERLESS ? Fullscreen::Borderless : Fullscreen::None;
-    info.cursorGrab = raw.cursor_grab == FFI_CURSOR_GRAB_LOCKED     ? CursorGrab::Locked
-                      : raw.cursor_grab == FFI_CURSOR_GRAB_CONFINED ? CursorGrab::Confined
-                                                                    : CursorGrab::None;
+    info.cursorGrab = CursorGrab::None;
+    if (raw.cursor_grab == FFI_CURSOR_GRAB_LOCKED) {
+        info.cursorGrab = CursorGrab::Locked;
+    } else if (raw.cursor_grab == FFI_CURSOR_GRAB_CONFINED) {
+        info.cursorGrab = CursorGrab::Confined;
+    }
     info.imeAllowed = raw.ime_allowed;
     return info;
 }
 
 // --- App / Run ------------------------------------------------------------------
 
-void App::Resumed(Context&) {}
-void App::Suspended(Context&) {}
-void App::OnEvent(Context&, WindowId, const Event&) {}
-void App::AboutToWait(Context&) {}
+void App::Resumed(Context& /*unused*/) {}
+void App::Suspended(Context& /*unused*/) {}
+void App::OnEvent(Context& /*unused*/, WindowId /*unused*/, const Event& /*unused*/) {}
+void App::AboutToWait(Context& /*unused*/) {}
 
 std::expected<int, std::string> Run(App& app, const RunConfig& config)
 {

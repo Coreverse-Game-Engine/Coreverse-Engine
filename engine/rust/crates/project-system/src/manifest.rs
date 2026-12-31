@@ -271,7 +271,7 @@ pub fn engine_version() -> Version {
 }
 
 /// Parses the engine version of a manifest (`major.minor.patch`, numbers only).
-pub(crate) fn parse_engine_version(text: &str) -> ProjectResult<Version> {
+pub fn parse_engine_version(text: &str) -> ProjectResult<Version> {
     let text = text.trim();
     if text.split('.').count() != 3 {
         return Err(ProjectError::field(

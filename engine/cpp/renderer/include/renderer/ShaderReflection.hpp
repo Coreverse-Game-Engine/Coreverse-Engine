@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_SHADERREFLECTION_HPP
+#define COREVERSE_RENDERER_RENDERER_SHADERREFLECTION_HPP
 
 #include <cstdint>
 #include <expected>
@@ -68,3 +69,5 @@ struct ShaderReflection {
 [[nodiscard]] std::expected<ShaderReflection, RenderError> ParseShaderReflection(std::string_view json);
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_SHADERREFLECTION_HPP

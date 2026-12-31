@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_BUILDINFO_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_BUILDINFO_HPP
 
 #include <string>
 
@@ -11,3 +12,5 @@ namespace cv_ffi {
 [[nodiscard]] std::string BuildInfoString();
 
 } // namespace cv_ffi
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_BUILDINFO_HPP

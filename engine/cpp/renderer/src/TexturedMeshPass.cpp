@@ -22,11 +22,11 @@ namespace renderer {
 
 namespace {
 
-constexpr std::size_t kUniformRingBytesPerFrame = 16 * 1024;
+constexpr std::size_t kUniformRingBytesPerFrame = std::size_t{16} * 1024;
 
 std::unexpected<RenderError> Error(std::string detail)
 {
-    return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, std::move(detail)});
+    return std::unexpected(RenderError{.code = RenderErrorCode::InitializationFailed, .detail = std::move(detail)});
 }
 
 /// Wraps a failed call's error with what the pass was doing; the code stays, so DeviceLost/Unsupported
@@ -40,6 +40,8 @@ std::unexpected<RenderError> Wrap(const char* what, RenderError error)
 /// A block of the reflection must be exactly the shape this pass binds. `bindless` selects the variant.
 /// Returns the description of the first mismatch, or nothing. This is what keeps a project's own
 /// `textured_mesh.spv` from creating descriptor layouts the pass would then fill wrongly.
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<void, std::string> CheckReflection(const ShaderReflection& reflection, bool bindless)
 {
     const std::size_t expectedBlocks = bindless ? 3U : 2U;
@@ -152,6 +154,12 @@ struct TexturedMeshPassImpl {
 
     std::uint32_t frameUniformBinding = 0;
 
+    TexturedMeshPassImpl() = default;
+    TexturedMeshPassImpl(const TexturedMeshPassImpl&) = delete;
+    TexturedMeshPassImpl& operator=(const TexturedMeshPassImpl&) = delete;
+    TexturedMeshPassImpl(TexturedMeshPassImpl&&) = delete;
+    TexturedMeshPassImpl& operator=(TexturedMeshPassImpl&&) = delete;
+
     ~TexturedMeshPassImpl()
     {
         if (device != nullptr) {
@@ -227,7 +235,11 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
 
         reasons.insert(reasons.end(), why.begin(), why.end());
         if (accepted) {
-            return ShaderPair{std::move(shader->module), std::move(reflection->reflection), shader->origin};
+            return ShaderPair{
+                .module = std::move(shader->module),
+                .reflection = std::move(reflection->reflection),
+                .origin = shader->origin,
+            };
         }
     }
 
@@ -245,12 +257,18 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
             "the built-in shader '" + std::string(name) + "' does not fit the textured mesh pass: " + fits.error()
         );
     }
-    return ShaderPair{std::move(shader->module), std::move(reflection->reflection), ShaderOrigin::Builtin};
+    return ShaderPair{
+        .module = std::move(shader->module),
+        .reflection = std::move(reflection->reflection),
+        .origin = ShaderOrigin::Builtin,
+    };
 }
 
 /// Builds the pipeline, layouts, material and (bindless) table for one path. On failure nothing is
 /// half-built that matters: the caller drops `impl` or retries another path on a fresh Impl.
 std::expected<void, RenderError>
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const TexturedMeshPassDesc& desc, bool bindless)
 {
     RenderDevice& device = *impl.device;
@@ -293,8 +311,8 @@ BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const Textured
     }
 
     GraphicsPipelineDesc pipelineDesc{};
-    pipelineDesc.vertex = {&pair->module, kTexturedMeshVertexEntry};
-    pipelineDesc.fragment = {&pair->module, kTexturedMeshFragmentEntry};
+    pipelineDesc.vertex = {.module = &pair->module, .entryPoint = kTexturedMeshVertexEntry};
+    pipelineDesc.fragment = {.module = &pair->module, .entryPoint = kTexturedMeshFragmentEntry};
     pipelineDesc.vertexStride = sizeof(TexturedVertex);
     pipelineDesc.vertexAttributes = kTexturedVertexAttributes;
     pipelineDesc.pushConstantSize = kTexturedMeshPushConstantSize;
@@ -330,7 +348,10 @@ BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const Textured
             return Wrap("material buffer", std::move(buffer.error()));
         }
         impl.materialIndices = std::move(*buffer);
-        const TexturedMeshBindlessMaterial indices{impl.textureHandle.index, impl.samplerHandle.index};
+        const TexturedMeshBindlessMaterial indices{
+            .albedoTexture = impl.textureHandle.index,
+            .albedoSampler = impl.samplerHandle.index,
+        };
         if (auto written = impl.materialIndices.Write(&indices, sizeof(indices)); !written) {
             return Wrap("material buffer write", std::move(written.error()));
         }
@@ -484,8 +505,8 @@ TexturedMeshPass::Record(FrameSync& frameSync, Frame& frame, const TexturedMeshD
     }
 
     TexturedMeshFrameParams params{};
-    std::copy(std::begin(draw.viewProjection), std::end(draw.viewProjection), std::begin(params.viewProjection));
-    std::copy(std::begin(draw.tint), std::end(draw.tint), std::begin(params.tint));
+    std::ranges::copy(draw.viewProjection, std::begin(params.viewProjection));
+    std::ranges::copy(draw.tint, std::begin(params.tint));
     auto slice = impl.ring.Push(params);
     if (!slice) {
         return Wrap("uniform ring", std::move(slice.error()));
@@ -553,6 +574,8 @@ TextureOrigin TexturedMeshPass::GetTextureOrigin() const noexcept
 const std::vector<std::string>& TexturedMeshPass::GetFallbackReasons() const noexcept
 {
     static const std::vector<std::string> kNone;
+    // both branches are live objects
+    // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.UndefReturn)
     return m_impl != nullptr ? m_impl->fallbackReasons : kNone;
 }
 

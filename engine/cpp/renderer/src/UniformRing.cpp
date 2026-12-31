@@ -18,7 +18,7 @@ constexpr std::size_t AlignUp(std::size_t value, std::size_t alignment) noexcept
 
 std::unexpected<RenderError> Invalid(RenderErrorCode code, std::string detail)
 {
-    return std::unexpected(RenderError{code, std::move(detail)});
+    return std::unexpected(RenderError{.code = code, .detail = std::move(detail)});
 }
 
 } // namespace
@@ -77,10 +77,10 @@ std::expected<UniformSlice, RenderError> UniformRing::Allocate(std::size_t size)
     if (size > m_regionSize - m_used) {
         return Invalid(RenderErrorCode::OutOfMemory, "UniformRing: this frame's region is full");
     }
-    const std::size_t offset = static_cast<std::size_t>(m_frame) * m_regionSize + m_used;
+    const std::size_t offset = (static_cast<std::size_t>(m_frame) * m_regionSize) + m_used;
     // The next slice must start aligned; the last one may use the region's remainder unpadded.
     m_used = std::min(AlignUp(m_used + size, m_alignment), m_regionSize);
-    return UniformSlice{&m_buffer, offset, size};
+    return UniformSlice{.buffer = &m_buffer, .offset = offset, .size = size};
 }
 
 std::expected<UniformSlice, RenderError> UniformRing::Push(const void* data, std::size_t size) noexcept

@@ -75,6 +75,7 @@ pub use component::ComponentId;
 pub use entity::Entity;
 pub use events::{BridgeError, EventReader, EventWriter, Events};
 pub use hierarchy::{Ancestors, Descendants, Hierarchy, HierarchyView};
+pub use object_system::GlobalTransform;
 pub use query::{
     Added, ArchetypeView, Changed, ColumnNeed, ColumnSet, MutIter, OptionalIter, Prepare,
     QueryData, QueryFilter, QueryIter, ReadOnlyQueryData, RefIter, With, Without, Zip1, Zip2, Zip3,
@@ -90,5 +91,4 @@ pub use system::{
     Frame, IntoSystem, Query, RunContext, System, SystemCommands, SystemError, SystemParam,
     SystemParamFunction, SystemParams,
 };
-pub use transform::GlobalTransform;
 pub use world::World;

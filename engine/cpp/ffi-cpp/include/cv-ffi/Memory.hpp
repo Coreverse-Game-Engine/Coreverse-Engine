@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_MEMORY_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_MEMORY_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -102,7 +103,7 @@ void ClearBudget(Tag tag);
 ///
 /// Call it when the program shuts down or a level ends: only then is "still in
 /// use" a leak. Wraps `ffi_memory_report_diagnostics`.
-std::uint32_t EmitReport(Logger& logger);
+std::uint32_t EmitReport(const Logger& logger);
 
 /// Registers a block of memory under a tag for as long as this object lives.
 ///
@@ -170,6 +171,9 @@ public:
 
     TrackingResource(const TrackingResource&) = delete;
     TrackingResource& operator=(const TrackingResource&) = delete;
+    ~TrackingResource() override = default;
+    TrackingResource(TrackingResource&&) = delete;
+    TrackingResource& operator=(TrackingResource&&) = delete;
 
     [[nodiscard]] Tag GetTag() const noexcept
     {
@@ -186,3 +190,5 @@ private:
 };
 
 } // namespace cv_ffi::memory
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_MEMORY_HPP

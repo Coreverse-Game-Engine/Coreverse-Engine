@@ -17,9 +17,14 @@ thiserror.workspace = true
 threading = { path = "../threading" }
 
 [dev-dependencies]
+criterion = { workspace = true }
 # The conformance suite, the reference scene and the fixture components.
 object-system = { path = "../object-system", features = ["testing"] }
 uuid.workspace = true
+
+[[bench]]
+name = "ecs_bench"
+harness = false
 
 [lints]
 workspace = true

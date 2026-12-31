@@ -21,7 +21,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,6 +31,7 @@
 
 #include <QThread>
 
+#include "cv-test/Check.hpp"
 #include "project/ProjectService.hpp"
 #include "project/RecentProjectsModel.hpp"
 
@@ -41,41 +44,31 @@ using editor::RecentProjectsModel;
 using project::ErrorKind;
 using project::Platform;
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool ok, std::string_view what)
+template <typename T>
+void CheckError(
+    const project::Result<T>& result,
+    ErrorKind kind,
+    std::string_view what,
+    std::source_location where = std::source_location::current()
+)
 {
-    if (!ok) {
-        std::fprintf(stderr, "FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
-    }
-}
-
-template <typename T> void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_view what)
-{
+    SCOPED_TRACE(testing::Message() << where.file_name() << ':' << where.line());
     if (result.has_value()) {
-        std::fprintf(stderr, "FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
+        ADD_FAILURE() << what << " (it succeeded)";
         return;
     }
     if (result.error().kind != kind) {
-        std::fprintf(
-            stderr,
-            "FAIL: %.*s (kind %u, wanted %u: %s)\n",
-            static_cast<int>(what.size()),
-            what.data(),
-            static_cast<unsigned>(result.error().kind),
-            static_cast<unsigned>(kind),
-            result.error().ToString().c_str()
-        );
-        ++g_failures;
+        ADD_FAILURE() << what << " (kind " << static_cast<unsigned>(result.error().kind) << ", wanted "
+                      << static_cast<unsigned>(kind) << ": " << result.error().ToString() << ')';
     }
 }
 
 std::string Utf8(const fs::path& path)
 {
     const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
 /// A fresh, empty folder under the temporary directory; removed by the destructor.
@@ -90,6 +83,8 @@ public:
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDir()
     {
         std::error_code ignored;
@@ -312,7 +307,11 @@ void TestLifecycle(const TempDir& temp)
     Check(recorder.m_openedHadInfo, "projectOpened sees the new info()");
     Check(service.isOpen() && service.info() && service.info()->name == "My Game", "the project is open");
     Check(service.warnings().isEmpty(), "a fresh project has no warnings");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString id = QString::fromStdString(service.info()->id);
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const std::string root = service.info()->rootDir;
 
     auto* model = service.recentProjects();
@@ -331,6 +330,8 @@ void TestLifecycle(const TempDir& temp)
     const auto failedOpen = service.open(nowhere);
     Check(!failedOpen.has_value(), "opening a folder that is not there fails");
     Check(recorder.Take().isEmpty(), "a failed open signals nothing");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     Check(service.isOpen() && QString::fromStdString(service.info()->id) == id, "and leaves the open project open");
     project::CreateOptions again = options; // the folder exists and is not empty
     Check(!service.create(parent, again).has_value(), "creating over an existing project fails");
@@ -351,6 +352,8 @@ void TestLifecycle(const TempDir& temp)
     Check(service.open(QString::fromStdString(root)).has_value(), "open succeeds");
     const QStringList openKinds = recorder.Take();
     Check(!openKinds.isEmpty() && openKinds.first() == "opened", "open signals opened first");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     Check(service.isOpen() && QString::fromStdString(service.info()->id) == id, "the same project is open again");
     Check(model->rowCount() == 1, "a project appears once in the recent list");
 
@@ -489,21 +492,33 @@ void TestRecentsFile(const TempDir& temp)
 
 } // namespace
 
-int main(int argc, char** argv)
+class EditorProjectService : public testing::Test
 {
-    QCoreApplication app(argc, argv);
+protected:
     TempDir temp;
+};
 
+TEST_F(EditorProjectService, Model)
+{
     TestModel();
-    TestBeforeInit();
-    TestInitialize(temp);
-    TestLifecycle(temp);
-    TestRecentsFile(temp);
+}
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
-    }
-    std::printf("editor_project_service_test: all checks passed\n");
-    return 0;
+TEST_F(EditorProjectService, BeforeInit)
+{
+    TestBeforeInit();
+}
+
+TEST_F(EditorProjectService, Initialize)
+{
+    TestInitialize(temp);
+}
+
+TEST_F(EditorProjectService, Lifecycle)
+{
+    TestLifecycle(temp);
+}
+
+TEST_F(EditorProjectService, RecentsFile)
+{
+    TestRecentsFile(temp);
 }

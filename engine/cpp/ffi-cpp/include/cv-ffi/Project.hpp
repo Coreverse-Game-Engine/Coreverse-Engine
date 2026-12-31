@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +37,7 @@ namespace cv_ffi::project {
 
 /// The platforms of a project. Same type and numbering as `cv_ffi::platform::Platform` (and the
 /// `FFI_PROJECT_PLATFORM_*` constants); "no platform" is `std::nullopt` in the optional fields below.
-using Platform = cv_ffi::platform::Platform;
+using cv_ffi::platform::Platform;
 
 /// A set of platforms: bit *n* is the platform with number *n* (`Windows` = bit 0 ... `IOS` = bit 4).
 using PlatformMask = std::uint32_t;
@@ -358,3 +359,5 @@ StartVfs(vfs::Mode mode, std::optional<std::string_view> archivePath = std::null
 void SetEventHandler(EventHandler handler);
 
 } // namespace cv_ffi::project
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_PROJECT_HPP

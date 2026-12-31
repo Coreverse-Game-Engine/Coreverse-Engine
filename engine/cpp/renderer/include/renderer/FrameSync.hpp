@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP
+#define COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP
 
 #include <cstdint>
 #include <expected>
@@ -34,7 +35,7 @@ struct Frame {
     /// Reset and ready to record: the caller does Begin() ... End(). Owned
     /// by the FrameSync and reused every framesInFlight frames — it must
     /// not be kept past EndFrame().
-    CommandBuffer commandBuffer{};
+    CommandBuffer commandBuffer;
 };
 
 enum class FrameStatus {
@@ -163,3 +164,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_FRAMESYNC_HPP

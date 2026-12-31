@@ -3,7 +3,7 @@
 #include <memory>
 #include <utility>
 
-#if defined(RENDERER_HAS_VULKAN_BACKEND)
+#ifdef RENDERER_HAS_VULKAN_BACKEND
     #include "backend/vulkan/VulkanRenderDevice.hpp"
 #endif
 
@@ -13,7 +13,7 @@ std::expected<std::unique_ptr<RenderDevice>, RenderError> CreateRenderDevice(Gra
 {
     switch (api) {
         case GraphicsAPI::Vulkan: {
-#if defined(RENDERER_HAS_VULKAN_BACKEND)
+#ifdef RENDERER_HAS_VULKAN_BACKEND
             auto device = std::make_unique<backend::vulkan::VulkanRenderDevice>();
             if (auto initResult = device->Initialize(); !initResult) {
                 return std::unexpected(std::move(initResult.error()));
@@ -35,10 +35,12 @@ std::expected<std::unique_ptr<RenderDevice>, RenderError> CreateRenderDevice(Gra
         case GraphicsAPI::Metal:
         case GraphicsAPI::D3D11:
         case GraphicsAPI::D3D12:
-            return std::unexpected(RenderError{RenderErrorCode::BackendUnavailable, "Backend not implemented yet"});
+            return std::unexpected(
+                RenderError{.code = RenderErrorCode::BackendUnavailable, .detail = "Backend not implemented yet"}
+            );
     }
 
-    return std::unexpected(RenderError{RenderErrorCode::Unknown, "Unrecognized GraphicsAPI value"});
+    return std::unexpected(RenderError{.code = RenderErrorCode::Unknown, .detail = "Unrecognized GraphicsAPI value"});
 }
 
 } // namespace renderer

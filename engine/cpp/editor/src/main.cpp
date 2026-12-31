@@ -83,6 +83,8 @@ int ExitCodeFor(cv_ffi::project::ErrorKind kind) noexcept
 
 } // namespace
 
+// TODO: split; an escaping exception may terminate
+// NOLINTNEXTLINE(readability-function-cognitive-complexity,bugprone-exception-escape)
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);

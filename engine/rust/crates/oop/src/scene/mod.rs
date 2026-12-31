@@ -1,47 +1,45 @@
 //! The scene of the classic object model.
 
-use std::any::TypeId;
+mod clock;
+mod events;
+mod integrity;
+mod io;
+mod lifecycle;
+mod query;
+mod registry;
+mod resources;
+mod transform;
+mod update;
+
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use event::EventBus;
 use object_system::events::{
-    ComponentAdded, ComponentRemoved, ObjectCreated, ObjectDestroyed, ObjectEnabledChanged,
-    ObjectRenamed, ObjectReparented,
+    ComponentAdded, ObjectCreated, ObjectEnabledChanged, ObjectRenamed, ObjectReparented,
 };
 use object_system::{
-    Component, ComponentRegistrar, FrameContext, ObjectDesc, ObjectId, ObjectModel, ObjectUuid,
-    Scene, SceneError, SceneResult,
+    Component, ComponentRegistrar, FrameContext, GlobalTransform, ObjectDesc, ObjectId,
+    ObjectModel, ObjectUuid, Scene, SceneError, SceneExt, SceneResult, Transform,
 };
-use reflection::{Reflect, ReflectError, TypeKey};
+use reflection::{Reflect, TypeKey};
 
-use crate::behaviour::{Behaviour, UpdateContext};
-
-/// Builds the stored value of a registered type from what `add_component` was given.
-type Builder = fn(Box<dyn Reflect>) -> Result<Box<dyn Reflect>, ReflectError>;
-/// Calls the `update` of the behaviour stored in a component.
-type UpdateFn = fn(&mut dyn Reflect, &mut UpdateContext<'_>);
-
-fn build<T: Component>(value: Box<dyn Reflect>) -> Result<Box<dyn Reflect>, ReflectError> {
-    Ok(Box::new(value.take_or_convert::<T>()?))
-}
-
-fn run_update<T: Behaviour>(value: &mut dyn Reflect, cx: &mut UpdateContext<'_>) {
-    if let Some(behaviour) = value.downcast_mut::<T>() {
-        behaviour.update(cx);
-    }
-}
-
-struct Registered {
-    key: TypeKey,
-    type_id: TypeId,
-    build: Builder,
-    update: Option<UpdateFn>,
-}
+use self::clock::FixedClock;
+use self::events::EventQueues;
+use self::lifecycle::{Life, Runtime};
+use self::registry::{Registered, Registry};
+use self::resources::Resources;
+use crate::behaviour::Behaviour;
 
 /// A component of an object. `value` is `None` only while the component's own behaviour is running.
 struct ComponentSlot {
     key: TypeKey,
+    /// Unique in the scene: a component removed and added again gets a new one.
+    serial: u64,
     value: Option<Box<dyn Reflect>>,
+    life: Life,
+    /// Set while the component is on its way out, so that removing it again does nothing.
+    removing: bool,
 }
 
 struct GameObject {
@@ -51,6 +49,8 @@ struct GameObject {
     parent: Option<ObjectId>,
     children: Vec<ObjectId>,
     components: Vec<ComponentSlot>,
+    /// The world transform, as of the last propagation.
+    global: Option<GlobalTransform>,
 }
 
 struct Slot {
@@ -68,9 +68,16 @@ pub struct OopScene {
     free: Vec<u32>,
     roots: Vec<ObjectId>,
     by_uuid: HashMap<ObjectUuid, ObjectId>,
-    registered: Vec<Registered>,
+    registry: Registry,
     bus: Option<EventBus>,
     live: usize,
+    /// The serial the next component gets.
+    serial: u64,
+    /// What running behaviours need.
+    run: Runtime,
+    clock: FixedClock,
+    resources: Resources,
+    events: EventQueues,
 }
 
 impl OopScene {
@@ -82,9 +89,14 @@ impl OopScene {
             free: Vec::new(),
             roots: Vec::new(),
             by_uuid: HashMap::new(),
-            registered: Vec::new(),
+            registry: Registry::default(),
             bus: None,
             live: 0,
+            serial: 0,
+            run: Runtime::default(),
+            clock: FixedClock::default(),
+            resources: Resources::default(),
+            events: EventQueues::default(),
         }
     }
 
@@ -96,32 +108,13 @@ impl OopScene {
     ///
     /// [`SceneError::Unsupported`] if another type is already registered under the same type key.
     pub fn register_behaviour<T: Behaviour>(&mut self) -> SceneResult<()> {
-        self.register::<T>(Some(run_update::<T>))
+        self.registry.register_behaviour::<T>()
     }
 
-    fn register<T: Component>(&mut self, update: Option<UpdateFn>) -> SceneResult<()> {
-        let key = T::static_type_info().key();
-        let type_id = TypeId::of::<T>();
-        match self.registered.iter_mut().find(|entry| entry.key == key) {
-            Some(entry) if entry.type_id == type_id => {
-                if update.is_some() {
-                    entry.update = update;
-                }
-                Ok(())
-            }
-            Some(_) => Err(SceneError::Unsupported {
-                what: format!("another type is already registered as `{}`", key.path()),
-            }),
-            None => {
-                self.registered.push(Registered {
-                    key,
-                    type_id,
-                    build: build::<T>,
-                    update,
-                });
-                Ok(())
-            }
-        }
+    fn next_serial(&mut self) -> u64 {
+        let serial = self.serial;
+        self.serial += 1;
+        serial
     }
 
     fn object(&self, id: ObjectId) -> SceneResult<&GameObject> {
@@ -140,10 +133,25 @@ impl OopScene {
             .ok_or(SceneError::UnknownObject { object: id })
     }
 
+    /// Publishes an event. A panic of a handler during an operation that calls behaviours is kept, so that the
+    /// operation can finish; otherwise it goes straight to the caller.
     fn announce<E: 'static>(&self, event: &E) {
-        if let Some(bus) = &self.bus {
-            bus.publish(event);
+        if let Some(bus) = &self.bus
+            && let Err(panic) = catch_unwind(AssertUnwindSafe(|| bus.publish(event)))
+        {
+            if self.run.depth == 0 {
+                resume_unwind(panic);
+            }
+            self.run.keep_panic(panic);
         }
+    }
+
+    fn slot_mut(&mut self, object: ObjectId, serial: u64) -> Option<&mut ComponentSlot> {
+        self.object_mut(object)
+            .ok()?
+            .components
+            .iter_mut()
+            .find(|slot| slot.serial == serial)
     }
 
     fn siblings_mut(&mut self, parent: Option<ObjectId>) -> &mut Vec<ObjectId> {
@@ -157,57 +165,52 @@ impl OopScene {
             None => &mut self.roots,
         }
     }
+}
 
-    /// The objects to update, in hierarchy order, without the subtrees of disabled objects.
-    fn update_order(&self) -> Vec<ObjectId> {
-        let mut order = Vec::with_capacity(self.live);
-        let mut stack: Vec<ObjectId> = self.roots.iter().rev().copied().collect();
-        while let Some(id) = stack.pop() {
-            let Ok(object) = self.object(id) else {
-                continue;
-            };
-            if object.enabled {
-                order.push(id);
-                stack.extend(object.children.iter().rev().copied());
+impl OopScene {
+    /// `set_parent`, giving a moved object the local transform `local` before anyone hears of the move.
+    fn move_object(
+        &mut self,
+        object: ObjectId,
+        parent: Option<ObjectId>,
+        local: Option<Transform>,
+    ) -> SceneResult<()> {
+        let old_parent = self.object(object)?.parent;
+        if let Some(parent) = parent {
+            self.object(parent)?;
+            let mut ancestor = Some(parent);
+            while let Some(id) = ancestor {
+                if id == object {
+                    return Err(SceneError::HierarchyCycle { object, parent });
+                }
+                ancestor = self.object(id)?.parent;
             }
         }
-        order
-    }
-
-    /// The behaviours of `id` with their update functions, in the order they were added.
-    fn behaviours_of(&self, id: ObjectId) -> Vec<(TypeKey, UpdateFn)> {
-        let Ok(object) = self.object(id) else {
-            return Vec::new();
-        };
-        object
-            .components
-            .iter()
-            .filter_map(|slot| {
-                let entry = self.registered.iter().find(|entry| entry.key == slot.key)?;
-                Some((slot.key, entry.update?))
-            })
-            .collect()
-    }
-
-    /// Takes a component out of its slot for the time its behaviour runs.
-    fn take_component(&mut self, id: ObjectId, key: TypeKey) -> Option<Box<dyn Reflect>> {
-        self.object_mut(id)
-            .ok()?
-            .components
-            .iter_mut()
-            .find(|slot| slot.key == key)?
-            .value
-            .take()
-    }
-
-    /// Puts it back; if the object or the component is gone, or the behaviour put a new one there, it is dropped.
-    fn put_back(&mut self, id: ObjectId, key: TypeKey, value: Box<dyn Reflect>) {
-        if let Ok(object) = self.object_mut(id)
-            && let Some(slot) = object.components.iter_mut().find(|slot| slot.key == key)
-            && slot.value.is_none()
-        {
-            slot.value = Some(value);
+        if old_parent == parent {
+            return Ok(());
         }
+        for moved in [Some(object), parent].into_iter().flatten() {
+            if self.run.dying.contains(&moved) {
+                return Err(busy_object(moved));
+            }
+        }
+        self.operation(|scene| {
+            scene
+                .siblings_mut(old_parent)
+                .retain(|&other| other != object);
+            scene.siblings_mut(parent).push(object);
+            scene.object_mut(object)?.parent = parent;
+            if let Some(local) = local {
+                *scene.get_mut::<Transform>(object)? = local;
+            }
+            scene.announce(&ObjectReparented {
+                object,
+                old_parent,
+                new_parent: parent,
+            });
+            scene.deactivate(object);
+            Ok(())
+        })
     }
 }
 
@@ -219,16 +222,14 @@ impl Default for OopScene {
 
 impl ComponentRegistrar for OopScene {
     fn register_component<T: Component>(&mut self) -> SceneResult<()> {
-        self.register::<T>(None)
+        self.registry.register_component::<T>()
     }
 }
 
-fn not_readable(key: TypeKey) -> SceneError {
-    SceneError::Unsupported {
-        what: format!(
-            "the `{}` component cannot be read while its behaviour is updating",
-            key.path()
-        ),
+fn busy(object: ObjectId, key: TypeKey) -> SceneError {
+    SceneError::ComponentBusy {
+        object,
+        type_path: key.path().to_owned(),
     }
 }
 
@@ -273,6 +274,9 @@ impl Scene for OopScene {
         };
         if let Some(parent) = desc.parent {
             self.object(parent)?;
+            if self.run.dying.contains(&parent) {
+                return Err(busy_object(parent));
+            }
         }
         let object = GameObject {
             uuid,
@@ -281,6 +285,7 @@ impl Scene for OopScene {
             parent: desc.parent,
             children: Vec::new(),
             components: Vec::new(),
+            global: None,
         };
         let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
@@ -306,31 +311,7 @@ impl Scene for OopScene {
     }
 
     fn destroy_object(&mut self, object: ObjectId) -> SceneResult<()> {
-        let parent = self.object(object)?.parent;
-        // Preorder with an explicit stack; reversed, every object comes after its descendants.
-        let mut order = Vec::new();
-        let mut stack = vec![object];
-        while let Some(id) = stack.pop() {
-            order.push(id);
-            stack.extend(self.object(id)?.children.iter().copied());
-        }
-        self.siblings_mut(parent).retain(|&other| other != object);
-        for &id in order.iter().rev() {
-            let slot = &mut self.slots[id.index() as usize];
-            let removed = slot.object.take().expect("collected as alive");
-            // A slot whose generation cannot grow any more is retired instead of reused.
-            if let Some(next) = slot.generation.checked_add(1) {
-                slot.generation = next;
-                self.free.push(id.index());
-            }
-            self.by_uuid.remove(&removed.uuid);
-            self.live -= 1;
-            self.announce(&ObjectDestroyed {
-                object: id,
-                uuid: removed.uuid,
-            });
-        }
-        Ok(())
+        self.operation(|scene| scene.destroy(object))
     }
 
     fn uuid(&self, object: ObjectId) -> SceneResult<ObjectUuid> {
@@ -365,7 +346,12 @@ impl Scene for OopScene {
             return Ok(());
         }
         target.enabled = enabled;
-        self.announce(&ObjectEnabledChanged { object, enabled });
+        self.operation(|scene| {
+            scene.announce(&ObjectEnabledChanged { object, enabled });
+            if !enabled {
+                scene.deactivate(object);
+            }
+        });
         Ok(())
     }
 
@@ -374,30 +360,7 @@ impl Scene for OopScene {
     }
 
     fn set_parent(&mut self, object: ObjectId, parent: Option<ObjectId>) -> SceneResult<()> {
-        let old_parent = self.object(object)?.parent;
-        if let Some(parent) = parent {
-            self.object(parent)?;
-            let mut ancestor = Some(parent);
-            while let Some(id) = ancestor {
-                if id == object {
-                    return Err(SceneError::HierarchyCycle { object, parent });
-                }
-                ancestor = self.object(id)?.parent;
-            }
-        }
-        if old_parent == parent {
-            return Ok(());
-        }
-        self.siblings_mut(old_parent)
-            .retain(|&other| other != object);
-        self.siblings_mut(parent).push(object);
-        self.object_mut(object)?.parent = parent;
-        self.announce(&ObjectReparented {
-            object,
-            old_parent,
-            new_parent: parent,
-        });
-        Ok(())
+        self.move_object(object, parent, None)
     }
 
     fn children(&self, object: ObjectId) -> SceneResult<Vec<ObjectId>> {
@@ -406,6 +369,10 @@ impl Scene for OopScene {
 
     fn roots(&self) -> Vec<ObjectId> {
         self.roots.clone()
+    }
+
+    fn keeps_component_order(&self) -> bool {
+        true
     }
 
     fn component_types(&self, object: ObjectId) -> SceneResult<Vec<TypeKey>> {
@@ -435,7 +402,7 @@ impl Scene for OopScene {
                 object,
                 type_path: component.path().to_owned(),
             })?;
-        slot.value.as_deref().ok_or_else(|| not_readable(component))
+        slot.value.as_deref().ok_or_else(|| busy(object, component))
     }
 
     fn component_mut(
@@ -454,11 +421,14 @@ impl Scene for OopScene {
             })?;
         slot.value
             .as_deref_mut()
-            .ok_or_else(|| not_readable(component))
+            .ok_or_else(|| busy(object, component))
     }
 
     fn add_component(&mut self, object: ObjectId, value: Box<dyn Reflect>) -> SceneResult<()> {
         self.object(object)?;
+        if self.run.dying.contains(&object) {
+            return Err(busy_object(object));
+        }
         let Some(info) = value.represented_type_info() else {
             return Err(SceneError::ComponentNotRegistered {
                 type_path: value.type_info().path().to_owned(),
@@ -466,10 +436,9 @@ impl Scene for OopScene {
         };
         let key = info.key();
         let build = self
-            .registered
-            .iter()
-            .find(|entry| entry.key == key)
-            .map(|entry| entry.build)
+            .registry
+            .get(key)
+            .map(Registered::build)
             .ok_or_else(|| SceneError::ComponentNotRegistered {
                 type_path: key.path().to_owned(),
             })?;
@@ -483,9 +452,13 @@ impl Scene for OopScene {
             type_path: key.path().to_owned(),
             reason: error.to_string(),
         })?;
+        let serial = self.next_serial();
         self.object_mut(object)?.components.push(ComponentSlot {
             key,
+            serial,
             value: Some(stored),
+            life: Life::default(),
+            removing: false,
         });
         self.announce(&ComponentAdded {
             object,
@@ -495,44 +468,17 @@ impl Scene for OopScene {
     }
 
     fn remove_component(&mut self, object: ObjectId, component: TypeKey) -> SceneResult<()> {
-        let target = self.object_mut(object)?;
-        let Some(position) = target
-            .components
-            .iter()
-            .position(|slot| slot.key == component)
-        else {
-            return Err(SceneError::ComponentMissing {
-                object,
-                type_path: component.path().to_owned(),
-            });
-        };
-        target.components.remove(position);
-        self.announce(&ComponentRemoved { object, component });
-        Ok(())
+        self.operation(|scene| scene.remove(object, component))
     }
 
     fn update(&mut self, frame: &FrameContext) -> SceneResult<()> {
-        for id in self.update_order() {
-            let behaviours = self.behaviours_of(id);
-            if behaviours.is_empty() || !self.is_active(id).unwrap_or(false) {
-                continue;
-            }
-            for (key, update) in behaviours {
-                // Gone if an earlier behaviour destroyed the object or removed the component.
-                let Some(mut value) = self.take_component(id, key) else {
-                    continue;
-                };
-                update(
-                    &mut *value,
-                    &mut UpdateContext {
-                        object: id,
-                        frame,
-                        scene: self,
-                    },
-                );
-                self.put_back(id, key, value);
-            }
-        }
-        Ok(())
+        self.run_update(frame)
+    }
+}
+
+/// The refusal to change the structure of an object that is being destroyed.
+fn busy_object(object: ObjectId) -> SceneError {
+    SceneError::Unsupported {
+        what: format!("object {object} is being destroyed"),
     }
 }

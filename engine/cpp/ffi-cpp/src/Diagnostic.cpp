@@ -130,7 +130,7 @@ DiagnosticBuilder&& DiagnosticBuilder::Persistent(bool persistent) &&
     return std::move(*this);
 }
 
-void DiagnosticBuilder::Emit(Logger& logger) &&
+void DiagnosticBuilder::Emit(const Logger& logger) &&
 {
     // ffi_diagnostic_builder_emit dereferences `logger` unconditionally (see
     // its Safety doc: "caller guarantees `logger` is a live Logger" — no

@@ -12,8 +12,9 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
-from cpp_validation import host, toolchain
+from cpp_validation import cppcheck, findings, host, tidy, toolchain
 from cpp_validation.common import find_on_path
 from cpp_validation.context import Context
 from cpp_validation.debugger import Backend, as_int_set, run_tests_under_debugger, session_timeout_seconds
@@ -121,6 +122,82 @@ class CMakeArgumentTests(unittest.TestCase):
         toolchain.sanitizer_env("ubsan", env)
         self.assertIn("halt_on_error=1", env["UBSAN_OPTIONS"])
         self.assertNotIn("ASAN_OPTIONS", env)
+
+
+class TidyTests(unittest.TestCase):
+    ROOT = Path(os.path.abspath("repo"))
+
+    def test_one_command_per_project_source(self):
+        source = str(self.ROOT / "engine" / "cpp" / "a.cpp")
+        database = [
+            {"file": source, "output": "x/Debug/a.obj"},
+            {"file": source, "output": "x/Release/a.obj"},
+            {"file": str(self.ROOT / "build" / "moc_a.cpp")},
+            {"file": str(self.ROOT / "third_party" / "b.cpp")},
+        ]
+        chosen = tidy.select_commands(self.ROOT, database, "Release")
+        self.assertEqual([entry["output"] for entry in chosen], ["x/Release/a.obj"])
+
+    def test_only_findings_beyond_the_baseline_are_new(self):
+        source = self.ROOT / "tests" / "cpp" / "a.cpp"
+        output = "\n".join([
+            f"{source}:3:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:9:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:9:1: warning: bad name [readability-identifier-naming]",
+            f"{source}:12:2: error: no such file [clang-diagnostic-error]",
+            "note: not a finding",
+        ])
+        findings = tidy.parse_findings(self.ROOT, output)
+        self.assertEqual(len(findings), 3)
+        key = "tests/cpp/a.cpp|readability-identifier-naming|bad name"
+        new = tidy.new_findings(findings, {key: 1})
+        self.assertEqual([finding.line for finding in new], [9, 12])
+
+
+class BaselinePathTests(unittest.TestCase):
+    def test_one_baseline_per_platform(self):
+        ctx = SimpleNamespace(root=Path("repo"), profile=SimpleNamespace(system="linux"))
+        path = findings.platform_baseline(ctx, Path("baselines/cppcheck.json"))
+        self.assertEqual(path, Path("repo/baselines/cppcheck-linux.json"))
+
+
+class CppcheckTests(unittest.TestCase):
+    ROOT = Path(os.path.abspath("repo"))
+
+    def test_xml_findings_and_analysis_failures(self):
+        xml = (
+            '<results><errors>'
+            '<error id="useStlAlgorithm" severity="style" msg="m">'
+            '<location file="engine/cpp/a.cpp" line="3" column="1"/></error>'
+            '<error id="syntaxError" severity="error" msg="s">'
+            '<location file="engine/cpp/a.cpp" line="9" column="1"/></error>'
+            '<error id="checkersReport" severity="information" msg="i"/>'
+            '</errors></results>'
+        )
+        findings = cppcheck.parse_xml(self.ROOT, xml)
+        self.assertEqual(len(findings), 2)
+        accepted = {finding.key: 1 for finding in findings}
+        # A file that could not be analysed fails the phase even if it is in the baseline.
+        self.assertEqual([f.check for f in tidy.new_findings(findings, accepted)], ["syntaxError"])
+
+    def test_qt_library_only_for_qt_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("engine/cpp/editor/a.cpp", "engine/cpp/renderer/b.cpp"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            groups = cppcheck.source_groups(root)
+            self.assertEqual(groups["qt"], ["engine/cpp/editor/a.cpp"])
+            self.assertEqual(groups["plain"], ["engine/cpp/renderer/b.cpp"])
+
+
+class ThreadSanitizerTests(unittest.TestCase):
+    def test_environment(self):
+        env = {"TSAN_OPTIONS": "stale", "ASAN_OPTIONS": "stale"}
+        toolchain.sanitizer_env("tsan", env)
+        self.assertNotIn("ASAN_OPTIONS", env)
+        self.assertIn("halt_on_error=1", env["TSAN_OPTIONS"])
+        self.assertIn("tsan-suppressions.txt", env["TSAN_OPTIONS"])
 
 
 class LabelExclusionTests(unittest.TestCase):

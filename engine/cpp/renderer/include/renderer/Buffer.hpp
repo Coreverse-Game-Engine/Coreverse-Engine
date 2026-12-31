@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_BUFFER_HPP
+#define COREVERSE_RENDERER_RENDERER_BUFFER_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -20,11 +21,11 @@ class RenderDevice;
 /// only ever written with Buffer::Write() needs neither.
 enum class BufferUsage : std::uint32_t {
     None = 0,
-    VertexBuffer = 1u << 0,
-    IndexBuffer = 1u << 1,
-    UniformBuffer = 1u << 2,
-    TransferSrc = 1u << 3,
-    TransferDst = 1u << 4,
+    VertexBuffer = 1U << 0,
+    IndexBuffer = 1U << 1,
+    UniformBuffer = 1U << 2,
+    TransferSrc = 1U << 3,
+    TransferDst = 1U << 4,
 };
 
 constexpr BufferUsage operator|(BufferUsage lhs, BufferUsage rhs) noexcept
@@ -127,3 +128,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_BUFFER_HPP

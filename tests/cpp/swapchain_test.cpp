@@ -15,20 +15,21 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <memory>
 #include <utility>
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -73,7 +74,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -94,11 +95,11 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -153,15 +154,18 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #endif
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "swapchain_test: no dummy window implementation for this platform\n");
@@ -191,8 +195,8 @@ int main()
 
         renderer::SwapchainDesc swapchainDesc{};
         swapchainDesc.preferredImageCount = 2;
-        swapchainDesc.width = DummyWindow::width;
-        swapchainDesc.height = DummyWindow::height;
+        swapchainDesc.width = DummyWindow::kWidth;
+        swapchainDesc.height = DummyWindow::kHeight;
 
         auto swapchainResult = device->CreateSwapchain(surface, swapchainDesc);
         if (!swapchainResult) {
@@ -229,10 +233,10 @@ int main()
         // Resize the window bigger, then smaller than it started, and
         // rebuild the swapchain in place each time.
         const std::pair<std::uint32_t, std::uint32_t> sizes[] = {{400, 300}, {256, 192}};
-        for (const auto& [width, height] : sizes) {
-            window.Resize(width, height);
-            swapchainDesc.width = width;
-            swapchainDesc.height = height;
+        for (const auto& [kWidth, kHeight] : sizes) {
+            window.Resize(kWidth, kHeight);
+            swapchainDesc.width = kWidth;
+            swapchainDesc.height = kHeight;
 
             if (auto recreateResult = swapchain.Recreate(surface, swapchainDesc); !recreateResult) {
                 std::fprintf(stderr, "Recreate failed: %s\n", recreateResult.error().detail.c_str());
@@ -243,9 +247,9 @@ int main()
             std::printf(
                 "recreated swapchain: %ux%u, %u images\n", extent.width, extent.height, swapchain.GetImageCount()
             );
-            if (!swapchain.IsValid() || swapchain.GetImageCount() == 0 || extent.width != width ||
-                extent.height != height) {
-                std::fprintf(stderr, "Recreate() did not end up at the requested %ux%u\n", width, height);
+            if (!swapchain.IsValid() || swapchain.GetImageCount() == 0 || extent.width != kWidth ||
+                extent.height != kHeight) {
+                std::fprintf(stderr, "Recreate() did not end up at the requested %ux%u\n", kWidth, kHeight);
                 return 1;
             }
         }
@@ -266,4 +270,11 @@ int main()
     device->Shutdown();
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(SwapchainLoop, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

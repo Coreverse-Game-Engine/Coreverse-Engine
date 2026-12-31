@@ -35,12 +35,12 @@ std::expected<void, RenderError> Buffer::Write(const void* data, std::size_t siz
 {
     if (!IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "Buffer::Write on an invalid Buffer"}
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "Buffer::Write on an invalid Buffer"}
         );
     }
     if (data == nullptr || offset > m_size || size > m_size - offset) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "Buffer::Write range is out of bounds"}
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "Buffer::Write range is out of bounds"}
         );
     }
     if (size == 0) {
@@ -52,11 +52,13 @@ std::expected<void, RenderError> Buffer::Write(const void* data, std::size_t siz
 std::expected<void, RenderError> Buffer::Read(void* data, std::size_t size, std::size_t offset) const noexcept
 {
     if (!IsValid()) {
-        return std::unexpected(RenderError{RenderErrorCode::InitializationFailed, "Buffer::Read on an invalid Buffer"});
+        return std::unexpected(
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "Buffer::Read on an invalid Buffer"}
+        );
     }
     if (data == nullptr || offset > m_size || size > m_size - offset) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "Buffer::Read range is out of bounds"}
+            RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "Buffer::Read range is out of bounds"}
         );
     }
     if (size == 0) {

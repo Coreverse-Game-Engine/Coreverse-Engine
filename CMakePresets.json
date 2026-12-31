@@ -299,10 +299,10 @@
         {
             "name": "filter-no-gpu",
             "hidden": true,
-            "description": "Skips tests labelled 'gpu' (they need a Vulkan device/ICD and, for surface tests, a display server). See tests/cpp/CMakeLists.txt.",
+            "description": "Skips tests labelled 'gpu' (they need a Vulkan device/ICD and, for surface tests, a display server) or 'qt' (they need the Qt runtime, which the editor tests are only run with on Linux for now). See tests/cpp/CMakeLists.txt.",
             "filter": {
                 "exclude": {
-                    "label": "gpu"
+                    "label": "gpu|qt"
                 }
             }
         },

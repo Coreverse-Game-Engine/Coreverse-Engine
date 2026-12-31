@@ -2,7 +2,8 @@
 // dummy native window, the device/surface/swapchain/frame-loop scene that draws a TexturedMeshPass and reads
 // the picture back, and the pixel checks of the textured cube's front face. Header-only, test code only.
 
-#pragma once
+#ifndef COREVERSE_TEXTUREDMESHHARNESS_HPP
+#define COREVERSE_TEXTUREDMESHHARNESS_HPP
 
 #include <algorithm>
 #include <array>
@@ -21,15 +22,15 @@
 #include "renderer/RenderDeviceFactory.hpp"
 #include "renderer/TexturedMeshPass.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace cv_test {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -79,7 +80,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -93,10 +94,13 @@ struct DummyWindow {
     }
 
     /// Keeps the window responsive while the loop runs.
+    // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -111,7 +115,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -160,6 +164,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -181,13 +187,15 @@ inline constexpr int kFramesPerCase = 8; // more than the frames in flight: ring
 
 inline bool EnvFlagSet(const char* name)
 {
-    #if defined(_WIN32)
+    #ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -218,7 +226,9 @@ struct TextureSpec {
     {
         const auto& t = quadrants[static_cast<std::size_t>(q)];
         return {
-            static_cast<float>(t[0]) / 255.0F, static_cast<float>(t[1]) / 255.0F, static_cast<float>(t[2]) / 255.0F
+            .r = static_cast<float>(t[0]) / 255.0F,
+            .g = static_cast<float>(t[1]) / 255.0F,
+            .b = static_cast<float>(t[2]) / 255.0F,
         };
     }
 
@@ -229,11 +239,11 @@ struct TextureSpec {
         texture.height = 64;
         texture.format = renderer::ImageFormat::Rgba8Unorm;
         texture.mipLevels = 1;
-        texture.pixels.resize(64U * 64U * 4U);
+        texture.pixels.resize(std::size_t{64} * 64 * 4);
         for (std::uint32_t y = 0; y < 64; ++y) {
             for (std::uint32_t x = 0; x < 64; ++x) {
-                const auto& c = quadrants[static_cast<std::size_t>((y / 32U) * 2U + (x / 32U))];
-                const std::size_t i = (static_cast<std::size_t>(y) * 64U + x) * 4U;
+                const auto& c = quadrants[(static_cast<std::size_t>(y / 32U) * 2U) + (x / 32U)];
+                const std::size_t i = ((static_cast<std::size_t>(y) * 64U) + x) * 4U;
                 texture.pixels[i + 0] = static_cast<std::byte>(c[0]);
                 texture.pixels[i + 1] = static_cast<std::byte>(c[1]);
                 texture.pixels[i + 2] = static_cast<std::byte>(c[2]);
@@ -246,11 +256,11 @@ struct TextureSpec {
 
 inline const TextureSpec kTextureA{{{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}}}};
 
-inline constexpr renderer::ClearColor kClear{0.05F, 0.05F, 0.08F, 1.0F};
+inline constexpr renderer::ClearColor kClear{.r = 0.05F, .g = 0.05F, .b = 0.08F, .a = 1.0F};
 
 inline float EncodeSrgb(float linear)
 {
-    return linear <= 0.0031308F ? 12.92F * linear : 1.055F * std::pow(linear, 1.0F / 2.4F) - 0.055F;
+    return linear <= 0.0031308F ? 12.92F * linear : (1.055F * std::pow(linear, 1.0F / 2.4F)) - 0.055F;
 }
 
 namespace m = cv_math;
@@ -271,7 +281,7 @@ struct Pixels {
     }
     void At(std::uint32_t x, std::uint32_t y, int out[3]) const
     {
-        const std::size_t i = (static_cast<std::size_t>(y) * width + x) * 4;
+        const std::size_t i = ((static_cast<std::size_t>(y) * width) + x) * 4;
         out[0] = bytes[i + (IsBgra() ? 2 : 0)];
         out[1] = bytes[i + 1];
         out[2] = bytes[i + (IsBgra() ? 0 : 2)];
@@ -307,7 +317,7 @@ inline bool VerifyPixels(const Pixels& pixels, const TextureSpec& texture, const
 {
     const std::uint32_t cx = pixels.width / 2;
     const std::uint32_t cy = pixels.height / 2;
-    const std::uint32_t d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
+    const auto d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
     const std::uint32_t xs[4] = {cx - d, cx + d, cx - d, cx + d};
     const std::uint32_t ys[4] = {cy - d, cy - d, cy + d, cy + d};
     static const char* const kNames[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -324,7 +334,9 @@ inline bool VerifyPixels(const Pixels& pixels, const TextureSpec& texture, const
         for (const std::uint32_t y : cornersY) {
             int actual[3];
             pixels.At(x, y, actual);
-            if (!NearlyEqual(actual, Rgb{kClear.r, kClear.g, kClear.b}, pixels, label + ": background")) {
+            if (!NearlyEqual(
+                    actual, Rgb{.r = kClear.r, .g = kClear.g, .b = kClear.b}, pixels, label + ": background"
+                )) {
                 return false;
             }
         }
@@ -440,7 +452,10 @@ struct Scene {
             }
             if (attempt > 20) {
                 return std::unexpected(
-                    renderer::RenderError{renderer::RenderErrorCode::Unknown, "BeginFrame never became ready"}
+                    renderer::RenderError{
+                        .code = renderer::RenderErrorCode::Unknown,
+                        .detail = "BeginFrame never became ready",
+                    }
                 );
             }
         }
@@ -448,7 +463,9 @@ struct Scene {
         const renderer::Extent2D extent = swapchain.GetExtent();
         const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(0.0F);
-        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 view = m::Mat4::lookAtRh(
+            {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+        );
         const m::Mat4 proj = m::Mat4::perspectiveRh(1.0471976F, aspect, 0.1F, 100.0F);
         const m::Mat4 viewProjection = proj * view;
         renderer::TexturedMeshDraw draw;
@@ -490,7 +507,7 @@ struct Scene {
         return captured;
     }
 
-    bool ReadPixels(Pixels& out)
+    bool ReadPixels(Pixels& out) const
     {
         device->WaitIdle();
         const renderer::Extent2D extent = swapchain.GetExtent();
@@ -551,3 +568,5 @@ inline bool Expect(bool condition, const std::string& what)
 #endif
 
 } // namespace cv_test
+
+#endif // COREVERSE_TEXTUREDMESHHARNESS_HPP

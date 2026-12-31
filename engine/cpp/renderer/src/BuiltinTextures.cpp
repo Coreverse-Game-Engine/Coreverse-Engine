@@ -26,9 +26,10 @@ TextureData MakeChecker()
             const std::uint32_t tileX = x / kCheckerTileSize;
             const std::uint32_t tileY = y / kCheckerTileSize;
             const bool light = ((tileX + tileY) % 2U) == 0U;
-            const auto& color = (tileX == 0 && tileY == 0) ? kMarkerTile : (light ? kLightTile : kDarkTile);
+            const auto& tile = light ? kLightTile : kDarkTile;
+            const auto& color = (tileX == 0 && tileY == 0) ? kMarkerTile : tile;
 
-            const std::size_t i = (static_cast<std::size_t>(y) * kCheckerTextureSize + x) * 4;
+            const std::size_t i = ((static_cast<std::size_t>(y) * kCheckerTextureSize) + x) * 4;
             texture.pixels[i + 0] = static_cast<std::byte>(color[0]);
             texture.pixels[i + 1] = static_cast<std::byte>(color[1]);
             texture.pixels[i + 2] = static_cast<std::byte>(color[2]);

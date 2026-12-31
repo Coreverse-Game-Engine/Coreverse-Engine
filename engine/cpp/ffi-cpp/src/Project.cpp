@@ -7,6 +7,13 @@
 
 #include "ffi.h"
 
+// The generated ffi.h only has the project functions when the `ffi` crate has its `project` module (the `ffi_project_*`
+// surface over `project-system`). Say so once, instead of one error per missing name.
+#ifndef FFI_PROJECT_ERROR_NONE
+    #error                                                                                                             \
+        "ffi.h has no ffi_project_* declarations: the ffi crate needs `pub mod project;` and the project-system dependency (see engine/rust/crates/ffi/src/project.rs)"
+#endif
+
 namespace cv_ffi::project {
 
 namespace {
@@ -101,7 +108,7 @@ Error LastError()
 /// A failure that happened on this side of the boundary (before or after the call), not in Rust.
 std::unexpected<Error> Failure(ErrorKind kind, std::string message)
 {
-    return std::unexpected(Error{kind, std::string{}, std::move(message)});
+    return std::unexpected(Error{.kind = kind, .code = std::string{}, .message = std::move(message)});
 }
 
 /// A call that returned `false` means "failed" if the error slot says so and "no" otherwise (the question the
@@ -119,11 +126,11 @@ using NamedText = std::pair<std::string_view, std::string_view>;
 std::optional<Error> FindNul(std::initializer_list<NamedText> texts)
 {
     for (const auto& [argument, value] : texts) {
-        if (value.find('\0') != std::string_view::npos) {
+        if (value.contains('\0')) {
             return Error{
-                ErrorKind::InvalidArgument,
-                std::string{},
-                std::string(argument) + " contains a NUL character, which a C string cannot hold",
+                .kind = ErrorKind::InvalidArgument,
+                .code = std::string{},
+                .message = std::string(argument) + " contains a NUL character, which a C string cannot hold",
             };
         }
     }
@@ -165,6 +172,8 @@ public:
     InfoGuard() = default;
     InfoGuard(const InfoGuard&) = delete;
     InfoGuard& operator=(const InfoGuard&) = delete;
+    InfoGuard(InfoGuard&&) = delete;
+    InfoGuard& operator=(InfoGuard&&) = delete;
     ~InfoGuard()
     {
         ffi_project_info_free(&raw);
@@ -179,6 +188,8 @@ public:
     SettingsGuard() = default;
     SettingsGuard(const SettingsGuard&) = delete;
     SettingsGuard& operator=(const SettingsGuard&) = delete;
+    SettingsGuard(SettingsGuard&&) = delete;
+    SettingsGuard& operator=(SettingsGuard&&) = delete;
     ~SettingsGuard()
     {
         ffi_project_settings_free(&raw);
@@ -193,6 +204,8 @@ public:
     BuildConfigGuard() = default;
     BuildConfigGuard(const BuildConfigGuard&) = delete;
     BuildConfigGuard& operator=(const BuildConfigGuard&) = delete;
+    BuildConfigGuard(BuildConfigGuard&&) = delete;
+    BuildConfigGuard& operator=(BuildConfigGuard&&) = delete;
     ~BuildConfigGuard()
     {
         ffi_project_build_config_free(&raw);
@@ -207,6 +220,8 @@ public:
     RecentGuard() = default;
     RecentGuard(const RecentGuard&) = delete;
     RecentGuard& operator=(const RecentGuard&) = delete;
+    RecentGuard(RecentGuard&&) = delete;
+    RecentGuard& operator=(RecentGuard&&) = delete;
     ~RecentGuard()
     {
         ffi_project_recent_info_free(&raw);
@@ -217,7 +232,11 @@ public:
 
 // -- events -----------------------------------------------------------------------------------------------
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::mutex g_handlerMutex;
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::shared_ptr<const EventHandler> g_handler; // guarded by g_handlerMutex
 
 extern "C" {
@@ -229,7 +248,7 @@ void CvProjectOnEvent(std::uint8_t kind, const char* projectId, std::uint8_t pla
 {
     std::shared_ptr<const EventHandler> handler;
     {
-        const std::lock_guard lock(g_handlerMutex);
+        const std::scoped_lock lock(g_handlerMutex);
         handler = g_handler;
     }
     if (!handler || !*handler) {
@@ -609,7 +628,7 @@ Result<void> StartVfs(vfs::Mode mode, std::optional<std::string_view> archivePat
 void SetEventHandler(EventHandler handler)
 {
     {
-        const std::lock_guard lock(g_handlerMutex);
+        const std::scoped_lock lock(g_handlerMutex);
         g_handler = handler ? std::make_shared<const EventHandler>(std::move(handler)) : nullptr;
     }
     // The same trampoline every time; an empty handler just makes it do nothing. (Rust keeps the callback across

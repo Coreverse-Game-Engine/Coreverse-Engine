@@ -92,6 +92,11 @@ pub mod memory;
 /// context and of event data.
 pub mod platform_run;
 
+/// Project FFI surface: open/create/close a project, its manifest, settings, build
+/// configurations, recent projects, its VFS and the project events. Same thread-local
+/// last-error convention as `vfs`; see the module docs.
+pub mod project;
+
 /// The Android entry point (`android_main`) that starts the C++ application's
 /// `cv_android_main` and lends it the `AndroidApp` for `ffi_platform_run`.
 #[cfg(target_os = "android")]

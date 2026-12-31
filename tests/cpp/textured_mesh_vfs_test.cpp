@@ -14,8 +14,10 @@
 // Needs a display (the dummy window) and a GPU, like the other pass tests; CV_REQUIRE_VALIDATION=1 makes a
 // missing validation layer fail it.
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <random>
 
 #include "ProjectAssets.hpp"
@@ -39,23 +41,25 @@ public:
         std::random_device rd;
         std::mt19937_64 gen(rd());
         std::uniform_int_distribution<std::uint64_t> dist;
-        path_ = fs::temp_directory_path() / ("coreverse_textured_mesh_vfs_test_" + std::to_string(dist(gen)));
-        fs::create_directories(path_);
+        m_path = fs::temp_directory_path() / ("coreverse_textured_mesh_vfs_test_" + std::to_string(dist(gen)));
+        fs::create_directories(m_path);
     }
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDirGuard()
     {
         std::error_code ec;
-        fs::remove_all(path_, ec);
+        fs::remove_all(m_path, ec);
     }
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
     [[nodiscard]] const fs::path& path() const
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    fs::path path_;
+    fs::path m_path;
 };
 
 renderer::TexturedMeshPassDesc VfsDesc(bool allowBindless)
@@ -69,12 +73,9 @@ renderer::TexturedMeshPassDesc VfsDesc(bool allowBindless)
 
 bool ReasonMentions(const renderer::TexturedMeshPass& pass, const char* text)
 {
-    for (const std::string& reason : pass.GetFallbackReasons()) {
-        if (reason.find(text) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(pass.GetFallbackReasons(), [&](const auto& reason) {
+        return reason.find(text) != std::string::npos;
+    });
 }
 
 bool BuildAndDraw(
@@ -239,7 +240,10 @@ bool RunAll(const DummyWindow& window, const fs::path& project)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "textured_mesh_vfs_test: no dummy window implementation for this platform\n");
@@ -261,4 +265,11 @@ int main()
     std::printf("textured mesh vfs OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(TexturedMeshVfs, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

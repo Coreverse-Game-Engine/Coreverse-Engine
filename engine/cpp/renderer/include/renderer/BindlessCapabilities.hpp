@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_BINDLESSCAPABILITIES_HPP
+#define COREVERSE_RENDERER_RENDERER_BINDLESSCAPABILITIES_HPP
 
 #include <cstdint>
 
@@ -31,3 +32,5 @@ inline constexpr std::uint32_t kMinBindlessTextures = 1024;
 inline constexpr std::uint32_t kMinBindlessSamplers = 16;
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_BINDLESSCAPABILITIES_HPP

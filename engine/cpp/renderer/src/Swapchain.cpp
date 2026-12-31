@@ -50,14 +50,17 @@ std::expected<void, RenderError> Swapchain::Recreate(const Surface& surface, con
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "Recreate() called on an invalid Swapchain"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "Recreate() called on an invalid Swapchain",
+            }
         );
     }
 
     // The backend updates `info` on every path that changes what the
     // swapchain holds — including a failure that had to drop the old
     // resources — so the accessors below never go stale.
-    SwapchainInfo info{m_imageCount, m_extent};
+    SwapchainInfo info{.imageCount = m_imageCount, .extent = m_extent};
     auto result = m_device->RebuildSwapchain(m_nativeHandle, surface, desc, info);
     m_imageCount = info.imageCount;
     m_extent = info.extent;

@@ -67,7 +67,12 @@ renderer::ClearColor ClearColorAt(double seconds)
             break;
     }
     const double m = value - chroma;
-    return renderer::ClearColor{static_cast<float>(r + m), static_cast<float>(g + m), static_cast<float>(b + m), 1.0F};
+    return renderer::ClearColor{
+        .r = static_cast<float>(r + m),
+        .g = static_cast<float>(g + m),
+        .b = static_cast<float>(b + m),
+        .a = 1.0F,
+    };
 }
 
 } // namespace
@@ -77,13 +82,13 @@ ToRendererHandle(const cv_ffi::window::NativeWindowHandle& handle)
 {
     using cv_ffi::platform::DisplayServer;
     renderer::NativeWindowHandle native{};
-#if defined(_WIN32)
+#ifdef _WIN32
     if (handle.kind != DisplayServer::Win32 || handle.hwnd == nullptr) {
         return std::unexpected("the surface handle is not a Win32 window");
     }
     native.hwnd = handle.hwnd;
     native.hinstance = handle.hinstance;
-#elif defined(__ANDROID__)
+#elifdef __ANDROID__
     if (handle.kind != DisplayServer::Android || handle.nativeWindow == nullptr) {
         return std::unexpected("the surface handle is not an Android native window");
     }
@@ -323,11 +328,13 @@ std::expected<bool, std::string> RendererBridge::DrawFrame(double seconds)
         }
     } else {
         namespace m = cv_math;
-        const float time = static_cast<float>(seconds);
+        const auto time = static_cast<float>(seconds);
         const float aspect = static_cast<float>(frame.extent.width) / static_cast<float>(frame.extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(time * kCubeSpinRadiansPerSecond) *
                               m::Mat4::fromRotationX(time * kCubeSpinRadiansPerSecond * 0.66F);
-        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 view = m::Mat4::lookAtRh(
+            {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+        );
         const m::Mat4 proj = m::Mat4::perspectiveRh(kFovYRadians, aspect, 0.1F, 100.0F);
         const m::Mat4 viewProjection = proj * view;
         renderer::TexturedMeshDraw draw;

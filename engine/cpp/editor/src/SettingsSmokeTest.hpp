@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_SETTINGSSMOKETEST_HPP
+#define COREVERSE_EDITOR_SETTINGSSMOKETEST_HPP
 
 namespace editor {
 
@@ -15,3 +16,5 @@ namespace editor {
 [[nodiscard]] int RunSettingsSmokeTest();
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_SETTINGSSMOKETEST_HPP

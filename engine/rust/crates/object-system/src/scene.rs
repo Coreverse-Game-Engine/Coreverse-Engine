@@ -225,6 +225,13 @@ pub trait Scene: Send {
     /// The objects without a parent, in the order they were attached.
     fn roots(&self) -> Vec<ObjectId>;
 
+    /// Whether the order of [`component_types`](Self::component_types) means something, such as the order in
+    /// which behaviours run. [`capture`](crate::data::capture) then saves the components in that order instead of
+    /// sorting them by type path.
+    fn keeps_component_order(&self) -> bool {
+        false
+    }
+
     /// The types of the components `object` has.
     ///
     /// # Errors

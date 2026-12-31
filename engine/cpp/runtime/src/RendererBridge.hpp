@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RUNTIME_RENDERERBRIDGE_HPP
+#define COREVERSE_RUNTIME_RENDERERBRIDGE_HPP
 
 #include <cstdint>
 #include <expected>
@@ -54,6 +55,8 @@ public:
 
     RendererBridge(const RendererBridge&) = delete;
     RendererBridge& operator=(const RendererBridge&) = delete;
+    RendererBridge(RendererBridge&&) = delete;
+    RendererBridge& operator=(RendererBridge&&) = delete;
 
     /// Sets the readers for the scene's files; call it before the first OnSurfaceCreated(). It also applies to
     /// every rebuild after a lost device or surface, so a recovery reloads the files the same way.
@@ -124,3 +127,5 @@ private:
 };
 
 } // namespace runtime
+
+#endif // COREVERSE_RUNTIME_RENDERERBRIDGE_HPP

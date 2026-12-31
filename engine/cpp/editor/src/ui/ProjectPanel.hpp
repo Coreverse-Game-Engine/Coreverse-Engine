@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_PROJECTPANEL_HPP
+#define COREVERSE_EDITOR_UI_PROJECTPANEL_HPP
 
 #include <QDockWidget>
 #include <QModelIndex>
@@ -60,7 +61,7 @@ public:
     void expand(const QModelIndex& index);
     /// Whether the folder could be listed (false for a root the VFS cannot list, for example a generated folder that is
     /// not there yet).
-    [[nodiscard]] bool isAvailable(const QModelIndex& index) const;
+    [[nodiscard]] static bool isAvailable(const QModelIndex& index);
 
 public slots:
     /// Forgets what was listed and starts the tree over (the folders on disk may have changed).
@@ -69,7 +70,7 @@ public slots:
 private:
     void takeSnapshot();
     void updateTexts();
-    void populate(QStandardItem* item);
+    static void populate(QStandardItem* item);
     void buildTree();
 
     ProjectService& m_service;
@@ -95,3 +96,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_PROJECTPANEL_HPP

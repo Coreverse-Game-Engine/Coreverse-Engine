@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP
 
 #include <cstdint>
 #include <expected>
@@ -24,7 +25,7 @@ enum class Platform : std::uint8_t {
 /// Mirrors `FFI_ARCH_*` (`ccore::platform::Architecture`).
 enum class Architecture : std::uint8_t {
     X86 = 0,
-    X86_64 = 1,
+    X86_64 /* NOLINT(readability-identifier-naming): the architecture name */ = 1,
     Arm = 2,
     Arm64 = 3,
     Unknown = 255,
@@ -114,3 +115,5 @@ struct SystemInfo {
 [[nodiscard]] std::expected<std::string, std::string> StandardDir(DirKind kind, std::string_view app);
 
 } // namespace cv_ffi::platform
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_PLATFORM_HPP

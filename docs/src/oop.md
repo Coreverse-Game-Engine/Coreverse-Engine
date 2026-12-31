@@ -1,12 +1,13 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O2**, which is a **spike**: a
-small, simple implementation (a table of slots with generations, components in a `Vec`) written to test the surface
-of `object-system` against a model that is not the ECS **before that surface is frozen**. It is not fast and not
-finished; the full `oop` crate comes after `ecs` is settled.
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O8**: the O2 spike, which
+tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
+behaviour, a self-check), the life of a behaviour, deferred commands, update phases with fixed steps and
+priorities, and searches, resources and events for behaviours, world transforms, and saving and loading. Hardening comes in a later
+milestone.
 
-The crate depends on `object-system` (and `event`, `reflection`), never on `ecs`. It has no `unsafe` code.
+The crate depends on `object-system` (and `event`, `reflection`), never on `ecs` (only its tests do, to move scenes between the two). It has no `unsafe` code.
 
 ## The model
 
@@ -15,7 +16,14 @@ The world is a tree of **objects**. An object has a name, a persistent id, an en
 
 ```rust
 pub trait Behaviour: Component {
-    fn update(&mut self, cx: &mut UpdateContext<'_>);
+    const PRIORITY: i32 = 0;
+    fn on_enable(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn on_start(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn fixed_update(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn update(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn late_update(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn on_disable(&mut self, cx: &mut UpdateContext<'_>) {}
+    fn on_destroy(&mut self, cx: &mut UpdateContext<'_>) {}
 }
 ```
 
@@ -27,20 +35,145 @@ which keeps converting between the models mechanical (`aose`).
 |:-----|:--------|
 | `OopScene` | The scene. Implements `Scene` and `ComponentRegistrar`; reports `ObjectModel::Oop`. `register_behaviour::<T>()` registers a type and makes it a behaviour (registering it again, also first as a plain component, is fine). |
 | `Behaviour` | A component with `update(&mut self, &mut UpdateContext)`. |
-| `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`). |
+| `OopScene::check_integrity` | Checks the scene's bookkeeping, for tests and diagnostics; linear in the size of the scene. |
+| `OopScene::set_fixed_timestep`, `set_max_fixed_steps`, `fixed_alpha` | The fixed steps of `fixed_update`. |
+| `find`, `find_all`, `find_in_children`, `find_in_parents`, `find_by_name`, `find_child` | Searches, on `OopScene`. |
+| `insert_resource`, `resource`, `resource_mut`, `remove_resource`, `resource_scope` | Resources, on `OopScene`. |
+| `send_event`, `events`, `receive_bus_events` | Events, on `OopScene`. |
+| `Commands`, `ObjectTarget`, `CommandError` | Changes recorded to be made later (`cx.commands()`, `OopScene::commands`). |
+| `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`), `commands()` (changes to make later), and short forms `get`, `get_mut` (own object), `resource`, `resource_mut`, `send_event`, `events`. |
+
+## The life of a behaviour
+
+All methods have an empty default. **Nothing is called until the scene is updated**, so a scene that is
+only edited (in the editor) runs no game code.
+
+| Method | When | Then |
+|:-------|:-----|:-----|
+| `on_enable` | at the start of an update in which the object is active: the first time, and after every `on_disable` | |
+| `on_start` | once, after the first `on_enable` | every newly active behaviour has had `on_enable` |
+| `fixed_update` | zero or more times per update while active, once per fixed step | |
+| `update` | every update while active | |
+| `late_update` | every update while active, after every `update` | |
+| `on_disable` | the object stops being active (`set_enabled`, `set_parent`), or the component is about to go | inside the call that causes it |
+| `on_destroy` | the component or its object is about to go, if it was ever enabled | the object is still alive |
+
+* An update goes through its list once per phase (see below).
+* Destroying a subtree ends lives children before parents, and within an object last added first; each behaviour gets
+  `on_disable`, then `on_destroy`.
+* **While a method of a behaviour runs, its object cannot go away.** Destroying it (or an ancestor) takes effect when
+  the method has returned. A behaviour that removes its own component or disables its own object hears about it
+  after its method returns.
+* **An object being destroyed is frozen**: no component is added or removed, it is not moved, and nothing is created
+  or moved below it (`SceneError::Unsupported`).
+* A **panic** in `on_disable`, `on_destroy` or an event handler during them does not stop the operation: it
+  completes, then the panic reaches the caller.
+* Very long chains (an `on_destroy` that destroys the next object, and so on) are not run recursively past a fixed
+  depth; the rest is done when the outer callbacks have returned.
+* Dropping a scene calls nothing. The state of a life is not saved: after loading, it begins again.
+
+## Commands
+
+`cx.commands()` records changes (`spawn`, `destroy`, `add`, `remove`, `set_enabled`, `set_parent`) instead of making
+them. `spawn` returns the new object's persistent id, which later commands can name.
+
+* Recorded during an update, they are applied **after every behaviour has run**, in order. Recorded by a callback of
+  an operation outside an update, they are applied before that operation returns.
+* A refused command is skipped; `OopScene::take_command_errors` returns the refusals since the last update started.
+  Destroying an object that is already gone is not an error.
+* If a behaviour panics, the commands not yet applied are dropped (as the ECS does with a stage's commands).
 
 ## What `Scene::update` does
 
-Behaviours run in **hierarchy order**: an object before its children, siblings in the order they were attached, the
-behaviours of one object in the order they were added. Objects that are not active (disabled, or below a disabled
-object) are skipped. Through `cx.scene()` a behaviour may do anything the scene allows (change other objects, create
-and destroy objects, also its own, add and remove components), under these rules:
+An update lists the behaviours of the active objects and goes through that list once per phase:
 
-* The order is fixed when the update starts. An object created during an update is first updated in the next one; an
-  object destroyed during an update, or a component removed, is skipped from then on.
+```text
+on_enable → on_start → fixed_update × due steps → update → late_update → deferred commands
+```
+
+**Order within a phase:** higher `Behaviour::PRIORITY` first (the default is 0). Equal priorities run in
+**hierarchy order**: an object before its children, siblings in the order they were attached, the behaviours of one
+object in the order they were added. The same scene and the same deltas always give the same calls in the same
+order. Priorities do not change the order of `on_disable` and `on_destroy`.
+
+**Fixed steps.** The scene saves up `delta_seconds` and runs `fixed_update` once for every full step: 1/60 s unless
+changed with `set_fixed_timestep`. In `fixed_update`, `cx.frame().delta_seconds` is the step and `elapsed_seconds`
+the time of all steps so far. At most `set_max_fixed_steps` steps (8) run in one update and the time beyond is
+dropped, so a slow frame does not make the next one slower. `fixed_alpha` says how far into the next step the scene
+is. Time is counted in whole nanoseconds.
+
+Objects that are not active are skipped. Through `cx.scene()` a behaviour may change other objects, create and
+destroy objects (also its own) and add and remove components.
+
+**What an update runs is listed when it starts.** A change made during the update can take entries from that list but
+never adds one:
+
+| During an update | Effect on this update |
+|:-----------------|:----------------------|
+| an object or a behaviour component is added | first runs in the next update |
+| a component is removed and added again | it is a new component: first runs in the next update |
+| an object is destroyed or a component removed | skipped from then on |
+| an object is disabled and enabled again before its turn | its behaviours wait for the next update |
+| an object (or an ancestor) is disabled | skipped from then on, also the object's own later behaviours |
+| an object is enabled | first runs in the next update |
+| an object is moved in the hierarchy | keeps its place in the order; whether it is active is read when its turn comes |
+
 * A behaviour reaches **its own component** only through `&mut self`: while it runs, the scene still lists the
-  component (`has_component` is true) but refuses to hand it out (`SceneError::Unsupported`). It is back when the
-  behaviour returns, unless the behaviour removed it or its object.
+  component (`has_component` is true) but refuses to hand it out (`SceneError::ComponentBusy`). For the same reason a
+  scene cannot be captured from inside a behaviour.
+* A behaviour cannot call `update`: it is refused with `SceneError::Unsupported`.
+* **A panic** in a behaviour reaches the caller of `update`. The component is put back first, with whatever it had
+  changed; the rest of that update does not run; the scene stays usable. This needs unwinding (not `panic = "abort"`).
+
+## Working with other objects
+
+**Typed access.** `scene.get::<T>(id)`, `get_mut`, `add`, `remove` and `has` come from `object-system`'s `SceneExt`;
+`cx.get::<T>()` and `cx.get_mut::<T>()` reach the other components of the behaviour's own object.
+
+**Searches** go in hierarchy order and also find disabled objects. They walk the objects they cover: keep the result
+as an `ObjectRef` instead of searching in every update.
+
+**Resources** hold what belongs to no object, such as a score, the input or a service: one value per type, not saved
+with the scene. `resource_scope` lends one out together with the scene, to change both at once.
+
+**Events.** `send_event` puts an event aside; during the **next** update every behaviour can read it with
+`events::<E>()`, and then it is gone. So who hears it does not depend on who runs first. Read events in `update` or
+`late_update`: `fixed_update` runs any number of times per update and would see them that often.
+
+A handler of an `EventBus` cannot reach the scene, so the scene collects for it: after
+`receive_bus_events::<E>(&bus)`, what is published on the bus (the scene's own events included) is readable from the
+next update on. Dropping the scene, or `stop_receiving_bus_events`, unsubscribes. Unlike the ECS, where each reader
+keeps its own place in a buffer of two frames, an event here is readable for exactly one update.
+
+`tests/mini_game.rs` is a small game that uses the public API only.
+
+## Transforms
+
+The names are those of the ECS, and so is the arithmetic (`parent_world * local`).
+
+| Method | What it does |
+|:-------|:-------------|
+| `propagate_transforms` | Computes the world transform of every object with a `Transform`. An object without one passes its parent's matrix on. |
+| `global_transform(id)` | What the last propagation computed; `None` without a `Transform` then. |
+| `compute_global_transform(id)` | The world transform now, from the object and its ancestors. |
+| `set_parent_keeping_world_transform` | Moves an object and changes its `Transform` so that it stays where it is. |
+
+`update` propagates at its end, after the deferred commands; a behaviour that needs a value that includes this
+update's movement asks `compute_global_transform`. After changing a scene outside an update, call
+`propagate_transforms`. Unlike in the ECS, the world transform is not a component: it is not found by searches and
+`get::<GlobalTransform>` does not give it.
+
+## Saving, loading and the other model
+
+`save_scene` and `load_scene` are `object-system`'s `capture` and `apply`; `load_scene` also propagates the
+transforms. Data saved by either model loads into either, if the component types are registered.
+
+* **The order of an object's components is kept** by the classic model, because behaviours of equal priority run in
+  that order. The ECS has no such order: a scene that went through it comes back with the components of each object
+  in the order of their type paths. Where the order between two behaviours matters, give them different `PRIORITY`s.
+* Resources, events, the state of a behaviour's life and the fixed-step clock are not part of a scene.
+
+`tests/cross_model.rs` moves random scenes to the real ECS and back and compares the data and the world transforms.
 
 ## What the spike found
 
@@ -60,10 +193,8 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What the spike does **not** cover: a behaviour that is added or removed in the middle of the hierarchy while an
-update walks it beyond the rules above, start/destroy callbacks (`on_start`, `on_destroy`), update groups or
-priorities, fixed-step updates, and performance (the slot table and the `Vec`s are the simplest thing that works).
-They belong to the full crate.
+What is still missing: performance work (every phase visits every behaviour, also one that does not have that method,
+and the transforms are recomputed for the whole scene at the end of every update). It belongs to the next milestone.
 
 ## Tests
 
@@ -71,8 +202,17 @@ They belong to the full crate.
 cargo test -p oop
 ```
 
-`tests/conformance.rs` runs the suite of `object-system` against `OopScene`. `tests/behaviours.rs` covers the order of
-an update, active and inactive objects, the frame, objects made and destroyed during an update (also an object's own,
-and one that has not run yet), a behaviour removing its own component, the refusal to read the running component,
-registration as a plain component and then as a behaviour, moving a scene to the other model and back, and the host
-registering on the concrete scene before boxing it.
+| File | What it covers |
+|:-----|:---------------|
+| `tests/conformance.rs` | The suite of `object-system` against `OopScene`. |
+| `tests/behaviours.rs` | The order of an update, active and inactive objects, the frame, changes made by behaviours, moving a scene to the other model and back. |
+| `tests/update_rules.rs` | The table above, the refused nested update and the panicking behaviour. |
+| `tests/lifecycle.rs` | The life of a behaviour and deferred commands. |
+| `tests/phases.rs` | Phases, priorities and fixed steps. |
+| `tests/behaviour_api.rs` | Searches, resources and events. |
+| `tests/mini_game.rs` | A small game written with the public API. |
+| `tests/transforms.rs` | World transforms, moving in place, the order of components after loading. |
+| `tests/cross_model.rs` | Scenes moved to the ECS and back. |
+| `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
+| `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
+| `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

@@ -72,7 +72,9 @@ impl LogVfs for NativeLogVfs {
             fs::create_dir_all(parent)?;
         }
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        writeln!(file, "{line}")
+        // One write call for the whole record: `writeln!` on an unbuffered File writes the text and the
+        // newline separately, and records of concurrent threads then end up on the same line.
+        file.write_all(format!("{line}\n").as_bytes())
     }
 
     fn clear(&self, virtual_path: &str) -> io::Result<()> {

@@ -49,7 +49,8 @@ jobs:
             # Pull requests: Rust ffi crate without fat LTO. Pushes: full profile.
             fast-rust: ${{ github.event_name == 'pull_request' }}
 
-    # Debugger, AddressSanitizer and UBSan runs of the C++ tests, on Linux (see
+    # Debugger, AddressSanitizer, UBSan and ThreadSanitizer runs of the C++ tests, and clang-tidy
+    # and cppcheck, on Linux (see
     # validation.yml). Windows and macOS are validated nightly by cache-warm.yml.
     validation:
         needs: [changes, image]

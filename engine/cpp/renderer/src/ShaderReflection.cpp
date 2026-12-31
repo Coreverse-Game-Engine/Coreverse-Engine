@@ -12,7 +12,7 @@ namespace {
 std::unexpected<RenderError> Error(std::string detail)
 {
     return std::unexpected(
-        RenderError{RenderErrorCode::InitializationFailed, "shader reflection: " + std::move(detail)}
+        RenderError{.code = RenderErrorCode::InitializationFailed, .detail = "shader reflection: " + std::move(detail)}
     );
 }
 
@@ -35,7 +35,7 @@ std::uint32_t UniformSizeOf(const json::Value& type) noexcept
 
 /// Slang reports a binding either as one object ("binding") or, when a variable occupies several
 /// kinds of slot, as a list ("bindings"). Calls `visit` for every entry.
-template <typename Visit> void ForEachBinding(const json::Value& layout, Visit&& visit)
+template <typename Visit> void ForEachBinding(const json::Value& layout, const Visit& visit)
 {
     if (const json::Value* single = layout.Find("binding"); single != nullptr && single->IsObject()) {
         visit(*single);
@@ -80,6 +80,8 @@ const json::Value* ElementStruct(const json::Value& type)
     return element;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const json::Value& parameter, std::string name)
 {
     const json::Value* binding = parameter.Find("binding");
@@ -114,7 +116,14 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
     }
     if (block.hasUniformData) {
         block.layout.bindings.push_back(
-            DescriptorBindingDesc{block.uniformBinding, DescriptorType::UniformBuffer, {}, block.name}
+            DescriptorBindingDesc{
+                .binding = block.uniformBinding,
+                .type = DescriptorType::UniformBuffer,
+                // empty stage mask is intended
+                // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
+                .stages = {},
+                .name = block.name,
+            }
         );
         // DescriptorBindingDesc's default stages are what we want; keep the explicit initializer readable.
         block.layout.bindings.back().stages = ShaderStages::Vertex | ShaderStages::Fragment;
@@ -194,34 +203,33 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
 
 const StructField* StructLayout::FindField(std::string_view fieldName) const noexcept
 {
-    for (const StructField& field : fields) {
-        if (field.name == fieldName) {
-            return &field;
-        }
+    if (const auto it = std::ranges::find_if(fields, [&](const auto& field) { return field.name == fieldName; });
+        it != std::ranges::end(fields)) {
+        return &*it;
     }
     return nullptr;
 }
 
 const ParameterBlockReflection* ShaderReflection::FindBlock(std::string_view blockName) const noexcept
 {
-    for (const ParameterBlockReflection& block : blocks) {
-        if (block.name == blockName) {
-            return &block;
-        }
+    if (const auto it = std::ranges::find_if(blocks, [&](const auto& block) { return block.name == blockName; });
+        it != std::ranges::end(blocks)) {
+        return &*it;
     }
     return nullptr;
 }
 
 const ParameterBlockReflection* ShaderReflection::FindBlockBySet(std::uint32_t set) const noexcept
 {
-    for (const ParameterBlockReflection& block : blocks) {
-        if (block.set == set) {
-            return &block;
-        }
+    if (const auto it = std::ranges::find_if(blocks, [&](const auto& block) { return block.set == set; });
+        it != std::ranges::end(blocks)) {
+        return &*it;
     }
     return nullptr;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<ShaderReflection, RenderError> ParseShaderReflection(std::string_view jsonText)
 {
     auto document = json::Parse(jsonText);

@@ -16,6 +16,7 @@
 #include <QStatusBar>
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 #include <cstdio>
 
 #include <QTemporaryDir>
@@ -33,6 +34,8 @@ namespace {
 
 namespace project = cv_ffi::project;
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_failures = 0;
 
 void Check(bool ok, const char* what)
@@ -56,10 +59,12 @@ bool WriteFile(const QString& path, const QByteArray& content)
 /// The action of a menu with this text (without mnemonics), or null.
 QAction* FindAction(const QMenu* menu, const QString& text)
 {
-    for (QAction* action : menu->actions()) {
-        if (action->text().remove(QLatin1Char('&')) == text) {
-            return action;
-        }
+    const auto actions = menu->actions();
+    if (const auto it = std::ranges::find_if(
+            actions, [&](const auto& action) { return action->text().remove(QLatin1Char('&')) == text; }
+        );
+        it != std::ranges::end(actions)) {
+        return *it;
     }
     return nullptr;
 }
@@ -75,6 +80,8 @@ void Reset(RestartRequest& restart, int& quits)
     quits = 0;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void TestShellWithProject(ProjectService& service, const QString& parent)
 {
     QMainWindow window;
@@ -86,21 +93,26 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     ProjectShell shell(&service, window, restart, options);
     shell.setQuitFunction([&quits] { ++quits; });
 
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString root = QString::fromStdString(service.info()->rootDir);
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString manifest = QString::fromStdString(service.info()->manifestPath);
 
     // -- menus ---------------------------------------------------------------------------------------------
     Check(window.menuBar()->actions().size() == 2, "the menu bar has File and View");
     Check(shell.fileMenu() != nullptr && shell.fileMenu()->title().remove(QLatin1Char('&')) == "File", "a File menu");
     Check(shell.viewMenu() != nullptr && shell.viewMenu()->title().remove(QLatin1Char('&')) == "View", "a View menu");
-    for (const char* text :
-         {"New Project…",
-          "Open Folder…",
-          "Open Project File…",
-          "Open Recent",
-          "Project Settings…",
-          "Close Project",
-          "Exit"}) {
+    for (const char* text : {
+             "New Project…",
+             "Open Folder…",
+             "Open Project File…",
+             "Open Recent",
+             "Project Settings…",
+             "Close Project",
+             "Exit",
+         }) {
         Check(FindAction(shell.fileMenu(), QString::fromUtf8(text)) != nullptr, text);
     }
     Check(shell.newAction()->isEnabled(), "New Project is enabled with a project service");
@@ -133,7 +145,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     const QModelIndex assets = panel->indexOf(QModelIndex(), "Assets");
     Check(assets.isValid() && panel->childNames(assets).isEmpty(), "a folder is not listed until it is expanded");
     panel->expand(assets);
-    Check(panel->isAvailable(assets), "Assets can be listed through the VFS");
+    Check(ProjectPanel::isAvailable(assets), "Assets can be listed through the VFS");
     const QStringList assetChildren = panel->childNames(assets);
     Check(assetChildren.contains("shaders") && assetChildren.contains("readme.md"), "Assets lists what is in it");
     Check(assetChildren.indexOf("shaders") < assetChildren.indexOf("readme.md"), "folders come before files");
@@ -145,7 +157,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
             panel->indexOf(QModelIndex(), name)
         ); // a root that cannot be listed (not there yet) must not break anything
     }
-    Check(panel->isAvailable(panel->indexOf(QModelIndex(), "Config")), "Config can be listed");
+    Check(ProjectPanel::isAvailable(panel->indexOf(QModelIndex(), "Config")), "Config can be listed");
 
     window.resize(1000, 640);
     window.show();
@@ -189,7 +201,9 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
         asked.clear();
         shell.requestOpen("/some/other/project");
         Check(
-            restart.pending && quits == 1 && asked.isEmpty(), "with nothing unsaved the editor leaves without asking"
+            // cppcheck-suppress knownConditionTrueFalse
+            restart.pending && quits == 1 && asked.isEmpty(),
+            "with nothing unsaved the editor leaves without asking"
         );
 
         dialog->setDescription("Edited in the dialog");
@@ -255,6 +269,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
         Reset(restart, quits);
         shell.exitEditor();
         Check(
+            // cppcheck-suppress knownConditionTrueFalse
             quits == 1 && asked.isEmpty() && !restart.pending,
             "with nothing unsaved Exit quits without asking or restarting"
         );
@@ -281,6 +296,8 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     second.name = "Second Project";
     second.platforms = project::ToMask(project::Platform::Linux);
     Check(service.create(parent, second).has_value(), "create a second project (what the New Project dialog does)");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString secondRoot = QString::fromStdString(service.info()->rootDir);
     Check(!shell.canEditSettings(), "once the manager moved on, the settings of the wrong project cannot be edited");
     shell.openProjectSettings(); // must not open a dialog (it would block): it says why instead
@@ -364,26 +381,28 @@ void TestGuard()
     bool bCanSave = true;
     int aSaves = 0;
     int bSaves = 0;
-    const int a = guard.addSource(
-        {"A",
-         [&] { return aDirty; },
-         [&] {
-             ++aSaves;
-             aDirty = false;
-             return true;
-         }}
-    );
-    guard.addSource(
-        {"B",
-         [&] { return bDirty; },
-         [&] {
-             ++bSaves;
-             if (bCanSave) {
-                 bDirty = false;
-             }
-             return bCanSave;
-         }}
-    );
+    const int a = guard.addSource({
+        .name = "A",
+        .isDirty = [&] { return aDirty; },
+        .save =
+            [&] {
+                ++aSaves;
+                aDirty = false;
+                return true;
+            },
+    });
+    guard.addSource({
+        .name = "B",
+        .isDirty = [&] { return bDirty; },
+        .save =
+            [&] {
+                ++bSaves;
+                if (bCanSave) {
+                    bDirty = false;
+                }
+                return bCanSave;
+            },
+    });
 
     Check(
         !guard.hasUnsavedChanges() && guard.confirmProceed(nullptr) && prompts == 0,
@@ -481,6 +500,8 @@ int RunShellSmokeTest()
         );
         return 1;
     }
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString root = QString::fromStdString(service.info()->rootDir);
     Check(
         WriteFile(root + "/Assets/readme.md", "hello") && WriteFile(root + "/Assets/shaders/a.txt", "x"),

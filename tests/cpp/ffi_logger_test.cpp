@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <random>
 #include <sstream>
 #include <string>
@@ -39,26 +40,28 @@ public:
         std::random_device rd;
         std::mt19937_64 gen(rd());
         std::uniform_int_distribution<std::uint64_t> dist;
-        path_ = std::filesystem::temp_directory_path() / ("coreverse_ffi_logger_test_" + std::to_string(dist(gen)));
-        std::filesystem::create_directories(path_);
+        m_path = std::filesystem::temp_directory_path() / ("coreverse_ffi_logger_test_" + std::to_string(dist(gen)));
+        std::filesystem::create_directories(m_path);
     }
 
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDirGuard()
     {
         std::error_code ec;
-        std::filesystem::remove_all(path_, ec);
+        std::filesystem::remove_all(m_path, ec);
     }
 
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
 
-    const std::filesystem::path& path() const
+    [[nodiscard]] const std::filesystem::path& path() const
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    std::filesystem::path path_;
+    std::filesystem::path m_path;
 };
 
 bool ReadFileContains(const std::filesystem::path& file, const std::string& needle)
@@ -69,20 +72,20 @@ bool ReadFileContains(const std::filesystem::path& file, const std::string& need
     }
     std::ostringstream contents;
     contents << in.rdbuf();
-    return contents.str().find(needle) != std::string::npos;
+    return contents.str().contains(needle);
 }
 
 bool TestProducerRegistration()
 {
-    const bool ok = ffi_producer_register("CV-FFI-LOGGER-TEST", "FFI Logger Test", "Coreverse");
+    const bool ok = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "FFI Logger Test", "Coreverse");
     if (!ok) {
         std::fprintf(stderr, "ffi_producer_register() failed\n");
         return false;
     }
     // Re-registering the same code must fail -- proves collisions are
     // actually detected, not silently accepted.
-    const bool duplicate_accepted = ffi_producer_register("CV-FFI-LOGGER-TEST", "Duplicate", "Coreverse");
-    if (duplicate_accepted) {
+    const bool duplicateAccepted = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "Duplicate", "Coreverse");
+    if (duplicateAccepted) {
         std::fprintf(stderr, "ffi_producer_register() accepted a duplicate code\n");
         return false;
     }
@@ -105,9 +108,9 @@ bool TestConsoleSink()
         const char* message;
     };
     const Case cases[] = {
-        {kSeverityInfo, "console sink info"},
-        {kSeverityWarning, "console sink warning"},
-        {kSeverityError, "console sink error"},
+        {.severity = kSeverityInfo, .message = "console sink info"},
+        {.severity = kSeverityWarning, .message = "console sink warning"},
+        {.severity = kSeverityError, .message = "console sink error"},
     };
 
     for (const Case& c : cases) {
@@ -131,15 +134,15 @@ bool TestConsoleSink()
 
 bool TestFileSink()
 {
-    TempDirGuard temp_dir;
+    TempDirGuard tempDir;
     Logger* logger = ffi_logger_create();
     if (logger == nullptr) {
         std::fprintf(stderr, "ffi_logger_create() returned null\n");
         return false;
     }
 
-    const std::string project_root = temp_dir.path().string();
-    if (!ffi_logger_add_file_sink(logger, project_root.c_str())) {
+    const std::string projectRoot = tempDir.path().string();
+    if (!ffi_logger_add_file_sink(logger, projectRoot.c_str())) {
         std::fprintf(stderr, "ffi_logger_add_file_sink() failed\n");
         ffi_logger_destroy(logger);
         return false;
@@ -169,8 +172,8 @@ bool TestFileSink()
     // Verify *before* shutdown: FileSink::shutdown() deletes every
     // non-persistent log file, including latest.log, which is exactly
     // what we're checking here.
-    const auto latest_log = temp_dir.path() / "Logs" / "latest.log";
-    ok = ReadFileContains(latest_log, kMessage) && ok;
+    const auto latestLog = tempDir.path() / "Logs" / "latest.log";
+    ok = ReadFileContains(latestLog, kMessage) && ok;
     if (!ok) {
         std::fprintf(stderr, "file sink test failed (see above)\n");
     }
@@ -181,11 +184,34 @@ bool TestFileSink()
 }
 } // namespace
 
-int main()
+/// The sink tests emit with this producer. Registered once per process (CTest runs every TEST in its own).
+class FfiLoggerSink : public testing::Test
 {
-    bool ok = true;
-    ok = TestProducerRegistration() && ok;
-    ok = TestConsoleSink() && ok;
-    ok = TestFileSink() && ok;
-    return ok ? 0 : 1;
+protected:
+    static void SetUpTestSuite()
+    {
+        // The registry lives as long as the process: register once, also under --gtest_repeat.
+        static const bool registered = ffi_producer_register("CV-FFI-LOGGER-TEST", "FFI Logger Test", "Coreverse");
+        ASSERT_TRUE(registered);
+    }
+};
+
+TEST(FfiLogger, ProducerRegistration)
+{
+    static bool done = false;
+    if (done) {
+        GTEST_SKIP() << "a producer can be registered only once per process";
+    }
+    done = true;
+    EXPECT_TRUE(TestProducerRegistration());
+}
+
+TEST_F(FfiLoggerSink, Console)
+{
+    EXPECT_TRUE(TestConsoleSink());
+}
+
+TEST_F(FfiLoggerSink, File)
+{
+    EXPECT_TRUE(TestFileSink());
 }

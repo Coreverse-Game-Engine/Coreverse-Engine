@@ -15,3 +15,9 @@ fn reports_its_model_and_can_move_between_threads() {
     is_send::<OopScene>();
     assert_eq!(OopScene::new().model(), ObjectModel::Oop);
 }
+
+#[test]
+fn can_be_read_from_several_threads() {
+    fn shared<T: Sync>() {}
+    shared::<OopScene>();
+}

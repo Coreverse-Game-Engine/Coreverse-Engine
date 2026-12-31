@@ -28,11 +28,14 @@ std::expected<std::unique_ptr<NativeWindowBridge>, QString> NativeWindowBridge::
     }
 
     auto bridge = std::unique_ptr<NativeWindowBridge>(new NativeWindowBridge());
+    // WId is the HWND as an integer
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     bridge->m_handle.hwnd = reinterpret_cast<void*>(windowId);
     bridge->m_handle.hinstance = ::GetModuleHandleW(nullptr);
     return bridge;
 }
 
+// cppcheck-suppress functionStatic
 void NativeWindowBridge::pixelSizeChanged(const QSize& /*pixelSize*/, qreal /*devicePixelRatio*/) noexcept
 {
     // The Win32 surface reads the client rectangle itself.

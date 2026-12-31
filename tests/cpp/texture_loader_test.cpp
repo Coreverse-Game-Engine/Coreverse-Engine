@@ -17,12 +17,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BuiltinTextures.hpp"
 #include "renderer/Diagnostics.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
@@ -35,13 +37,15 @@ using renderer::TextureData;
 
 bool EnvFlagSet(const char* name)
 {
-#if defined(_WIN32)
+#ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
 #else
@@ -94,7 +98,7 @@ MakeTexture(std::uint32_t width, std::uint32_t height, ImageFormat format, std::
     texture.mipLevels = mips;
     texture.pixels.resize(static_cast<std::size_t>(renderer::TexturePixelBytes(width, height, format, mips)));
     for (std::size_t i = 0; i < texture.pixels.size(); ++i) {
-        texture.pixels[i] = static_cast<std::byte>((i * 37U + seed * 11U + 5U) & 0xFFU);
+        texture.pixels[i] = static_cast<std::byte>(((i * 37U) + (std::size_t{seed} * 11U) + 5U) & 0xFFU);
     }
     return texture;
 }
@@ -157,6 +161,8 @@ bool TestBuiltin(renderer::RenderDevice& device)
         loaded->image.GetFormat() != ImageFormat::Rgba8Srgb) {
         return Fail("the built-in checker is not a 64x64 sRGB image with a full mip chain");
     }
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     if (!LevelEquals(device, loaded->image, 0, checker->pixels, "built-in checker")) {
         return false;
     }
@@ -182,12 +188,13 @@ bool TestFiles(renderer::RenderDevice& device)
 
     // Every format, one level.
     unsigned seed = 1;
-    for (const ImageFormat format :
-         {ImageFormat::R8Unorm,
-          ImageFormat::Rg8Unorm,
-          ImageFormat::Rgba8Unorm,
-          ImageFormat::Rgba8Srgb,
-          ImageFormat::Rgba16Float}) {
+    for (const ImageFormat format : {
+             ImageFormat::R8Unorm,
+             ImageFormat::Rg8Unorm,
+             ImageFormat::Rgba8Unorm,
+             ImageFormat::Rgba8Srgb,
+             ImageFormat::Rgba16Float,
+         }) {
         const std::string name = "fmt" + std::to_string(static_cast<int>(format));
         const TextureData texture = MakeTexture(5, 3, format, 1, seed++);
         if (!memory.AddTexture(name, texture)) {
@@ -242,7 +249,7 @@ bool TestFiles(renderer::RenderDevice& device)
                 return Fail("'" + name + "' was not taken from its file");
             }
         }
-        if (std::find(memory.asked.begin(), memory.asked.end(), "textures/checker.cvtex") == memory.asked.end()) {
+        if (std::ranges::find(memory.asked, "textures/checker.cvtex") == memory.asked.end()) {
             return Fail("the reader was not asked for textures/checker.cvtex");
         }
     }
@@ -258,8 +265,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // Missing.
     {
         auto loaded = loader.Load(renderer::kCheckerTextureName);
-        if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin ||
-            loaded->fallbackReason.find(path) == std::string::npos) {
+        if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin || !loaded->fallbackReason.contains(path)) {
             return Fail("a missing file did not fall back to the built-in texture with a reason naming the file");
         }
         std::printf("  missing  -> built-in, reason: %s\n", loaded->fallbackReason.c_str());
@@ -277,14 +283,15 @@ bool TestFallbacks(renderer::RenderDevice& device)
         const std::vector<std::byte>* bytes;
         const char* inReason;
     };
-    for (const Bad& bad :
-         {Bad{"wrong magic", &wrongMagic, "magic"},
-          Bad{"truncated", &truncated, "truncated"},
-          Bad{"tiny", &tiny, "too small"}}) {
+    for (const Bad& bad : {
+             Bad{.what = "wrong magic", .bytes = &wrongMagic, .inReason = "magic"},
+             Bad{.what = "truncated", .bytes = &truncated, .inReason = "truncated"},
+             Bad{.what = "tiny", .bytes = &tiny, .inReason = "too small"},
+         }) {
         memory.files[path] = *bad.bytes;
         auto loaded = loader.Load(renderer::kCheckerTextureName);
         if (!loaded || loaded->origin != renderer::TextureOrigin::Builtin ||
-            loaded->fallbackReason.find(bad.inReason) == std::string::npos) {
+            !loaded->fallbackReason.contains(bad.inReason)) {
             return Fail(
                 std::string(bad.what) + ": expected the built-in texture with '" + bad.inReason + "' in the reason"
             );
@@ -295,12 +302,12 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // A bad file for a name without a built-in is an error naming both.
     memory.files[renderer::TextureLoader::PathFor("only_file")] = wrongMagic;
     auto error = loader.Load("only_file");
-    if (error || error.error().detail.find("magic") == std::string::npos ||
-        error.error().detail.find("no built-in") == std::string::npos) {
+    if (error || !error.error().detail.contains("magic") || !error.error().detail.contains("no built-in")) {
         return Fail("a bad file without a built-in was not reported with both reasons");
     }
 
     // Names.
+    // cppcheck-suppress useStlAlgorithm
     for (const char* name : {"", "/abs", "trailing/", "a//b", "../up", "a/../b", "a\\b", "c:x", "./x"}) {
         if (loader.Load(name)) {
             return Fail(std::string("the invalid name '") + name + "' was accepted");
@@ -309,6 +316,7 @@ bool TestFallbacks(renderer::RenderDevice& device)
     // Names never reach the reader unvalidated.
     memory.asked.clear();
     (void)loader.Load("../secret");
+    // cppcheck-suppress knownConditionTrueFalse
     if (!memory.asked.empty()) {
         return Fail("the reader was asked for a path built from an invalid name");
     }
@@ -353,32 +361,25 @@ bool TestDeviceLoss(renderer::RenderDevice& device)
 
 } // namespace
 
-int main()
-{
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && !device->IsValidationEnabled()) {
-        std::fprintf(stderr, "CV_REQUIRE_VALIDATION is set but the validation layer is not running\n");
-        return 1;
-    }
+class TextureLoading : public cv_test::DeviceTest
+{};
 
-    const bool ok = TestBuiltin(*device) && TestFiles(*device) && TestFallbacks(*device) && TestDeviceLoss(*device);
-    device->Shutdown();
-    if (!ok) {
-        return 1;
-    }
-    if (EnvFlagSet("CV_REQUIRE_VALIDATION") && renderer::ValidationErrorCount() != 0) {
-        std::fprintf(
-            stderr,
-            "the validation layer reported %llu error(s)\n",
-            static_cast<unsigned long long>(renderer::ValidationErrorCount())
-        );
-        return 1;
-    }
-    std::printf("texture loader OK\n");
-    return 0;
+TEST_F(TextureLoading, Builtin)
+{
+    EXPECT_TRUE(TestBuiltin(Device()));
+}
+
+TEST_F(TextureLoading, Files)
+{
+    EXPECT_TRUE(TestFiles(Device()));
+}
+
+TEST_F(TextureLoading, Fallbacks)
+{
+    EXPECT_TRUE(TestFallbacks(Device()));
+}
+
+TEST_F(TextureLoading, DeviceLoss)
+{
+    EXPECT_TRUE(TestDeviceLoss(Device()));
 }

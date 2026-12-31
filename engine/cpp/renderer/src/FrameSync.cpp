@@ -46,12 +46,18 @@ std::expected<BeginFrameResult, RenderError> FrameSync::BeginFrame(Swapchain& sw
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "BeginFrame() called on an invalid FrameSync"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BeginFrame() called on an invalid FrameSync",
+            }
         );
     }
     if (!swapchain.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "BeginFrame() called with an invalid Swapchain"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "BeginFrame() called with an invalid Swapchain",
+            }
         );
     }
     return m_device->BeginFrameSync(m_nativeHandle, swapchain);
@@ -61,12 +67,18 @@ std::expected<SwapchainStatus, RenderError> FrameSync::EndFrame(Swapchain& swapc
 {
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "EndFrame() called on an invalid FrameSync"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "EndFrame() called on an invalid FrameSync",
+            }
         );
     }
     if (!swapchain.IsValid()) {
         return std::unexpected(
-            RenderError{RenderErrorCode::InitializationFailed, "EndFrame() called with an invalid Swapchain"}
+            RenderError{
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "EndFrame() called with an invalid Swapchain",
+            }
         );
     }
     return m_device->EndFrameSync(m_nativeHandle, swapchain, frame);
@@ -78,22 +90,24 @@ FrameSync::AllocateParameterBlock(const Frame& frame, const ParameterLayout& lay
     if (m_device == nullptr || m_nativeHandle == nullptr) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "AllocateParameterBlock() called on an invalid FrameSync"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "AllocateParameterBlock() called on an invalid FrameSync",
             }
         );
     }
     if (!layout.IsValid() || RenderDevice::DeviceOf(layout) != m_device) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed,
-                "AllocateParameterBlock() needs a valid ParameterLayout created by the same device"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "AllocateParameterBlock() needs a valid ParameterLayout created by the same device",
             }
         );
     }
     if (frame.frameIndex >= m_framesInFlight) {
         return std::unexpected(
             RenderError{
-                RenderErrorCode::InitializationFailed, "AllocateParameterBlock(): frame.frameIndex is out of range"
+                .code = RenderErrorCode::InitializationFailed,
+                .detail = "AllocateParameterBlock(): frame.frameIndex is out of range",
             }
         );
     }

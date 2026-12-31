@@ -16,6 +16,8 @@ namespace proj = cv_ffi::project;
 namespace {
 
 /// The one ProjectService of the process (the manager and the event handler are process-wide).
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 ProjectService* g_instance = nullptr;
 
 QString FromUtf8(const std::string& text)
@@ -82,9 +84,9 @@ proj::Result<void> ProjectService::initialize(const RecentsSetup& recents)
             if (recents.file.isEmpty()) {
                 return std::unexpected(
                     proj::Error{
-                        proj::ErrorKind::InvalidArgument,
-                        std::string{},
-                        "the file for the list of recent projects is empty"
+                        .kind = proj::ErrorKind::InvalidArgument,
+                        .code = std::string{},
+                        .message = "the file for the list of recent projects is empty",
                     }
                 );
             }
@@ -126,6 +128,8 @@ void ProjectService::shutdown()
 
 // -- open, create, close ----------------------------------------------------------------------------------
 
+// These forward to the FFI today, but belong to the service object's interface.
+// NOLINTBEGIN(readability-convert-member-functions-to-static)
 proj::Result<void> ProjectService::open(const QString& path, proj::OpenFlags flags)
 {
     return proj::Open(path.toStdString(), flags);
@@ -199,6 +203,7 @@ proj::Result<std::size_t> ProjectService::pruneRecents()
 {
     return proj::PruneRecents();
 }
+// NOLINTEND(readability-convert-member-functions-to-static)
 
 void ProjectService::refreshRecents()
 {
@@ -235,6 +240,8 @@ void ProjectService::onEvent(const proj::Event& event)
     }
     // Another thread made the call that caused the event: signals are emitted on the service's thread. The context
     // object makes Qt drop the call if the service is gone by then.
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     QMetaObject::invokeMethod(this, [this, event] { dispatch(event); }, Qt::QueuedConnection);
 }
 

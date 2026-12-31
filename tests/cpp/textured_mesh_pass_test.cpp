@@ -16,6 +16,7 @@
 // CV_RENDERER_NO_BINDLESS=1: the pass must then take the bound path on any device.
 
 #include <cstring>
+#include <gtest/gtest.h>
 #include <map>
 
 #include "TexturedMeshHarness.hpp"
@@ -28,6 +29,8 @@ namespace {
 using namespace cv_test;
 
 /// The reader behind the pass's files: a map from path to bytes.
+// only allocation failure can throw here; terminating is acceptable
+// NOLINTNEXTLINE(bugprone-exception-escape)
 struct MemoryFiles {
     std::map<std::string, std::vector<std::byte>> files;
 
@@ -75,7 +78,7 @@ bool RunAll(const DummyWindow& window)
     const renderer::BindlessCapabilities caps = scene.device->GetBindlessCapabilities();
     std::printf(
         "device: %s, validation %s, bindless %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off",
         caps.supported ? "supported" : "not supported"
     );
@@ -121,8 +124,8 @@ bool RunAll(const DummyWindow& window)
     }
 
     // ---- 2. the path the device picks ----
-    Pixels picked;
     {
+        Pixels picked;
         if (!RunCase(scene, window, base, picked, pixelChecks)) {
             return false;
         }
@@ -183,9 +186,11 @@ bool RunAll(const DummyWindow& window)
     }
 
     // ---- 4. shader files that do not fit: back to the built-in pair, with a reason ----
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     struct BadShader {
-        const char* what;
-        const char* inReason;
+        const char* what{};
+        const char* inReason{};
         MemoryFiles files;
     };
     std::vector<BadShader> bad;
@@ -193,7 +198,7 @@ bool RunAll(const DummyWindow& window)
         MemoryFiles brokenSpv = files;
         brokenSpv.files["shaders/textured_mesh.spv"] = std::vector<std::byte>(64, std::byte{0x55});
         brokenSpv.files["shaders/textured_mesh_bindless.spv"] = brokenSpv.files["shaders/textured_mesh.spv"];
-        bad.push_back({"a broken .spv", "textured_mesh", std::move(brokenSpv)});
+        bad.push_back({.what = "a broken .spv", .inReason = "textured_mesh", .files = std::move(brokenSpv)});
 
         MemoryFiles noReflection = files;
         for (const bool bindless : {false, true}) {
@@ -203,7 +208,9 @@ bool RunAll(const DummyWindow& window)
             noReflection.files["shaders/" + std::string(renderer::TexturedMeshShaderName(bindless)) + ".spv"] =
                 std::move(spv);
         }
-        bad.push_back({"a .spv without its reflection", "different sources", std::move(noReflection)});
+        bad.push_back(
+            {.what = "a .spv without its reflection", .inReason = "different sources", .files = std::move(noReflection)}
+        );
 
         MemoryFiles foreignReflection = files;
         for (const bool bindless : {false, true}) {
@@ -217,7 +224,11 @@ bool RunAll(const DummyWindow& window)
             std::memcpy(reflection.data(), json.data(), json.size());
             foreignReflection.files["shaders/" + name + ".reflection.json"] = std::move(reflection);
         }
-        bad.push_back({"the reflection of another shader", "does not fit", std::move(foreignReflection)});
+        bad.push_back({
+            .what = "the reflection of another shader",
+            .inReason = "does not fit",
+            .files = std::move(foreignReflection),
+        });
     }
     for (const BadShader& b : bad) {
         renderer::TexturedMeshPassDesc desc = base;
@@ -229,7 +240,7 @@ bool RunAll(const DummyWindow& window)
         }
         bool mentioned = false;
         for (const std::string& reason : scene.pass.GetFallbackReasons()) {
-            mentioned = mentioned || reason.find(b.inReason) != std::string::npos;
+            mentioned = mentioned || reason.contains(b.inReason);
         }
         if (!Expect(
                 scene.pass.GetShaderOrigin() == renderer::ShaderOrigin::Builtin && mentioned,
@@ -256,7 +267,7 @@ bool RunAll(const DummyWindow& window)
         if (!Expect(
                 scene.pass.GetTextureOrigin() == renderer::TextureOrigin::Builtin &&
                     scene.pass.GetFallbackReasons().size() == 1 &&
-                    scene.pass.GetFallbackReasons().front().find("textures/checker.cvtex") != std::string::npos,
+                    scene.pass.GetFallbackReasons().front().contains("textures/checker.cvtex"),
                 "a broken texture file was not reported as a fallback to the built-in checker"
             )) {
             return false;
@@ -302,7 +313,10 @@ bool RunAll(const DummyWindow& window)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "textured_mesh_pass_test: no dummy window implementation for this platform\n");
@@ -323,4 +337,11 @@ int main()
     std::printf("textured mesh pass OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(TexturedMeshPass, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

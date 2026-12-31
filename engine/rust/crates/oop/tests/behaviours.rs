@@ -2,7 +2,7 @@
 
 use math::Vec3;
 use object_system::conformance::fixture_registry;
-use object_system::data;
+use object_system::data::{self, SceneData};
 use object_system::reference::ReferenceScene;
 use object_system::{
     ComponentRegistrar, FrameContext, ObjectDesc, ObjectUuid, Scene, SceneError, SceneExt,
@@ -154,7 +154,7 @@ impl Behaviour for Peek {
         let me = cx.object();
         self.refused = matches!(
             cx.scene().get::<Peek>(me),
-            Err(SceneError::Unsupported { .. })
+            Err(SceneError::ComponentBusy { .. })
         ) && cx.scene().has::<Peek>(me).unwrap();
     }
 }
@@ -411,6 +411,17 @@ fn registry() -> TypeRegistry {
     registry
 }
 
+/// `data` with the components of every object in the order of their type paths.
+fn by_path(data: &SceneData) -> SceneData {
+    let mut data = data.clone();
+    for object in &mut data.objects {
+        object
+            .components
+            .sort_by(|a, b| a.type_path.cmp(&b.type_path));
+    }
+    data
+}
+
 #[test]
 fn a_scene_moves_to_the_other_model_and_back_with_its_behaviours() {
     let registry = registry();
@@ -441,8 +452,10 @@ fn a_scene_moves_to_the_other_model_and_back_with_its_behaviours() {
     other.register_component::<Mover>().unwrap();
     data::apply(&mut other, &data, &registry).unwrap();
     let there = data::capture(&other, &registry).unwrap();
+    // The other model keeps no order of components, so the data lists them by type path.
     assert_eq!(
-        there.objects, data.objects,
+        there.objects,
+        by_path(&data).objects,
         "the same objects, the same components"
     );
 
@@ -451,8 +464,8 @@ fn a_scene_moves_to_the_other_model_and_back_with_its_behaviours() {
     register_all(&mut back);
     data::apply(&mut back, &there, &registry).unwrap();
     assert_eq!(
-        data::capture(&back, &registry).unwrap().objects,
-        data.objects
+        by_path(&data::capture(&back, &registry).unwrap()).objects,
+        by_path(&data).objects
     );
     back.update(&frame(0.1)).unwrap();
     let root_again = back.find_by_uuid(original.uuid(root).unwrap()).unwrap();

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_LOGGER_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_LOGGER_HPP
 
 #include <expected>
 #include <string>
@@ -103,3 +104,5 @@ private:
 };
 
 } // namespace cv_ffi
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_LOGGER_HPP

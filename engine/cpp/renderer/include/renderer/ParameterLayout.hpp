@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_PARAMETERLAYOUT_HPP
+#define COREVERSE_RENDERER_RENDERER_PARAMETERLAYOUT_HPP
 
 #include <cstdint>
 #include <string>
@@ -20,8 +21,8 @@ enum class DescriptorType {
 
 /// The shader stages a binding is visible to (a bitmask; the renderer has only graphics stages so far).
 enum class ShaderStages : std::uint32_t {
-    Vertex = 1u << 0,
-    Fragment = 1u << 1,
+    Vertex = 1U << 0,
+    Fragment = 1U << 1,
 };
 
 constexpr ShaderStages operator|(ShaderStages lhs, ShaderStages rhs) noexcept
@@ -129,3 +130,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_PARAMETERLAYOUT_HPP

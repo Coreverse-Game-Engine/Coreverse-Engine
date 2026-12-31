@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP
+#define COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP
 
 #include <chrono>
 #include <cstdint>
@@ -361,6 +362,9 @@ public:
 
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
+    ~Context() = default;
+    Context(Context&&) = delete;
+    Context& operator=(Context&&) = delete;
 
     /// Creates a window. It exists at once (see `GetWindowInfo()`); on the desktop its
     /// surface follows as a `SurfaceCreated` event.
@@ -401,7 +405,12 @@ private:
 class App
 {
 public:
+    App() = default;
     virtual ~App() = default;
+    App(const App&) = default;
+    App& operator=(const App&) = default;
+    App(App&&) = default;
+    App& operator=(App&&) = default;
 
     /// The application may show windows: create them here. Called once at the start on
     /// the desktop; on Android and iOS also after every return from the background.
@@ -435,3 +444,5 @@ struct RunConfig {
 [[nodiscard]] std::expected<int, std::string> Run(App& app, const RunConfig& config = {});
 
 } // namespace cv_ffi::window
+
+#endif // COREVERSE_FFI_CPP_CV_FFI_WINDOW_HPP

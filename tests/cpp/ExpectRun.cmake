@@ -25,6 +25,10 @@ foreach(_path IN LISTS CLEAN_PATHS)
     file(REMOVE_RECURSE "${_path}")
 endforeach()
 
+# Qt on Windows sends qWarning()/qCritical() to OutputDebugString, not stderr, when the process has no
+# console (e.g. started under lldb by the C++ validation), which leaves the captured output empty.
+set(ENV{QT_FORCE_STDERR_LOGGING} "1")
+
 execute_process(
     COMMAND ${COMMAND}
     RESULT_VARIABLE _code

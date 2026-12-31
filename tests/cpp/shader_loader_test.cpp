@@ -19,12 +19,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "cv-test/Vulkan.hpp"
 #include "renderer/BuiltinShaders.hpp"
 #include "renderer/RenderDeviceFactory.hpp"
 #include "renderer/ShaderLoader.hpp"
@@ -51,7 +53,7 @@ std::vector<std::byte> ToBytes(std::span<const std::uint32_t> words)
 
 bool Contains(const std::string& text, const char* needle)
 {
-    return text.find(needle) != std::string::npos;
+    return text.contains(needle);
 }
 
 /// An in-memory "VFS": path -> bytes. Also records every path it was asked for.
@@ -97,6 +99,8 @@ bool TestModules(renderer::RenderDevice& device)
     }
     renderer::ShaderModule assigned;
     assigned = std::move(moved);
+    // checking the moved-from state is the test
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     if (moved.IsValid() || !assigned.IsValid()) {
         return Fail("move assignment broke ownership");
     }
@@ -125,7 +129,7 @@ bool TestModules(renderer::RenderDevice& device)
         return Fail("an instruction with a word count of 0 was accepted");
     }
     std::vector<std::uint32_t> overrun(builtin.begin(), builtin.begin() + 5);
-    overrun.push_back((100u << 16) | 15u); // OpEntryPoint claiming 100 words, none follow
+    overrun.push_back((100U << 16) | 15U); // OpEntryPoint claiming 100 words, none follow
     if (device.CreateShaderModule(overrun)) {
         return Fail("an instruction running past the end of the binary was accepted");
     }
@@ -187,10 +191,10 @@ bool TestLoader(renderer::RenderDevice& device)
 
     // --- a bad file falls back to the built-in module and says why ---
     struct Case {
-        const char* what;
+        const char* what{};
         std::vector<std::byte> bytes; // empty + `remove` = the file does not exist
-        bool remove;
-        const char* reasonContains;
+        bool remove{};
+        const char* reasonContains{};
     };
     std::vector<std::byte> oddSize = goodBytes;
     oddSize.push_back(std::byte{0});
@@ -201,11 +205,11 @@ bool TestLoader(renderer::RenderDevice& device)
         malformed.end(), {std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}}
     ); // ... then word count 0
     const Case cases[] = {
-        {"missing file", {}, true, "not found"},
-        {"tiny file", std::vector<std::byte>(7), false, "too small"},
-        {"size not a multiple of 4", oddSize, false, "multiple of 4"},
-        {"wrong magic number", wrongMagic, false, "magic"},
-        {"malformed instruction stream", malformed, false, "malformed"},
+        {.what = "missing file", .bytes = {}, .remove = true, .reasonContains = "not found"},
+        {.what = "tiny file", .bytes = std::vector<std::byte>(7), .remove = false, .reasonContains = "too small"},
+        {.what = "size not a multiple of 4", .bytes = oddSize, .remove = false, .reasonContains = "multiple of 4"},
+        {.what = "wrong magic number", .bytes = wrongMagic, .remove = false, .reasonContains = "magic"},
+        {.what = "malformed instruction stream", .bytes = malformed, .remove = false, .reasonContains = "malformed"},
     };
     for (const Case& c : cases) {
         FakeFiles broken;
@@ -228,6 +232,7 @@ bool TestLoader(renderer::RenderDevice& device)
             );
         }
         // A bad file for a name without a built-in is an error that carries the reason.
+        // cppcheck-suppress unreadVariable
         broken.files["shaders/nothing_builtin.spv"] = c.bytes.empty() ? std::vector<std::byte>(3) : c.bytes;
         auto nothing = brokenLoader.Load("nothing_builtin");
         if (nothing) {
@@ -244,11 +249,13 @@ bool TestLoader(renderer::RenderDevice& device)
     // --- names that could leave the shaders directory (or are not names at all) ---
     const char* badNames[] = {"", "/abs", "dir/", "../x", "a/../b", "a/./b", "a//b", ".", "..", "a\\b", "c:x", "x:"};
     const std::size_t requestedBefore = fake.requested.size();
+    // cppcheck-suppress useStlAlgorithm
     for (const char* name : badNames) {
         if (loader.Load(name)) {
             return Fail(std::string("invalid shader name accepted: '") + name + "'");
         }
     }
+    // cppcheck-suppress knownConditionTrueFalse
     if (fake.requested.size() != requestedBefore) {
         return Fail("the reader was called for an invalid shader name");
     }
@@ -324,6 +331,7 @@ bool TestReflectionLoader(renderer::RenderDevice& device)
         if (loader.LoadReflection("../x") || loader.LoadReflection("")) {
             return Fail("LoadReflection accepted an invalid shader name");
         }
+        // cppcheck-suppress knownConditionTrueFalse
         if (fake.requested.size() != requestedBefore) {
             return Fail("the reader was called for an invalid shader name (reflection)");
         }
@@ -336,21 +344,20 @@ bool TestReflectionLoader(renderer::RenderDevice& device)
 
 } // namespace
 
-int main()
-{
-    auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
-    if (!deviceResult) {
-        std::fprintf(stderr, "CreateRenderDevice failed: %s\n", deviceResult.error().detail.c_str());
-        return 1;
-    }
-    std::unique_ptr<renderer::RenderDevice> device = std::move(*deviceResult);
+class ShaderLoading : public cv_test::DeviceTest
+{};
 
-    // Each section keeps its modules in its own scope: they are all gone before Shutdown().
-    const bool ok = TestModules(*device) && TestLoader(*device) && TestReflectionLoader(*device);
-    device->Shutdown();
-    if (!ok) {
-        return 1;
-    }
-    std::printf("shader loader OK\n");
-    return 0;
+TEST_F(ShaderLoading, Modules)
+{
+    EXPECT_TRUE(TestModules(Device()));
+}
+
+TEST_F(ShaderLoading, Loader)
+{
+    EXPECT_TRUE(TestLoader(Device()));
+}
+
+TEST_F(ShaderLoading, ReflectionLoader)
+{
+    EXPECT_TRUE(TestReflectionLoader(Device()));
 }

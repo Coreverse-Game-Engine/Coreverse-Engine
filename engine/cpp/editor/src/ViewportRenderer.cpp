@@ -81,16 +81,18 @@ renderer::ClearColor ClearColorAt(qint64 elapsedMs)
     const float hue = std::fmod(seconds / kColorCycleSeconds, 1.0F);
     const QColor color = QColor::fromHsvF(hue, 0.55F, 0.55F);
     return renderer::ClearColor{
-        static_cast<float>(color.redF()), static_cast<float>(color.greenF()), static_cast<float>(color.blueF()), 1.0F
+        .r = color.redF(),
+        .g = color.greenF(),
+        .b = color.blueF(),
+        .a = 1.0F,
     };
 }
 
 } // namespace
 
 ViewportRenderer::ViewportRenderer(ViewportWidget& viewport, cv_ffi::Logger* logger, QObject* parent)
-    : QObject(parent), m_viewport(viewport), m_logger(logger)
+    : QObject(parent), m_viewport(viewport), m_logger(logger), m_viewportVisible(m_viewport.isVisible())
 {
-    m_viewportVisible = m_viewport.isVisible();
 
     // Interval 0 = "next time the event loop is idle": every resize event
     // already queued gets processed first, so a drag costs one rebuild. While
@@ -269,7 +271,7 @@ bool ViewportRenderer::validationEnabled() const noexcept
 QSize ViewportRenderer::swapchainExtent() const noexcept
 {
     const renderer::Extent2D extent = m_swapchain.GetExtent();
-    return QSize(static_cast<int>(extent.width), static_cast<int>(extent.height));
+    return {static_cast<int>(extent.width), static_cast<int>(extent.height)};
 }
 
 void ViewportRenderer::scheduleSwapchainRebuild()
@@ -450,7 +452,9 @@ std::expected<void, renderer::RenderError> ViewportRenderer::recordFrame(rendere
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const m::Mat4 model = m::Mat4::fromRotationY(seconds * kCubeSpinRadiansPerSecond) *
                           m::Mat4::fromRotationX(seconds * kCubeSpinRadiansPerSecond * 0.66F);
-    const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+    const m::Mat4 view = m::Mat4::lookAtRh(
+        {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+    );
     const m::Mat4 proj = m::Mat4::perspectiveRh(kFovYRadians, aspect, 0.1F, 100.0F);
     const m::Mat4 viewProjection = proj * view;
 

@@ -1,9 +1,10 @@
 # cmake/Sanitizers.cmake
-# Opt-in AddressSanitizer / UndefinedBehaviorSanitizer for every C++ target.
+# Opt-in AddressSanitizer / UndefinedBehaviorSanitizer / ThreadSanitizer for every C++ target.
 #
 #   cmake ... -DCV_SANITIZE=address              # ASan
 #   cmake ... -DCV_SANITIZE=undefined            # UBSan
 #   cmake ... "-DCV_SANITIZE=address;undefined"  # both (',' works as well)
+#   cmake ... -DCV_SANITIZE=thread               # TSan (Linux, macOS; not together with ASan)
 #
 # Use this instead of putting -fsanitize=... into CMAKE_CXX_FLAGS /
 # CMAKE_EXE_LINKER_FLAGS on the command line. With clang-cl that does not work:
@@ -25,7 +26,7 @@
 # CV_SANITIZE_RECOVER (default OFF): let UBSan continue after a finding instead
 # of aborting at the first one.
 
-set(CV_SANITIZE "" CACHE STRING "Sanitizers to enable: address, undefined (list or comma separated)")
+set(CV_SANITIZE "" CACHE STRING "Sanitizers to enable: address, undefined, thread (list or comma separated)")
 option(CV_SANITIZE_RECOVER "Let UBSan report and continue instead of aborting" OFF)
 
 set(_cv_san "${CV_SANITIZE}")
@@ -39,11 +40,20 @@ if(NOT _cv_san)
 endif()
 
 foreach(_cv_item IN LISTS _cv_san)
-    if(NOT _cv_item MATCHES "^(address|undefined)$")
-        message(FATAL_ERROR "CV_SANITIZE: unknown sanitizer '${_cv_item}' (supported: address, undefined)")
+    if(NOT _cv_item MATCHES "^(address|undefined|thread)$")
+        message(FATAL_ERROR "CV_SANITIZE: unknown sanitizer '${_cv_item}' (supported: address, undefined, thread)")
     endif()
 endforeach()
 unset(_cv_item)
+
+if("thread" IN_LIST _cv_san)
+    if("address" IN_LIST _cv_san)
+        message(FATAL_ERROR "CV_SANITIZE: 'thread' and 'address' cannot be combined")
+    endif()
+    if(MSVC OR WIN32)
+        message(FATAL_ERROR "CV_SANITIZE: ThreadSanitizer is not available on Windows (use Linux, e.g. WSL2)")
+    endif()
+endif()
 
 list(JOIN _cv_san "," _cv_san_csv)
 

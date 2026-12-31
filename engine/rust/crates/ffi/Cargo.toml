@@ -26,6 +26,14 @@ platform-crate = { package = "platform", path = "../platform" }
 # own `memory` FFI module (src/memory.rs).
 memory-crate = { package = "memory", path = "../memory" }
 camino.workspace = true
+event = { path = "../event" }
+fs = { path = "../fs" }
+project-system = { path = "../project-system", features = [
+    "events",
+    "logging",
+    "user-dirs",
+    "vfs",
+] }
 
 # The window backend (`winit`) for `ffi_platform_run`: desktop windows on
 # Windows, macOS and Linux, and the application loop on iOS.
@@ -36,6 +44,9 @@ platform-crate = { package = "platform", path = "../platform", features = ["wini
 # feature of the platform crate (see src/android.rs for the entry point).
 [target.'cfg(target_os = "android")'.dependencies]
 platform-crate = { package = "platform", path = "../platform", features = ["android-native-activity"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -36,7 +36,10 @@ QString StartFolder()
 
 } // namespace
 
-WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent) : QDialog(parent), m_service(service)
+WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent)
+    : QDialog(parent), m_service(service), m_pages(new QStackedWidget(this)), m_list(new QListView(this)),
+      m_delegate(new RecentProjectDelegate(this)), m_status(new QLabel(this)), m_warningsTitle(new QLabel(this)),
+      m_warningsList(new QListWidget(this))
 {
     setWindowTitle(tr("Coreverse Editor"));
     resize(820, 520);
@@ -68,9 +71,8 @@ WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent) : QDialog
     recentFont.setBold(true);
     recentTitle->setFont(recentFont);
 
-    m_list = new QListView(this);
     m_list->setModel(m_service.recentProjects());
-    m_delegate = new RecentProjectDelegate(this);
+
     m_list->setItemDelegate(m_delegate);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -96,7 +98,6 @@ WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent) : QDialog
     listButtons->addWidget(m_removeMissingButton);
     listButtons->addWidget(m_clearButton);
 
-    m_status = new QLabel(this);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
@@ -114,12 +115,12 @@ WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent) : QDialog
     listLayout->addLayout(rightColumn, 1);
 
     // -- the warnings page -----------------------------------------------------------------------------------
-    m_warningsTitle = new QLabel(this);
+
     m_warningsTitle->setWordWrap(true);
     QFont warningsFont = m_warningsTitle->font();
     warningsFont.setBold(true);
     m_warningsTitle->setFont(warningsFont);
-    m_warningsList = new QListWidget(this);
+
     m_warningsList->setWordWrap(true);
     m_warningsList->setSelectionMode(QAbstractItemView::NoSelection);
     auto* continueButton = new QPushButton(tr("Continue"), this);
@@ -136,7 +137,6 @@ WelcomeDialog::WelcomeDialog(ProjectService& service, QWidget* parent) : QDialog
     warningsLayout->addWidget(m_warningsList, 1);
     warningsLayout->addLayout(warningButtons);
 
-    m_pages = new QStackedWidget(this);
     m_pages->insertWidget(kListPage, listPage);
     m_pages->insertWidget(kWarningsPage, warningsPage);
     auto* outer = new QVBoxLayout(this);

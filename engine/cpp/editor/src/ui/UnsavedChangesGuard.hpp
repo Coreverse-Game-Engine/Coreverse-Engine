@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP
+#define COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP
 
 #include <QMap>
 #include <QObject>
@@ -36,7 +37,7 @@ public:
     explicit UnsavedChangesGuard(QObject* parent = nullptr);
 
     /// Registers a source; returns the id to give to removeSource().
-    int addSource(Source source);
+    int addSource(const Source& source);
     void removeSource(int id);
 
     /// The names of the sources that have unsaved changes, in the order they were registered.
@@ -64,3 +65,5 @@ private:
 };
 
 } // namespace editor
+
+#endif // COREVERSE_EDITOR_UI_UNSAVEDCHANGESGUARD_HPP

@@ -11,20 +11,21 @@
 // backend escape hatch needed here.
 
 #include <cstdio>
+#include <gtest/gtest.h>
 #include <memory>
 #include <utility>
 
 #include "renderer/RenderDeviceFactory.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -73,11 +74,11 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -126,15 +127,18 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #endif
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "render_loop_test: no dummy window implementation for this platform\n");
@@ -164,8 +168,8 @@ int main()
 
         renderer::SwapchainDesc swapchainDesc{};
         swapchainDesc.preferredImageCount = 2;
-        swapchainDesc.width = DummyWindow::width;
-        swapchainDesc.height = DummyWindow::height;
+        swapchainDesc.width = DummyWindow::kWidth;
+        swapchainDesc.height = DummyWindow::kHeight;
 
         auto swapchainResult = device->CreateSwapchain(surface, swapchainDesc);
         if (!swapchainResult) {
@@ -207,7 +211,7 @@ int main()
 
         // Coreverse's own accent color — an arbitrary but recognizable
         // solid fill, standing in for "the window showed something".
-        constexpr renderer::ClearColor color{0.10f, 0.45f, 0.85f, 1.0f};
+        constexpr renderer::ClearColor color{.r = 0.10F, .g = 0.45F, .b = 0.85F, .a = 1.0F};
         if (auto result = commandBuffer.ClearColor(imageHandle, color); !result) {
             std::fprintf(stderr, "CommandBuffer::ClearColor failed: %s\n", result.error().detail.c_str());
             device->Shutdown();
@@ -256,4 +260,11 @@ int main()
     device->Shutdown();
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(RenderLoop, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

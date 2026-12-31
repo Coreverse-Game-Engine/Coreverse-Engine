@@ -45,10 +45,10 @@ engine/
   behind the `testing` feature. `ecs` (and later `oop`) implement it and never depend on each other; see
   [Object system](object-system.md).
 * **`oop`** is the classic object model: a tree of objects with components, where a component that implements
-  `Behaviour` is updated every frame. At milestone O2 it is a spike that implements `object-system`'s `Scene` and
-  passes its conformance suite, to test the surface before it is frozen; see [Classic object model](oop.md).
+  `Behaviour` is updated every frame. At milestone O8 it implements `object-system`'s `Scene` and
+  has fixed update rules, lifecycle callbacks, deferred commands, update phases, priorities, resources, events and world transforms; see [Classic object model](oop.md).
 * **`ecs`** is the entity-component-system world: entities, components stored in archetypes (one column per type),
-  and the component registry. At milestones E1-E8 it has the storage core, queries (`&T`, `&mut T`, `Entity`,
+  and the component registry. At milestones E1-E9 it has the storage core, queries (`&T`, `&mut T`, `Entity`,
   `Option`, tuples, `With`/`Without` filters, and the access sets a scheduler will compare) and deferred commands
   (`Commands`: spawn, despawn, insert, remove recorded during a query and applied in order, with a report of what
   failed), and systems: functions of typed parameters (`Query`, `SystemCommands`, `Frame`, `Res`, `ResMut`, `EventReader`, `EventWriter`, `Hierarchy`), exclusive systems, a read-only hierarchy view, `GlobalTransform` propagation, atomic scene save and load (`save_scene`, `load_scene`), and change detection (`Added`/`Changed` filters, `Mut`/`Ref`, incremental transform propagation) in a `Schedule` of stages,

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_BUILTINSHADERS_HPP
+#define COREVERSE_RENDERER_RENDERER_BUILTINSHADERS_HPP
 
 #include <cstdint>
 #include <span>
@@ -33,8 +34,8 @@ static_assert(sizeof(ColoredVertex) == 24, "ColoredVertex must be tightly packed
 
 /// The two attributes of ColoredVertex, for GraphicsPipelineDesc::vertexAttributes.
 inline constexpr VertexAttribute kColoredVertexAttributes[] = {
-    {0, VertexFormat::Float3, 0},
-    {1, VertexFormat::Float3, 12},
+    {.location = 0, .format = VertexFormat::Float3, .offset = 0},
+    {.location = 1, .format = VertexFormat::Float3, .offset = 12},
 };
 
 /// Push constant size the colored mesh shaders expect (one mat4).
@@ -67,8 +68,8 @@ struct TexturedVertex {
 static_assert(sizeof(TexturedVertex) == 20, "TexturedVertex must be tightly packed");
 
 inline constexpr VertexAttribute kTexturedVertexAttributes[] = {
-    {0, VertexFormat::Float3, 0},
-    {1, VertexFormat::Float2, 12},
+    {.location = 0, .format = VertexFormat::Float3, .offset = 0},
+    {.location = 1, .format = VertexFormat::Float2, .offset = 12},
 };
 
 /// Push constant size of the textured mesh shader (the model matrix).
@@ -136,3 +137,5 @@ inline constexpr std::uint32_t kTexturedMeshFrameSet = 0;
 inline constexpr std::uint32_t kTexturedMeshMaterialSet = 1;
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_BUILTINSHADERS_HPP

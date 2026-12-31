@@ -15,7 +15,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <iterator>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +26,7 @@
 
 #include "cv-ffi/Project.hpp"
 #include "cv-ffi/Vfs.hpp"
+#include "cv-test/Check.hpp"
 
 namespace {
 
@@ -32,29 +36,36 @@ using project::ErrorKind;
 using project::EventKind;
 using project::Platform;
 
-int g_failures = 0;
+using cv_test::Check;
 
-void Check(bool ok, std::string_view what)
+/// printf-style text for a failure message.
+template <typename... Args> std::string CvTestFormat(const char* format, Args... args)
 {
-    if (!ok) {
-        std::fprintf(stderr, "FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
-    }
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
+    std::snprintf(text.data(), text.size(), format, args...);
+    text.pop_back();
+    return text;
 }
 
 /// The error of a result that must have failed: kind and the prefix of the stable code.
 template <typename T>
-void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_view codePrefix, std::string_view what)
+void CheckError(
+    const project::Result<T>& result,
+    ErrorKind kind,
+    std::string_view codePrefix,
+    std::string_view what,
+    std::source_location where = std::source_location::current()
+)
 {
+    SCOPED_TRACE(testing::Message() << where.file_name() << ':' << where.line());
     if (result.has_value()) {
-        std::fprintf(stderr, "FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
-        ++g_failures;
+        ADD_FAILURE() << CvTestFormat("FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
         return;
     }
     const project::Error& error = result.error();
     if (error.kind != kind) {
-        std::fprintf(
-            stderr,
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %.*s (kind %u, wanted %u: %s)\n",
             static_cast<int>(what.size()),
             what.data(),
@@ -62,11 +73,9 @@ void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_vi
             static_cast<unsigned>(kind),
             error.ToString().c_str()
         );
-        ++g_failures;
     }
     if (!codePrefix.empty() && !error.code.starts_with(codePrefix)) {
-        std::fprintf(
-            stderr,
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %.*s (code '%s', wanted prefix '%.*s')\n",
             static_cast<int>(what.size()),
             what.data(),
@@ -74,7 +83,6 @@ void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_vi
             static_cast<int>(codePrefix.size()),
             codePrefix.data()
         );
-        ++g_failures;
     }
     Check(!error.message.empty(), "an error has a message");
 }
@@ -83,14 +91,14 @@ void CheckError(const project::Result<T>& result, ErrorKind kind, std::string_vi
 std::string Utf8(const fs::path& path)
 {
     const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
 /// The other way round: UTF-8 text from the FFI as a path (on Windows `fs::path(std::string)` would use the ANSI code
 /// page).
 fs::path FromUtf8(std::string_view text)
 {
-    return fs::path(std::u8string(text.begin(), text.end()));
+    return {std::u8string(text.begin(), text.end())};
 }
 
 /// A fresh, empty folder under the temporary directory; removed by the destructor.
@@ -105,6 +113,8 @@ public:
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDir()
     {
         std::error_code ignored;
@@ -147,9 +157,9 @@ struct Recorder {
     [[nodiscard]] std::vector<EventKind> Kinds() const
     {
         std::vector<EventKind> kinds;
-        for (const project::Event& event : events) {
-            kinds.push_back(event.kind);
-        }
+        std::ranges::transform(events, std::back_inserter(kinds), [](const project::Event& event) {
+            return event.kind;
+        });
         return kinds;
     }
 };
@@ -251,7 +261,7 @@ void TestCreateAndInfo(const TempDir& temp, Recorder& recorder)
     Check(!info->engineVersion.empty(), "engine version");
     Check(info->createdAt.has_value(), "a created project has a creation time");
     Check(info->manifestPath.ends_with("My Game.coreproject"), "the manifest is <name>.coreproject");
-    Check(info->rootDir.find("My Game") != std::string::npos, "the root folder carries the name");
+    Check(info->rootDir.contains("My Game"), "the root folder carries the name");
     Check(!info->engineOlder && !info->manifestMigrated, "a fresh project is neither older nor migrated");
     Check(info->warningCount == 0, "a fresh project has no warnings");
     Check(info->id.size() == 36, "the id is a hyphenated UUID");
@@ -593,6 +603,8 @@ void TestEventHandler(const TempDir& temp)
     Check(calls == 0, "a removed handler is not called");
 
     // An exception leaving a handler must not take the process down or fail the call.
+    // tests a non-std exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     project::SetEventHandler([](const project::Event&) { throw 42; });
     if (info) {
         Check(project::Open(info->rootDir).has_value(), "Open still succeeds when the handler throws");
@@ -656,36 +668,107 @@ void TestShutdown()
 
 } // namespace
 
-int main()
+/// No manager before and after every test, also when the whole binary runs in one process.
+class CvFfiProject : public testing::Test
 {
+protected:
+    void TearDown() override
+    {
+        project::SetEventHandler({});
+        project::Shutdown();
+    }
+
     TempDir temp;
     Recorder recorder;
+};
 
-    TestBeforeInit();
-    TestInitTwiceAndNoProject();
-    TestArguments();
-    TestCreateAndInfo(temp, recorder);
-    TestUnicodeProject(temp);
-    // The tests below work on the project created first; re-open it (the unicode project is the open one now).
+/// With an initialized manager that keeps the list of recent projects in memory.
+class CvFfiProjectInitialized : public CvFfiProject
+{
+protected:
+    void SetUp() override
     {
-        const auto first = temp.Path() / "My Game";
-        if (!project::Open(Utf8(first)).has_value()) {
-            Check(false, "reopen the first project");
-        }
+        ASSERT_TRUE(project::Init(std::nullopt, false).has_value());
     }
-    TestManifest();
-    TestSettings(recorder);
-    TestBuildConfigs(recorder);
-    TestOpenAndLayout(temp, recorder);
-    TestRecents(temp);
-    TestEventHandler(temp);
-    TestVfs(temp);
-    TestShutdown();
+};
 
-    if (g_failures != 0) {
-        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
-        return 1;
+/// With "My Game" created, open, and its events recorded: what the tests of an open project work on.
+class CvFfiOpenProject : public CvFfiProjectInitialized
+{
+protected:
+    void SetUp() override
+    {
+        CvFfiProjectInitialized::SetUp();
+        TestCreateAndInfo(temp, recorder);
     }
-    std::printf("cv_ffi_project_test: all checks passed\n");
-    return 0;
+};
+
+TEST_F(CvFfiProject, BeforeInit)
+{
+    TestBeforeInit();
+}
+
+TEST_F(CvFfiProject, InitTwiceAndNoProject)
+{
+    TestInitTwiceAndNoProject();
+}
+
+TEST_F(CvFfiProjectInitialized, Arguments)
+{
+    TestArguments();
+}
+
+TEST_F(CvFfiProjectInitialized, CreateAndInfo)
+{
+    TestCreateAndInfo(temp, recorder);
+}
+
+TEST_F(CvFfiProjectInitialized, UnicodeProject)
+{
+    TestUnicodeProject(temp);
+}
+
+TEST_F(CvFfiOpenProject, Manifest)
+{
+    TestManifest();
+}
+
+TEST_F(CvFfiOpenProject, Settings)
+{
+    TestSettings(recorder);
+}
+
+TEST_F(CvFfiOpenProject, BuildConfigs)
+{
+    TestBuildConfigs(recorder);
+}
+
+TEST_F(CvFfiOpenProject, OpenAndLayout)
+{
+    TestOpenAndLayout(temp, recorder);
+}
+
+TEST_F(CvFfiOpenProject, Recents)
+{
+    TestRecents(temp);
+}
+
+TEST_F(CvFfiOpenProject, EventHandler)
+{
+    TestEventHandler(temp);
+}
+
+TEST_F(CvFfiOpenProject, Vfs)
+{
+    static bool done = false;
+    if (done) {
+        GTEST_SKIP() << "the VFS serves one project for the life of the process";
+    }
+    done = true;
+    TestVfs(temp);
+}
+
+TEST_F(CvFfiProjectInitialized, Shutdown)
+{
+    TestShutdown();
 }

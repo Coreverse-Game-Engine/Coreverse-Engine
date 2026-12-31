@@ -9,7 +9,7 @@
 //!
 //! The factory makes a fresh, empty scene each time it is called. The scene has to be a [`ComponentRegistrar`]
 //! as well: the suite registers [`Transform`] and its own fixture components ([`Health`], [`Label`],
-//! [`Marker`], [`Scratch`]) before using them. Every check is also public, so a model can run one at a time.
+//! [`Marker`], [`Scratch`], [`Link`]) before using them. Every check is also public, so a model can run one at a time.
 //! A failed check panics with a message that names the rule.
 //!
 //! Available with the `testing` feature.
@@ -28,6 +28,7 @@ use crate::events::{
 };
 use crate::frame::FrameContext;
 use crate::id::{ObjectId, ObjectUuid};
+use crate::object_ref::ObjectRef;
 use crate::scene::{ComponentRegistrar, ObjectDesc, Scene, SceneExt, register_standard_components};
 use crate::transform::Transform;
 
@@ -59,6 +60,14 @@ pub struct Scratch {
     pub value: u32,
 }
 
+/// A fixture component that refers to another object.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(name = "object_system::conformance::Link")]
+pub struct Link {
+    /// The object referred to.
+    pub target: ObjectRef,
+}
+
 /// A fixture type that is **not** registered in the scene by the suite, to check what an unknown type does.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(name = "object_system::conformance::Unregistered")]
@@ -86,6 +95,9 @@ pub fn register_fixtures<R: ComponentRegistrar + ?Sized>(registrar: &mut R) {
     registrar
         .register_component::<Scratch>()
         .expect("a scene must accept a transient component");
+    registrar
+        .register_component::<Link>()
+        .expect("a scene must accept a component with an object reference");
 }
 
 /// A type registry with [`Transform`] and the fixture components, for the scene data checks.
@@ -101,6 +113,7 @@ pub fn fixture_registry() -> TypeRegistry {
     registry.register::<Label>().expect("Label");
     registry.register::<Marker>().expect("Marker");
     registry.register::<Scratch>().expect("Scratch");
+    registry.register::<Link>().expect("Link");
     registry
 }
 
@@ -143,6 +156,7 @@ pub fn run_all<S: Scene + ComponentRegistrar>(make: impl Fn() -> S) {
     scene_data_apply_is_atomic(&make);
     scene_data_accepts_any_order(&make);
     deep_hierarchy(&make);
+    object_references(&make);
 }
 
 /// Objects are created and destroyed, ids go stale, slots are reused with another generation.
@@ -811,4 +825,48 @@ pub fn deep_hierarchy<S: Scene + ComponentRegistrar>(make: &impl Fn() -> S) {
 
     scene.destroy_object(root).unwrap();
     assert_eq!(scene.object_count(), 0);
+}
+
+/// A reference finds its object, stays valid through scene data, and finds nothing once the object is gone.
+///
+/// # Panics
+///
+/// If the scene breaks one of these rules.
+pub fn object_references<S: Scene + ComponentRegistrar>(make: &impl Fn() -> S) {
+    let mut scene = fresh(make);
+    // The owner comes first, so loading meets the reference before the object it names.
+    let owner = scene.create_object(ObjectDesc::new("Camera")).unwrap();
+    let target = scene.create_object(ObjectDesc::new("Player")).unwrap();
+    let reference = ObjectRef::to(&scene, target).unwrap();
+    scene.add(owner, Link { target: reference }).unwrap();
+    assert_eq!(
+        reference.resolve(&scene),
+        Some(target),
+        "a reference must find its object"
+    );
+
+    let registry = fixture_registry();
+    let data = data::capture(&scene, &registry).unwrap();
+    let text = data.to_json_string().unwrap();
+    let back = SceneData::from_json_str(&text).unwrap();
+    let mut loaded = fresh(make);
+    data::apply(&mut loaded, &back, &registry).unwrap();
+    let new_owner = loaded.find_by_uuid(scene.uuid(owner).unwrap()).unwrap();
+    let loaded_reference = loaded.get::<Link>(new_owner).unwrap().target;
+    assert_eq!(
+        loaded_reference, reference,
+        "a saved reference must not change"
+    );
+    assert_eq!(
+        loaded_reference.resolve(&loaded),
+        loaded.find_by_uuid(scene.uuid(target).unwrap()),
+        "a loaded reference must find the loaded object"
+    );
+
+    scene.destroy_object(target).unwrap();
+    assert_eq!(
+        reference.resolve(&scene),
+        None,
+        "a reference to a destroyed object must find nothing"
+    );
 }

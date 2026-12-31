@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_BUILTINTEXTURES_HPP
+#define COREVERSE_RENDERER_RENDERER_BUILTINTEXTURES_HPP
 
 #include <optional>
 #include <string_view>
@@ -22,3 +23,5 @@ inline constexpr std::uint32_t kCheckerTileSize = 8;
 inline constexpr std::uint32_t kCheckerTextureSize = 64;
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_BUILTINTEXTURES_HPP

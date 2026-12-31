@@ -24,8 +24,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,15 +40,15 @@
 #include "renderer/ShaderLoader.hpp"
 #include "renderer/UniformRing.hpp"
 
-#if defined(_WIN32)
+#ifdef _WIN32
     #include <windows.h>
-#elif defined(__linux__)
+#elifdef __linux__
     #include <X11/Xlib.h>
 #endif
 
 namespace {
 
-#if defined(_WIN32)
+#ifdef _WIN32
 
 struct DummyWindow {
     HWND hwnd = nullptr;
@@ -96,7 +98,7 @@ struct DummyWindow {
     /// newHeight (which is what the surface's extent reports).
     void Resize(std::uint32_t newWidth, std::uint32_t newHeight) const
     {
-        RECT rect{0, 0, static_cast<LONG>(newWidth), static_cast<LONG>(newHeight)};
+        RECT rect{.left = 0, .top = 0, .right = static_cast<LONG>(newWidth), .bottom = static_cast<LONG>(newHeight)};
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowPos(
             hwnd,
@@ -110,10 +112,13 @@ struct DummyWindow {
     }
 
     /// Keeps the window responsive while the loop runs.
+    // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -128,7 +133,7 @@ struct DummyWindow {
     }
 };
 
-#elif defined(__linux__)
+#elifdef __linux__
 
 struct DummyWindow {
     Display* display = nullptr;
@@ -177,6 +182,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -199,13 +206,15 @@ constexpr std::uint32_t kInitialHeight = 240;
 /// True when the environment variable is set to something other than "" or "0".
 bool EnvFlagSet(const char* name)
 {
-    #if defined(_WIN32)
+    #ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;
     if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -253,7 +262,7 @@ struct Rgb {
     float b;
 };
 
-constexpr renderer::ClearColor kClear{0.05F, 0.05F, 0.08F, 1.0F};
+constexpr renderer::ClearColor kClear{.r = 0.05F, .g = 0.05F, .b = 0.08F, .a = 1.0F};
 // The texture: row 0 (top) red, green; row 1 blue, yellow - one texel per quadrant of a face.
 constexpr std::uint8_t kTexels[16] = {
     255,
@@ -274,12 +283,15 @@ constexpr std::uint8_t kTexels[16] = {
     255, // blue, yellow
 };
 constexpr Rgb kQuadrantColor[4] = {
-    {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}
+    {.r = 1, .g = 0, .b = 0},
+    {.r = 0, .g = 1, .b = 0},
+    {.r = 0, .g = 0, .b = 1},
+    {.r = 1, .g = 1, .b = 0},
 }; // top-left, top-right, bottom-left, bottom-right
 
 float EncodeSrgb(float linear)
 {
-    return linear <= 0.0031308F ? 12.92F * linear : 1.055F * std::pow(linear, 1.0F / 2.4F) - 0.055F;
+    return linear <= 0.0031308F ? 12.92F * linear : (1.055F * std::pow(linear, 1.0F / 2.4F)) - 0.055F;
 }
 
 struct Scene {
@@ -389,8 +401,8 @@ struct Scene {
         // Pipeline with two descriptor sets: element N of parameterLayouts is set N.
         const renderer::ParameterLayout* layouts[] = {&frameLayout, &materialLayout};
         renderer::GraphicsPipelineDesc pipelineDesc{};
-        pipelineDesc.vertex = {&shader->module, renderer::kTexturedMeshVertexEntry};
-        pipelineDesc.fragment = {&shader->module, renderer::kTexturedMeshFragmentEntry};
+        pipelineDesc.vertex = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshVertexEntry};
+        pipelineDesc.fragment = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshFragmentEntry};
         pipelineDesc.vertexStride = sizeof(renderer::TexturedVertex);
         pipelineDesc.vertexAttributes = renderer::kTexturedVertexAttributes;
         pipelineDesc.pushConstantSize = renderer::kTexturedMeshPushConstantSize;
@@ -412,7 +424,7 @@ struct Scene {
         materialLayout = renderer::ParameterLayout{};
 
         renderer::UniformRingDesc ringDesc;
-        ringDesc.sizePerFrame = 16 * 1024;
+        ringDesc.sizePerFrame = std::size_t{16} * 1024;
         ringDesc.frameCount = sync.GetFramesInFlight();
         auto ringResult = renderer::UniformRing::Create(*device, ringDesc);
         if (!ringResult) {
@@ -553,7 +565,9 @@ struct Scene {
         const renderer::Extent2D extent = swapchain.GetExtent();
         const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
         const m::Mat4 model = m::Mat4::fromRotationY(spec.modelYaw);
-        const m::Mat4 view = m::Mat4::lookAtRh({0.0F, 0.0F, 5.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F});
+        const m::Mat4 view = m::Mat4::lookAtRh(
+            {.x = 0.0F, .y = 0.0F, .z = 5.0F}, {.x = 0.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 1.0F, .z = 0.0F}
+        );
         const m::Mat4 proj = m::Mat4::perspectiveRh(1.0471976F, aspect, 0.1F, 100.0F);
         const m::Mat4 viewProjection = proj * view;
 
@@ -642,7 +656,7 @@ struct Scene {
     }
 
     /// Misuse of the new recording calls is refused with a message (nothing reaches the driver).
-    bool CheckBindMisuse(renderer::CommandBuffer& cb)
+    bool CheckBindMisuse(renderer::CommandBuffer& cb) const
     {
         // A block nobody wrote to.
         auto persistentUnwritten = device->CreateParameterBlock(frameLayout);
@@ -726,7 +740,7 @@ struct Pixels {
 
     void At(std::uint32_t x, std::uint32_t y, int out[3]) const
     {
-        const std::size_t i = (static_cast<std::size_t>(y) * width + x) * 4;
+        const std::size_t i = ((static_cast<std::size_t>(y) * width) + x) * 4;
         out[0] = bytes[i + (IsBgra() ? 2 : 0)];
         out[1] = bytes[i + 1];
         out[2] = bytes[i + (IsBgra() ? 0 : 2)];
@@ -763,7 +777,7 @@ bool VerifyPixels(const Pixels& pixels, const FrameSpec& spec, const char* label
     const std::uint32_t cx = pixels.width / 2;
     const std::uint32_t cy = pixels.height / 2;
     // The face spans about +-16% of the width around the center; its quadrants are half that far out.
-    const std::uint32_t d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
+    const auto d = static_cast<std::uint32_t>(std::lround(0.08 * static_cast<double>(pixels.width)));
     const std::uint32_t xs[4] = {cx - d, cx + d, cx - d, cx + d};
     const std::uint32_t ys[4] = {cy - d, cy - d, cy + d, cy + d};
     static const char* const kNames[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
@@ -771,7 +785,9 @@ bool VerifyPixels(const Pixels& pixels, const FrameSpec& spec, const char* label
         int actual[3];
         pixels.At(xs[q], ys[q], actual);
         const Rgb expected{
-            kQuadrantColor[q].r * spec.tint[0], kQuadrantColor[q].g * spec.tint[1], kQuadrantColor[q].b * spec.tint[2]
+            .r = kQuadrantColor[q].r * spec.tint[0],
+            .g = kQuadrantColor[q].g * spec.tint[1],
+            .b = kQuadrantColor[q].b * spec.tint[2],
         };
         const std::string what = std::string(label) + ": " + kNames[q] + " quadrant";
         if (!NearlyEqual(actual, expected, pixels, what.c_str())) {
@@ -786,7 +802,10 @@ bool VerifyPixels(const Pixels& pixels, const FrameSpec& spec, const char* label
             int actual[3];
             pixels.At(x, y, actual);
             if (!NearlyEqual(
-                    actual, Rgb{kClear.r, kClear.g, kClear.b}, pixels, (std::string(label) + ": background").c_str()
+                    actual,
+                    Rgb{.r = kClear.r, .g = kClear.g, .b = kClear.b},
+                    pixels,
+                    (std::string(label) + ": background").c_str()
                 )) {
                 return false;
             }
@@ -816,7 +835,10 @@ bool ReadPixels(Scene& scene, Pixels& out)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
 #if !defined(_WIN32) && !defined(__linux__)
     std::fprintf(stderr, "descriptor_cube_test: no dummy window implementation for this platform\n");
@@ -840,7 +862,7 @@ int main()
     }
     std::printf(
         "device: %s, validation %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off"
     );
 
@@ -853,8 +875,8 @@ int main()
         const renderer::ParameterLayout* withInvalid[] = {&invalidLayout};
         renderer::GraphicsPipelineDesc desc{};
         if (shader) {
-            desc.vertex = {&shader->module, renderer::kTexturedMeshVertexEntry};
-            desc.fragment = {&shader->module, renderer::kTexturedMeshFragmentEntry};
+            desc.vertex = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshVertexEntry};
+            desc.fragment = {.module = &shader->module, .entryPoint = renderer::kTexturedMeshFragmentEntry};
             desc.vertexStride = sizeof(renderer::TexturedVertex);
             desc.vertexAttributes = renderer::kTexturedVertexAttributes;
             desc.pushConstantSize = renderer::kTexturedMeshPushConstantSize;
@@ -883,15 +905,18 @@ int main()
     // Frames 1..8: alternating tints, so every in-flight slot, pool and ring region is reused.
     bool pixelChecksSkipped = false;
     const FrameSpec specs[] = {
-        {{1.0F, 1.0F, 1.0F, 1.0F}, 0.0F},
-        {{0.5F, 0.5F, 0.5F, 1.0F}, 0.0F},
-        {{1.0F, 1.0F, 1.0F, 1.0F}, 3.14159265F}, // the back face: same picture, other vertices
-        {{0.25F, 1.0F, 0.5F, 1.0F}, 0.0F},
-        {{1.0F, 1.0F, 1.0F, 1.0F}, 0.0F},
-        {{0.5F, 0.5F, 0.5F, 1.0F}, 0.0F},
-        {{1.0F, 0.5F, 1.0F, 1.0F}, 0.0F},
-        {{1.0F, 1.0F, 1.0F, 1.0F}, 3.14159265F},
-        {{0.5F, 0.5F, 0.5F, 1.0F}, 0.0F},
+        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 0.0F},
+        {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
+        {
+            .tint = {1.0F, 1.0F, 1.0F, 1.0F},
+            .modelYaw = std::numbers::pi_v<float>,
+        }, // the back face: same picture, other vertices
+        {.tint = {0.25F, 1.0F, 0.5F, 1.0F}, .modelYaw = 0.0F},
+        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = 0.0F},
+        {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
+        {.tint = {1.0F, 0.5F, 1.0F, 1.0F}, .modelYaw = 0.0F},
+        {.tint = {1.0F, 1.0F, 1.0F, 1.0F}, .modelYaw = std::numbers::pi_v<float>},
+        {.tint = {0.5F, 0.5F, 0.5F, 1.0F}, .modelYaw = 0.0F},
     };
     int index = 0;
     for (const FrameSpec& spec : specs) {
@@ -932,4 +957,11 @@ int main()
     std::printf("descriptor cube OK\n");
     return 0;
 #endif
+}
+
+} // namespace
+
+TEST(DescriptorCube, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

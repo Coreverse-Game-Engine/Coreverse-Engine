@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <memory>
 #include <random>
 #include <string>
@@ -44,26 +45,28 @@ public:
         std::random_device rd;
         std::mt19937_64 gen(rd());
         std::uniform_int_distribution<std::uint64_t> dist;
-        path_ = fs::temp_directory_path() / ("coreverse_renderer_vfs_shader_test_" + std::to_string(dist(gen)));
-        fs::create_directories(path_);
+        m_path = fs::temp_directory_path() / ("coreverse_renderer_vfs_shader_test_" + std::to_string(dist(gen)));
+        fs::create_directories(m_path);
     }
 
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDirGuard()
     {
         std::error_code ec;
-        fs::remove_all(path_, ec);
+        fs::remove_all(m_path, ec);
     }
 
     TempDirGuard(const TempDirGuard&) = delete;
     TempDirGuard& operator=(const TempDirGuard&) = delete;
 
-    const fs::path& path() const
+    [[nodiscard]] const fs::path& path() const
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    fs::path path_;
+    fs::path m_path;
 };
 
 bool Fail(const std::string& what)
@@ -103,7 +106,7 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
             );
         }
         if (shader->origin != renderer::ShaderOrigin::Builtin || shader->fallbackReason.empty() ||
-            shader->fallbackReason.find("shaders/colored_mesh.spv") == std::string::npos) {
+            !shader->fallbackReason.contains("shaders/colored_mesh.spv")) {
             return Fail(
                 "uninitialized VFS: expected the built-in shader with a reason naming the file, got '" +
                 shader->fallbackReason + "'"
@@ -152,6 +155,7 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
     if (!WriteFile(shaders / "only_a_file.spv", good) || !WriteFile(shaders / "lit" / "pbr.spv", good)) {
         return Fail("could not write the extra test shader files");
     }
+    // cppcheck-suppress useStlAlgorithm
     for (const char* name : {"only_a_file", "lit/pbr"}) {
         auto shader = loader.Load(name);
         if (!shader || shader->origin != renderer::ShaderOrigin::Loaded) {
@@ -166,15 +170,16 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
     std::vector<std::byte> wrongMagic = good;
     wrongMagic[0] = std::byte{0x55};
     std::vector<std::byte> truncated(good.begin(), good.begin() + 22); // not a multiple of 4
-    for (const auto& [what, bytes, expectedInReason] :
-         {std::tuple<const char*, const std::vector<std::byte>&, const char*>{"wrong magic", wrongMagic, "magic"},
-          {"truncated", truncated, "multiple of 4"}}) {
+    for (const auto& [what, bytes, expectedInReason] : {
+             std::tuple<const char*, const std::vector<std::byte>&, const char*>{"wrong magic", wrongMagic, "magic"},
+             {"truncated", truncated, "multiple of 4"},
+         }) {
         if (!WriteFile(shaders / "colored_mesh.spv", bytes)) {
             return Fail("could not overwrite the test shader file");
         }
         auto shader = loader.Load(renderer::kColoredMeshShaderName);
         if (!shader || shader->origin != renderer::ShaderOrigin::Builtin ||
-            shader->fallbackReason.find(expectedInReason) == std::string::npos) {
+            !shader->fallbackReason.contains(expectedInReason)) {
             return Fail(
                 std::string(what) + ": expected a fallback to the built-in shader with '" + expectedInReason +
                 "' in the reason"
@@ -196,7 +201,10 @@ bool Run(renderer::RenderDevice& device, const fs::path& projectRoot)
 
 } // namespace
 
-int main()
+namespace {
+
+// The whole scenario; 0 on success. It prints what failed.
+int RunScenario()
 {
     auto deviceResult = renderer::CreateRenderDevice(renderer::GraphicsAPI::Vulkan);
     if (!deviceResult) {
@@ -213,4 +221,11 @@ int main()
     }
     std::printf("renderer vfs shader loading OK\n");
     return 0;
+}
+
+} // namespace
+
+TEST(RendererVfsShader, Scenario)
+{
+    EXPECT_EQ(RunScenario(), 0) << "see the output above";
 }

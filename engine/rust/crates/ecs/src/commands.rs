@@ -237,6 +237,18 @@ impl Commands {
         }
     }
 
+    /// Records despawning all of `entities` and what is below them with one
+    /// [`World::despawn_many`](crate::World::despawn_many), which is linear where one `despawn` command per entity
+    /// is quadratic in the number of siblings. If one of them is not alive when the command runs, the command fails
+    /// and nothing is despawned.
+    pub fn despawn_many(&mut self, entities: impl IntoIterator<Item = Entity>) {
+        let entities: Vec<Entity> = entities.into_iter().collect();
+        self.push(move |world, _| {
+            world.despawn_many(&entities)?;
+            Ok(())
+        });
+    }
+
     /// Records putting `value` in the world as the resource of its type (a resource of the type that is there
     /// is replaced).
     pub fn insert_resource<T: Resource>(&mut self, value: T) {

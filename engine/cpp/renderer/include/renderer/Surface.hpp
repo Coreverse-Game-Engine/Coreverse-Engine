@@ -1,4 +1,5 @@
-#pragma once
+#ifndef COREVERSE_RENDERER_RENDERER_SURFACE_HPP
+#define COREVERSE_RENDERER_RENDERER_SURFACE_HPP
 
 #include <cstddef>
 
@@ -17,10 +18,10 @@ class RenderDevice;
 /// its platform has — there is nothing else to abstract here without
 /// adding a layer that would just be unwrapped again one line later.
 struct NativeWindowHandle {
-#if defined(_WIN32)
+#ifdef _WIN32
     void* hinstance = nullptr; ///< HINSTANCE
     void* hwnd = nullptr;      ///< HWND
-#elif defined(__ANDROID__)
+#elifdef __ANDROID__
     // Checked before __linux__: Android defines both.
     void* nativeWindow = nullptr; ///< ANativeWindow*
 #elif defined(__APPLE__)
@@ -81,3 +82,5 @@ private:
 };
 
 } // namespace renderer
+
+#endif // COREVERSE_RENDERER_RENDERER_SURFACE_HPP
