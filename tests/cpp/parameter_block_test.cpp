@@ -40,7 +40,7 @@ namespace {
 using cv_test::Check;
 
 /// printf-style text for a failure message.
-template <typename... Args> std::string cv_test_format(const char* format, Args... args)
+template <typename... Args> std::string CvTestFormat(const char* format, Args... args)
 {
     const int size = std::snprintf(nullptr, 0, format, args...);
     std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
@@ -52,7 +52,7 @@ template <typename... Args> std::string cv_test_format(const char* format, Args.
 template <typename T> bool CheckOk(const std::expected<T, renderer::RenderError>& result, const char* what)
 {
     if (!result) {
-        ADD_FAILURE() << cv_test_format("FAIL: %s: %s\n", what, result.error().detail.c_str());
+        ADD_FAILURE() << CvTestFormat("FAIL: %s: %s\n", what, result.error().detail.c_str());
         return false;
     }
     return true;
@@ -63,11 +63,11 @@ template <typename T>
 bool Refused(const std::expected<T, renderer::RenderError>& result, const char* needle, const char* what)
 {
     if (result) {
-        ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
+        ADD_FAILURE() << CvTestFormat("FAIL: %s was accepted\n", what);
         return false;
     }
     if (result.error().detail.find(needle) == std::string::npos) {
-        ADD_FAILURE() << cv_test_format(
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %s: message '%s' does not mention '%s'\n", what, result.error().detail.c_str(), needle
         );
         return false;
@@ -85,6 +85,8 @@ bool EnvFlagSet(const char* name)
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
 #else
@@ -103,7 +105,7 @@ renderer::Buffer MakeBuffer(
     desc.memoryUsage = memory;
     auto buffer = device.CreateBuffer(desc);
     if (!buffer) {
-        ADD_FAILURE() << cv_test_format("FAIL: CreateBuffer: %s\n", buffer.error().detail.c_str());
+        ADD_FAILURE() << CvTestFormat("FAIL: CreateBuffer: %s\n", buffer.error().detail.c_str());
         return {};
     }
     return std::move(*buffer);
@@ -117,7 +119,7 @@ renderer::Image MakeImage(renderer::RenderDevice& device, renderer::ImageUsage u
     desc.usage = usage;
     auto image = device.CreateImage(desc);
     if (!image) {
-        ADD_FAILURE() << cv_test_format("FAIL: CreateImage: %s\n", image.error().detail.c_str());
+        ADD_FAILURE() << CvTestFormat("FAIL: CreateImage: %s\n", image.error().detail.c_str());
         return {};
     }
     return std::move(*image);

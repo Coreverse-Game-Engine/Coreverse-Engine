@@ -7,6 +7,8 @@ namespace renderer {
 namespace {
 
 // Validation callbacks can arrive from any driver/layer thread.
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<std::uint64_t> g_validationErrors{0};
 
 } // namespace

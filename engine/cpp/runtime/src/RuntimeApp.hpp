@@ -45,6 +45,8 @@ public:
 
     RuntimeApp(const RuntimeApp&) = delete;
     RuntimeApp& operator=(const RuntimeApp&) = delete;
+    RuntimeApp(RuntimeApp&&) = delete;
+    RuntimeApp& operator=(RuntimeApp&&) = delete;
 
     void Resumed(cv_ffi::window::Context& ctx) override;
     void Suspended(cv_ffi::window::Context& ctx) override;

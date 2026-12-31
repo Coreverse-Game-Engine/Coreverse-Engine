@@ -162,8 +162,7 @@ void ProjectShell::rebuildRecentMenu()
         none->setEnabled(false);
         return;
     }
-    for (int row = 0; row < entries.size(); ++row) {
-        const RecentEntry& entry = entries.at(row);
+    for (const RecentEntry& entry : entries) {
         QAction* action = m_recentMenu->addAction(entry.name);
         action->setToolTip(QDir::toNativeSeparators(entry.path));
         action->setStatusTip(QDir::toNativeSeparators(entry.path));

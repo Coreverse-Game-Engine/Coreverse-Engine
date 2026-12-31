@@ -45,14 +45,16 @@ public:
         std::random_device rd;
         std::mt19937_64 gen(rd());
         std::uniform_int_distribution<std::uint64_t> dist;
-        path_ = fs::temp_directory_path() / ("coreverse_renderer_vfs_shader_test_" + std::to_string(dist(gen)));
-        fs::create_directories(path_);
+        m_path = fs::temp_directory_path() / ("coreverse_renderer_vfs_shader_test_" + std::to_string(dist(gen)));
+        fs::create_directories(m_path);
     }
 
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDirGuard()
     {
         std::error_code ec;
-        fs::remove_all(path_, ec);
+        fs::remove_all(m_path, ec);
     }
 
     TempDirGuard(const TempDirGuard&) = delete;
@@ -60,11 +62,11 @@ public:
 
     [[nodiscard]] const fs::path& path() const
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    fs::path path_;
+    fs::path m_path;
 };
 
 bool Fail(const std::string& what)

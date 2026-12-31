@@ -50,6 +50,8 @@ int RunScenario()
         // itself invalid so its (no-op) destructor doesn't try to
         // release anything a second time.
         renderer::Buffer moved = std::move(buffer);
+        // checking the moved-from state is the test
+        // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
         if (buffer.IsValid()) {
             std::fprintf(stderr, "Moved-from Buffer still reports valid\n");
             device->Shutdown();

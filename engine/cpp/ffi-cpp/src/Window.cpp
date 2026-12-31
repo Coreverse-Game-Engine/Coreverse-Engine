@@ -246,7 +246,8 @@ RunState& State(void* userData) noexcept
 
 /// Runs `callback` for the application; an exception stops the loop (an
 /// exception must not unwind through the Rust frames below us).
-template <typename Callback> void Guarded(void* userData, ::PlatformContext* rawContext, Callback&& callback) noexcept
+template <typename Callback>
+void Guarded(void* userData, ::PlatformContext* rawContext, const Callback& callback) noexcept
 {
     RunState& state = State(userData);
     if (state.failed) {
@@ -402,9 +403,12 @@ std::expected<WindowInfo, std::string> Context::GetWindowInfo(WindowId window) c
     info.occluded = raw.occluded;
     info.visible = raw.visible;
     info.fullscreen = raw.fullscreen == FFI_FULLSCREEN_BORDERLESS ? Fullscreen::Borderless : Fullscreen::None;
-    info.cursorGrab = raw.cursor_grab == FFI_CURSOR_GRAB_LOCKED     ? CursorGrab::Locked
-                      : raw.cursor_grab == FFI_CURSOR_GRAB_CONFINED ? CursorGrab::Confined
-                                                                    : CursorGrab::None;
+    info.cursorGrab = CursorGrab::None;
+    if (raw.cursor_grab == FFI_CURSOR_GRAB_LOCKED) {
+        info.cursorGrab = CursorGrab::Locked;
+    } else if (raw.cursor_grab == FFI_CURSOR_GRAB_CONFINED) {
+        info.cursorGrab = CursorGrab::Confined;
+    }
     info.imeAllowed = raw.ime_allowed;
     return info;
 }

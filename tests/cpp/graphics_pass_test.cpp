@@ -100,10 +100,12 @@ struct DummyWindow {
 
     /// Keeps the window responsive while the loop runs.
     // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -167,6 +169,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -196,6 +200,8 @@ bool EnvFlagSet(const char* name)
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -597,7 +603,7 @@ int RunScenario()
     }
     std::printf(
         "device: %s, validation %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off"
     );
 

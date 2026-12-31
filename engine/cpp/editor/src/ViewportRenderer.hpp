@@ -73,6 +73,8 @@ public:
 
     ViewportRenderer(const ViewportRenderer&) = delete;
     ViewportRenderer& operator=(const ViewportRenderer&) = delete;
+    ViewportRenderer(ViewportRenderer&&) = delete;
+    ViewportRenderer& operator=(ViewportRenderer&&) = delete;
 
     /// Creates the device, the surface, the swapchain and the frame
     /// synchronization, in that order, and starts the render loop. On

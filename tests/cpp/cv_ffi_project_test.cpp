@@ -39,7 +39,7 @@ using project::Platform;
 using cv_test::Check;
 
 /// printf-style text for a failure message.
-template <typename... Args> std::string cv_test_format(const char* format, Args... args)
+template <typename... Args> std::string CvTestFormat(const char* format, Args... args)
 {
     const int size = std::snprintf(nullptr, 0, format, args...);
     std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
@@ -60,12 +60,12 @@ void CheckError(
 {
     SCOPED_TRACE(testing::Message() << where.file_name() << ':' << where.line());
     if (result.has_value()) {
-        ADD_FAILURE() << cv_test_format("FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
+        ADD_FAILURE() << CvTestFormat("FAIL: %.*s (it succeeded)\n", static_cast<int>(what.size()), what.data());
         return;
     }
     const project::Error& error = result.error();
     if (error.kind != kind) {
-        ADD_FAILURE() << cv_test_format(
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %.*s (kind %u, wanted %u: %s)\n",
             static_cast<int>(what.size()),
             what.data(),
@@ -75,7 +75,7 @@ void CheckError(
         );
     }
     if (!codePrefix.empty() && !error.code.starts_with(codePrefix)) {
-        ADD_FAILURE() << cv_test_format(
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %.*s (code '%s', wanted prefix '%.*s')\n",
             static_cast<int>(what.size()),
             what.data(),
@@ -113,6 +113,8 @@ public:
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDir()
     {
         std::error_code ignored;
@@ -601,6 +603,8 @@ void TestEventHandler(const TempDir& temp)
     Check(calls == 0, "a removed handler is not called");
 
     // An exception leaving a handler must not take the process down or fail the call.
+    // tests a non-std exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     project::SetEventHandler([](const project::Event&) { throw 42; });
     if (info) {
         Check(project::Open(info->rootDir).has_value(), "Open still succeeds when the handler throws");

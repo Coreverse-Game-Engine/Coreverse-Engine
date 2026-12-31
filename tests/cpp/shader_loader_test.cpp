@@ -99,6 +99,8 @@ bool TestModules(renderer::RenderDevice& device)
     }
     renderer::ShaderModule assigned;
     assigned = std::move(moved);
+    // checking the moved-from state is the test
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     if (moved.IsValid() || !assigned.IsValid()) {
         return Fail("move assignment broke ownership");
     }

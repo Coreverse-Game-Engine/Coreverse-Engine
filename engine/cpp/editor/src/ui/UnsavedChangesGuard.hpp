@@ -37,7 +37,7 @@ public:
     explicit UnsavedChangesGuard(QObject* parent = nullptr);
 
     /// Registers a source; returns the id to give to removeSource().
-    int addSource(Source source);
+    int addSource(const Source& source);
     void removeSource(int id);
 
     /// The names of the sources that have unsaved changes, in the order they were registered.

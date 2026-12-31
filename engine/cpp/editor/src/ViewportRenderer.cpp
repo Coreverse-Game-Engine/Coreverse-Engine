@@ -91,9 +91,8 @@ renderer::ClearColor ClearColorAt(qint64 elapsedMs)
 } // namespace
 
 ViewportRenderer::ViewportRenderer(ViewportWidget& viewport, cv_ffi::Logger* logger, QObject* parent)
-    : QObject(parent), m_viewport(viewport), m_logger(logger)
+    : QObject(parent), m_viewport(viewport), m_logger(logger), m_viewportVisible(m_viewport.isVisible())
 {
-    m_viewportVisible = m_viewport.isVisible();
 
     // Interval 0 = "next time the event loop is idle": every resize event
     // already queued gets processed first, so a drag costs one rebuild. While

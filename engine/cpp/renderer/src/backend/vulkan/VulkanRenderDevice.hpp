@@ -55,6 +55,10 @@ class VulkanRenderDevice final : public RenderDevice
 public:
     VulkanRenderDevice() = default;
     ~VulkanRenderDevice() override;
+    VulkanRenderDevice(const VulkanRenderDevice&) = delete;
+    VulkanRenderDevice& operator=(const VulkanRenderDevice&) = delete;
+    VulkanRenderDevice(VulkanRenderDevice&&) = delete;
+    VulkanRenderDevice& operator=(VulkanRenderDevice&&) = delete;
 
     /// Performs the actual instance/device/allocator/pool bring-up.
     /// Split from the constructor so failure is reported through

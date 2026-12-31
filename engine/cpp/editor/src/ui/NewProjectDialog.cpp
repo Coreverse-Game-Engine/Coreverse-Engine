@@ -44,6 +44,8 @@ constexpr std::array<PlatformEntry, 5> kPlatforms{
 };
 
 /// Characters that cannot be in a folder name on some platform the editor runs on.
+// QStringLiteral does not allocate
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const QString kIllegalNameCharacters = QStringLiteral("<>:\"/\\|?*");
 
 QString DefaultLocation()
@@ -57,12 +59,14 @@ QString DefaultLocation()
 
 } // namespace
 
-NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : QDialog(parent), m_service(service)
+NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent)
+    : QDialog(parent), m_service(service), m_name(new QLineEdit(this)), m_description(new QLineEdit(this)),
+      m_author(new QLineEdit(this)), m_engineVersion(new QLineEdit(this)), m_preview(new QLabel(this)),
+      m_error(new QLabel(this)), m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
 {
     setWindowTitle(tr("New Project"));
     setModal(true);
 
-    m_name = new QLineEdit(this);
     m_name->setPlaceholderText(tr("My Game"));
     m_name->setMaxLength(64);
 
@@ -74,10 +78,6 @@ NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : Q
     locationRow->addWidget(m_location, 1);
     locationRow->addWidget(browse);
 
-    m_description = new QLineEdit(this);
-    m_author = new QLineEdit(this);
-
-    m_engineVersion = new QLineEdit(this);
     m_engineVersion->setPlaceholderText(tr("the version of this engine"));
     m_engineVersion->setValidator(
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{1,4}(\\.[0-9]{0,4}){0,2}")), this)
@@ -99,14 +99,14 @@ NewProjectDialog::NewProjectDialog(ProjectService& service, QWidget* parent) : Q
         m_platformBoxes.push_back(check);
     }
 
-    m_preview = new QLabel(this);
+    // the Qt parent owns the object
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
     m_preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_preview->setWordWrap(true);
-    m_error = new QLabel(this);
+
     m_error->setWordWrap(true);
     m_error->setStyleSheet(QStringLiteral("color: #c0392b;"));
 
-    m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     m_buttons->button(QDialogButtonBox::Ok)->setText(tr("Create"));
 
     auto* layout = new QVBoxLayout(this);

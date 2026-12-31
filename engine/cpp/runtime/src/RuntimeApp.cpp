@@ -76,7 +76,8 @@ std::string Describe(const window::Event& event)
             [](const window::KeyInput& e) {
                 std::string text = "Key ";
                 text += window::KeyName(e.physical);
-                text += e.state == window::ButtonState::Pressed ? (e.repeat ? " repeat" : " pressed") : " released";
+                const char* pressed = e.repeat ? " repeat" : " pressed";
+                text += e.state == window::ButtonState::Pressed ? pressed : " released";
                 if (e.logical.kind == window::LogicalKey::Kind::Named) {
                     text += " logical=";
                     text += window::NamedKeyName(e.logical.named);
@@ -151,6 +152,8 @@ void RuntimeApp::Suspended(window::Context& /*ctx*/)
     }
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void RuntimeApp::OnEvent(window::Context& ctx, window::WindowId window, const window::Event& event)
 {
     if (m_options.trace) {

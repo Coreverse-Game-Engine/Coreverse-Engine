@@ -33,7 +33,7 @@ namespace {
 using cv_test::Check;
 
 /// printf-style text for a failure message.
-template <typename... Args> std::string cv_test_format(const char* format, Args... args)
+template <typename... Args> std::string CvTestFormat(const char* format, Args... args)
 {
     const int size = std::snprintf(nullptr, 0, format, args...);
     std::string text(size > 0 ? static_cast<std::size_t>(size) + 1 : 1, '\0');
@@ -52,11 +52,11 @@ bool Rejects(std::string_view json, std::string_view needle, const char* what)
 {
     const auto parsed = renderer::ParseShaderReflection(json);
     if (parsed) {
-        ADD_FAILURE() << cv_test_format("FAIL: %s was accepted\n", what);
+        ADD_FAILURE() << CvTestFormat("FAIL: %s was accepted\n", what);
         return false;
     }
     if (!parsed.error().detail.contains(needle)) {
-        ADD_FAILURE() << cv_test_format(
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: %s: message '%s' does not mention '%s'\n",
             what,
             parsed.error().detail.c_str(),
@@ -72,7 +72,7 @@ void TestTexturedMeshReflection()
     const auto parsed =
         renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshShaderName));
     if (!parsed) {
-        ADD_FAILURE() << cv_test_format(
+        ADD_FAILURE() << CvTestFormat(
             "FAIL: built-in textured_mesh reflection does not parse: %s\n", parsed.error().detail.c_str()
         );
         return;
@@ -175,7 +175,7 @@ void TestBindlessVariantReflection()
     const auto bindless =
         renderer::ParseShaderReflection(renderer::FindBuiltinReflection(renderer::kTexturedMeshBindlessShaderName));
     if (!bound || !bindless) {
-        ADD_FAILURE() << cv_test_format("FAIL: a built-in textured mesh reflection does not parse\n");
+        ADD_FAILURE() << CvTestFormat("FAIL: a built-in textured mesh reflection does not parse\n");
         return;
     }
     Check(bindless->blocks.size() == 3, "the bindless variant has three parameter blocks");
@@ -276,7 +276,7 @@ void TestMixedBlock()
 {
     const auto parsed = renderer::ParseShaderReflection(kMixedReflection);
     if (!parsed) {
-        ADD_FAILURE() << cv_test_format("FAIL: mixed reflection does not parse: %s\n", parsed.error().detail.c_str());
+        ADD_FAILURE() << CvTestFormat("FAIL: mixed reflection does not parse: %s\n", parsed.error().detail.c_str());
         return;
     }
     Check(parsed->blocks.size() == 1 && parsed->blocks[0].name == "mixed", "one block called 'mixed'");

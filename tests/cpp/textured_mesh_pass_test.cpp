@@ -29,6 +29,8 @@ namespace {
 using namespace cv_test;
 
 /// The reader behind the pass's files: a map from path to bytes.
+// only allocation failure can throw here; terminating is acceptable
+// NOLINTNEXTLINE(bugprone-exception-escape)
 struct MemoryFiles {
     std::map<std::string, std::vector<std::byte>> files;
 
@@ -76,7 +78,7 @@ bool RunAll(const DummyWindow& window)
     const renderer::BindlessCapabilities caps = scene.device->GetBindlessCapabilities();
     std::printf(
         "device: %s, validation %s, bindless %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off",
         caps.supported ? "supported" : "not supported"
     );
@@ -184,6 +186,8 @@ bool RunAll(const DummyWindow& window)
     }
 
     // ---- 4. shader files that do not fit: back to the built-in pair, with a reason ----
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     struct BadShader {
         const char* what{};
         const char* inReason{};

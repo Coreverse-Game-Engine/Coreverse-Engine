@@ -71,7 +71,7 @@ inline renderer::TextureData MakeQuadrantTexture(const std::uint8_t (&colors)[4]
     texture.height = 64;
     texture.format = renderer::ImageFormat::Rgba8Unorm;
     texture.mipLevels = 1;
-    texture.pixels.resize(64U * 64U * 4U);
+    texture.pixels.resize(std::size_t{64} * 64 * 4);
     for (std::uint32_t y = 0; y < 64; ++y) {
         for (std::uint32_t x = 0; x < 64; ++x) {
             const auto* c = colors[((y / 32U) * 2U) + (x / 32U)];

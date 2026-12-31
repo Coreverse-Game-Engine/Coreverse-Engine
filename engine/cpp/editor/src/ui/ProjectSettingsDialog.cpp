@@ -44,11 +44,14 @@ constexpr std::array<PlatformEntry, 5> kPlatforms{
 
 constexpr std::array<const char*, 3> kOptimizations{"Debug", "Release", "Dist"};
 
+// QStringLiteral does not allocate
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const QString kErrorStyle = QStringLiteral("border: 1px solid #c0392b;");
 
 QString PlatformLabel(int number)
 {
     // Not "auto*": a std::array iterator is a pointer in libstdc++, but a class type in MSVC's STL.
+    //
     // NOLINTNEXTLINE(readability-qualified-auto)
     if (const auto it = std::ranges::find_if(
             kPlatforms, [&](const auto& entry) { return static_cast<int>(entry.platform) == number; }

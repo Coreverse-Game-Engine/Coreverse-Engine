@@ -171,6 +171,9 @@ public:
 
     TrackingResource(const TrackingResource&) = delete;
     TrackingResource& operator=(const TrackingResource&) = delete;
+    ~TrackingResource() override = default;
+    TrackingResource(TrackingResource&&) = delete;
+    TrackingResource& operator=(TrackingResource&&) = delete;
 
     [[nodiscard]] Tag GetTag() const noexcept
     {

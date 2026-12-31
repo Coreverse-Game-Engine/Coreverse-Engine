@@ -95,10 +95,12 @@ struct DummyWindow {
 
     /// Keeps the window responsive while the loop runs.
     // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -162,6 +164,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -190,6 +194,8 @@ inline bool EnvFlagSet(const char* name)
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -233,10 +239,10 @@ struct TextureSpec {
         texture.height = 64;
         texture.format = renderer::ImageFormat::Rgba8Unorm;
         texture.mipLevels = 1;
-        texture.pixels.resize(64U * 64U * 4U);
+        texture.pixels.resize(std::size_t{64} * 64 * 4);
         for (std::uint32_t y = 0; y < 64; ++y) {
             for (std::uint32_t x = 0; x < 64; ++x) {
-                const auto& c = quadrants[static_cast<std::size_t>(((y / 32U) * 2U) + (x / 32U))];
+                const auto& c = quadrants[(static_cast<std::size_t>(y / 32U) * 2U) + (x / 32U)];
                 const std::size_t i = ((static_cast<std::size_t>(y) * 64U) + x) * 4U;
                 texture.pixels[i + 0] = static_cast<std::byte>(c[0]);
                 texture.pixels[i + 1] = static_cast<std::byte>(c[1]);

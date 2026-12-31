@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdlib>
 #include <fstream>
@@ -43,6 +44,8 @@ static_assert(std::is_standard_layout_v<Mat4> && std::is_trivially_copyable_v<Ma
 static_assert(sizeof(Vec2) == 8 && sizeof(Vec3) == 12 && sizeof(Vec4) == 16);
 static_assert(sizeof(Quat) == 16 && sizeof(Mat4) == 64);
 
+// test data; failing to start is fine
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 std::map<std::string, std::vector<std::string>> g_golden;
 
 void fail(const std::string& message)
@@ -69,7 +72,7 @@ bool loadGolden()
         std::string word;
         if (first == "layout") {
             words >> key; // "layout Vec3" -> key "layout Vec3"
-            key = "layout " + key;
+            key.insert(0, "layout ");
         }
         while (words >> word) {
             rest.push_back(word);
@@ -127,7 +130,7 @@ template <typename M> std::array<float, 16> arrayOf(const M& m)
 {
     std::array<float, 16> out{};
     for (std::size_t i = 0; i < 16; ++i) {
-        out[i] = m.data()[i];
+        out[i] = std::bit_cast<std::array<float, 16>>(m)[i];
     }
     return out;
 }

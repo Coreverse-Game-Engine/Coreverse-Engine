@@ -1,6 +1,8 @@
 #ifndef COREVERSE_MATH_CV_MATH_MAT4_HPP
 #define COREVERSE_MATH_CV_MATH_MAT4_HPP
 
+#include <array>
+#include <bit>
 #include <cmath>
 #include <optional>
 
@@ -231,7 +233,7 @@ constexpr Mat4 transpose(const Mat4& m) noexcept
 /// zero, NaN or infinite), like the Rust `Mat4::inverse`.
 inline std::optional<Mat4> inverse(const Mat4& matrix) noexcept
 {
-    const float* m = matrix.data();
+    const auto m = std::bit_cast<std::array<float, 16>>(matrix);
     float inv[16];
 
     inv[0] = (m[5] * m[10] * m[15]) - (m[5] * m[11] * m[14]) - (m[9] * m[6] * m[15]) + (m[9] * m[7] * m[14]) +
@@ -273,12 +275,11 @@ inline std::optional<Mat4> inverse(const Mat4& matrix) noexcept
     }
 
     const float invDet = 1.0F / det;
-    Mat4 result;
-    float* out = result.data();
+    std::array<float, 16> out{};
     for (int i = 0; i < 16; ++i) {
         out[i] = inv[i] * invDet;
     }
-    return result;
+    return std::bit_cast<Mat4>(out);
 }
 
 } // namespace cv_math

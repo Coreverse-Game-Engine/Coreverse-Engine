@@ -44,6 +44,8 @@ bool EnvFlagSet(const char* name)
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
 #else
@@ -96,7 +98,7 @@ MakeTexture(std::uint32_t width, std::uint32_t height, ImageFormat format, std::
     texture.mipLevels = mips;
     texture.pixels.resize(static_cast<std::size_t>(renderer::TexturePixelBytes(width, height, format, mips)));
     for (std::size_t i = 0; i < texture.pixels.size(); ++i) {
-        texture.pixels[i] = static_cast<std::byte>(((i * 37U) + (seed * 11U) + 5U) & 0xFFU);
+        texture.pixels[i] = static_cast<std::byte>(((i * 37U) + (std::size_t{seed} * 11U) + 5U) & 0xFFU);
     }
     return texture;
 }
@@ -159,6 +161,8 @@ bool TestBuiltin(renderer::RenderDevice& device)
         loaded->image.GetFormat() != ImageFormat::Rgba8Srgb) {
         return Fail("the built-in checker is not a 64x64 sRGB image with a full mip chain");
     }
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     if (!LevelEquals(device, loaded->image, 0, checker->pixels, "built-in checker")) {
         return false;
     }

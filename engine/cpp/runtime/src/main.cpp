@@ -34,6 +34,8 @@ void PrintUsage(std::FILE* out)
 
 } // namespace
 
+// only allocation failure can throw here; terminating is acceptable
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char** argv)
 {
     runtime::Options options;

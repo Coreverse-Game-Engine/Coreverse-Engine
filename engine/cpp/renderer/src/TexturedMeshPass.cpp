@@ -40,6 +40,8 @@ std::unexpected<RenderError> Wrap(const char* what, RenderError error)
 /// A block of the reflection must be exactly the shape this pass binds. `bindless` selects the variant.
 /// Returns the description of the first mismatch, or nothing. This is what keeps a project's own
 /// `textured_mesh.spv` from creating descriptor layouts the pass would then fill wrongly.
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<void, std::string> CheckReflection(const ShaderReflection& reflection, bool bindless)
 {
     const std::size_t expectedBlocks = bindless ? 3U : 2U;
@@ -152,6 +154,12 @@ struct TexturedMeshPassImpl {
 
     std::uint32_t frameUniformBinding = 0;
 
+    TexturedMeshPassImpl() = default;
+    TexturedMeshPassImpl(const TexturedMeshPassImpl&) = delete;
+    TexturedMeshPassImpl& operator=(const TexturedMeshPassImpl&) = delete;
+    TexturedMeshPassImpl(TexturedMeshPassImpl&&) = delete;
+    TexturedMeshPassImpl& operator=(TexturedMeshPassImpl&&) = delete;
+
     ~TexturedMeshPassImpl()
     {
         if (device != nullptr) {
@@ -259,6 +267,8 @@ std::expected<ShaderPair, RenderError> LoadShaderPair(
 /// Builds the pipeline, layouts, material and (bindless) table for one path. On failure nothing is
 /// half-built that matters: the caller drops `impl` or retries another path on a fresh Impl.
 std::expected<void, RenderError>
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 BuildPath(TexturedMeshPassImpl& impl, const Swapchain& swapchain, const TexturedMeshPassDesc& desc, bool bindless)
 {
     RenderDevice& device = *impl.device;
@@ -564,6 +574,8 @@ TextureOrigin TexturedMeshPass::GetTextureOrigin() const noexcept
 const std::vector<std::string>& TexturedMeshPass::GetFallbackReasons() const noexcept
 {
     static const std::vector<std::string> kNone;
+    // both branches are live objects
+    // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.UndefReturn)
     return m_impl != nullptr ? m_impl->fallbackReasons : kNone;
 }
 

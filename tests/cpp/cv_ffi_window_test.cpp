@@ -199,7 +199,7 @@ void TestStaleContextIsRefused()
     app.onResumed = [&](window::Context& ctx) {
         void* raw = nullptr;
         static_assert(sizeof(window::Context) == sizeof(void*), "Context wraps exactly the raw pointer");
-        std::memcpy(&raw, &ctx, sizeof raw);
+        std::memcpy(static_cast<void*>(&raw), &ctx, sizeof raw);
         stale = new (storage) window::Context(raw);
     };
     app.onAboutToWait = [&](window::Context& ctx) { (void)ctx.Exit(0); };
@@ -232,6 +232,8 @@ void TestAnExceptionStopsTheLoop()
     Check(callbacksAfterThrow == 0, "callbacks after the throwing one are skipped");
 
     ScriptedApp other;
+    // tests a non-std exception
+    // NOLINTNEXTLINE(bugprone-std-exception-baseclass)
     other.onResumed = [](window::Context&) { throw 42; };
     auto unknown = window::Run(other, Headless());
     Check(!unknown && unknown.error().contains("unknown exception"), "a non-std exception is reported too");

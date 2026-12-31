@@ -44,6 +44,12 @@ HeaderFilterRegex: '.*[/\\](engine|tests)[/\\]cpp[/\\].*'
 FormatStyle: file
 
 CheckOptions:
+    # "(void)call();" is how a result is discarded on purpose.
+    - key: bugprone-unused-return-value.AllowCastToVoid
+      value: 'true'
+    # Zero-initialising Vulkan structs ("{}") is the normal Vulkan idiom.
+    - key: bugprone-invalid-enum-default-initialization.IgnoredEnums
+      value: '::Vk.*'
     # An explicit noexcept means "terminate if this throws" (in practice std::bad_alloc), which
     # is intended. Destructors, move operations, swap and main are still checked.
     - key: bugprone-exception-escape.CheckNothrowFunctions

@@ -19,12 +19,16 @@ public:
         static std::atomic<unsigned> counter{0};
         const auto base = std::filesystem::temp_directory_path();
         // create_directory() returns false for an existing directory: try the next name then.
-        do {
+        bool created = false;
+        while (!created) {
             const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
             m_path = base / ("cv-test-" + std::to_string(stamp) + "-" + std::to_string(counter++));
-        } while (!std::filesystem::create_directory(m_path));
+            created = std::filesystem::create_directory(m_path);
+        }
     }
 
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDir()
     {
         std::error_code ignored;

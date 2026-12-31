@@ -39,6 +39,8 @@ public:
     InfoGuard() = default;
     InfoGuard(const InfoGuard&) = delete;
     InfoGuard& operator=(const InfoGuard&) = delete;
+    InfoGuard(InfoGuard&&) = delete;
+    InfoGuard& operator=(InfoGuard&&) = delete;
     ~InfoGuard()
     {
         ffi_platform_info_free(&raw);

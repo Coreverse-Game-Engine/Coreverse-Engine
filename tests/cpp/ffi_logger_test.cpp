@@ -40,14 +40,16 @@ public:
         std::random_device rd;
         std::mt19937_64 gen(rd());
         std::uniform_int_distribution<std::uint64_t> dist;
-        path_ = std::filesystem::temp_directory_path() / ("coreverse_ffi_logger_test_" + std::to_string(dist(gen)));
-        std::filesystem::create_directories(path_);
+        m_path = std::filesystem::temp_directory_path() / ("coreverse_ffi_logger_test_" + std::to_string(dist(gen)));
+        std::filesystem::create_directories(m_path);
     }
 
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDirGuard()
     {
         std::error_code ec;
-        std::filesystem::remove_all(path_, ec);
+        std::filesystem::remove_all(m_path, ec);
     }
 
     TempDirGuard(const TempDirGuard&) = delete;
@@ -55,11 +57,11 @@ public:
 
     [[nodiscard]] const std::filesystem::path& path() const
     {
-        return path_;
+        return m_path;
     }
 
 private:
-    std::filesystem::path path_;
+    std::filesystem::path m_path;
 };
 
 bool ReadFileContains(const std::filesystem::path& file, const std::string& needle)
@@ -82,8 +84,8 @@ bool TestProducerRegistration()
     }
     // Re-registering the same code must fail -- proves collisions are
     // actually detected, not silently accepted.
-    const bool duplicate_accepted = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "Duplicate", "Coreverse");
-    if (duplicate_accepted) {
+    const bool duplicateAccepted = ffi_producer_register("CV-FFI-LOGGER-REGISTRATION", "Duplicate", "Coreverse");
+    if (duplicateAccepted) {
         std::fprintf(stderr, "ffi_producer_register() accepted a duplicate code\n");
         return false;
     }
@@ -132,15 +134,15 @@ bool TestConsoleSink()
 
 bool TestFileSink()
 {
-    TempDirGuard temp_dir;
+    TempDirGuard tempDir;
     Logger* logger = ffi_logger_create();
     if (logger == nullptr) {
         std::fprintf(stderr, "ffi_logger_create() returned null\n");
         return false;
     }
 
-    const std::string project_root = temp_dir.path().string();
-    if (!ffi_logger_add_file_sink(logger, project_root.c_str())) {
+    const std::string projectRoot = tempDir.path().string();
+    if (!ffi_logger_add_file_sink(logger, projectRoot.c_str())) {
         std::fprintf(stderr, "ffi_logger_add_file_sink() failed\n");
         ffi_logger_destroy(logger);
         return false;
@@ -170,8 +172,8 @@ bool TestFileSink()
     // Verify *before* shutdown: FileSink::shutdown() deletes every
     // non-persistent log file, including latest.log, which is exactly
     // what we're checking here.
-    const auto latest_log = temp_dir.path() / "Logs" / "latest.log";
-    ok = ReadFileContains(latest_log, kMessage) && ok;
+    const auto latestLog = tempDir.path() / "Logs" / "latest.log";
+    ok = ReadFileContains(latestLog, kMessage) && ok;
     if (!ok) {
         std::fprintf(stderr, "file sink test failed (see above)\n");
     }

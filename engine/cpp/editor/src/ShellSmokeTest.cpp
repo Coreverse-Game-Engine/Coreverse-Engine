@@ -34,6 +34,8 @@ namespace {
 
 namespace project = cv_ffi::project;
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_failures = 0;
 
 void Check(bool ok, const char* what)
@@ -78,6 +80,8 @@ void Reset(RestartRequest& restart, int& quits)
     quits = 0;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void TestShellWithProject(ProjectService& service, const QString& parent)
 {
     QMainWindow window;
@@ -89,7 +93,11 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     ProjectShell shell(&service, window, restart, options);
     shell.setQuitFunction([&quits] { ++quits; });
 
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString root = QString::fromStdString(service.info()->rootDir);
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString manifest = QString::fromStdString(service.info()->manifestPath);
 
     // -- menus ---------------------------------------------------------------------------------------------
@@ -137,7 +145,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     const QModelIndex assets = panel->indexOf(QModelIndex(), "Assets");
     Check(assets.isValid() && panel->childNames(assets).isEmpty(), "a folder is not listed until it is expanded");
     panel->expand(assets);
-    Check(panel->isAvailable(assets), "Assets can be listed through the VFS");
+    Check(ProjectPanel::isAvailable(assets), "Assets can be listed through the VFS");
     const QStringList assetChildren = panel->childNames(assets);
     Check(assetChildren.contains("shaders") && assetChildren.contains("readme.md"), "Assets lists what is in it");
     Check(assetChildren.indexOf("shaders") < assetChildren.indexOf("readme.md"), "folders come before files");
@@ -149,7 +157,7 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
             panel->indexOf(QModelIndex(), name)
         ); // a root that cannot be listed (not there yet) must not break anything
     }
-    Check(panel->isAvailable(panel->indexOf(QModelIndex(), "Config")), "Config can be listed");
+    Check(ProjectPanel::isAvailable(panel->indexOf(QModelIndex(), "Config")), "Config can be listed");
 
     window.resize(1000, 640);
     window.show();
@@ -288,6 +296,8 @@ void TestShellWithProject(ProjectService& service, const QString& parent)
     second.name = "Second Project";
     second.platforms = project::ToMask(project::Platform::Linux);
     Check(service.create(parent, second).has_value(), "create a second project (what the New Project dialog does)");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString secondRoot = QString::fromStdString(service.info()->rootDir);
     Check(!shell.canEditSettings(), "once the manager moved on, the settings of the wrong project cannot be edited");
     shell.openProjectSettings(); // must not open a dialog (it would block): it says why instead
@@ -490,6 +500,8 @@ int RunShellSmokeTest()
         );
         return 1;
     }
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString root = QString::fromStdString(service.info()->rootDir);
     Check(
         WriteFile(root + "/Assets/readme.md", "hello") && WriteFile(root + "/Assets/shaders/a.txt", "x"),

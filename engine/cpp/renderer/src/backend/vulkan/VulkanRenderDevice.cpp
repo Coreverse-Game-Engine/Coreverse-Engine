@@ -55,6 +55,8 @@ bool EnvFlagSet(const char* name) noexcept
         return false;
     }
     const bool set = value[0] == '1';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
 #else
@@ -371,8 +373,8 @@ std::expected<void, RenderError> WaitForFence(VkDevice device, VkFence fence)
 /// points at for the Vulkan backend; only CreateBuffer/ReleaseBuffer
 /// (this file) ever interpret it.
 struct VulkanBufferHandle {
-    VkBuffer buffer;
-    VmaAllocation allocation;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
     /// Created with host access (CpuToGpu / GpuToCpu). A GpuOnly buffer may still be mappable on
     /// an integrated GPU, so Buffer::Write() goes by what was asked for, not by what the driver
     /// happened to hand out - the same code behaves the same on every device.
@@ -462,6 +464,8 @@ struct DescriptorSetLayoutOwner {
     {}
     DescriptorSetLayoutOwner(const DescriptorSetLayoutOwner&) = delete;
     DescriptorSetLayoutOwner& operator=(const DescriptorSetLayoutOwner&) = delete;
+    DescriptorSetLayoutOwner(DescriptorSetLayoutOwner&&) = delete;
+    DescriptorSetLayoutOwner& operator=(DescriptorSetLayoutOwner&&) = delete;
     ~DescriptorSetLayoutOwner()
     {
         vkDestroyDescriptorSetLayout(device, layout, nullptr);
@@ -1369,7 +1373,7 @@ std::expected<void, RenderError> VulkanRenderDevice::SelectPhysicalDevice()
     vkGetPhysicalDeviceQueueFamilyProperties(m_physicalDevice, &familyCount, families.data());
 
     for (uint32_t i = 0; i < familyCount; ++i) {
-        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0u) {
+        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0U) {
             m_graphicsQueueFamily = i;
             break;
         }
@@ -1480,6 +1484,8 @@ std::expected<void, RenderError> VulkanRenderDevice::CreateLogicalDeviceAndQueue
             enabled12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
             enabled12.descriptorBindingPartiallyBound = VK_TRUE;
             enabled12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+            // Vulkan declares pNext const here, non-const there
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
             enabled12.pNext = const_cast<void*>(deviceCreateInfo.pNext); // keeps the 1.3 features in the chain
             deviceCreateInfo.pNext = &enabled12;
         }
@@ -1636,6 +1642,8 @@ std::expected<Buffer, RenderError> VulkanRenderDevice::CreateBuffer(const Buffer
     // Buffer only stores a backend-agnostic void*; this heap-allocated
     // pair is what the Vulkan backend puts behind it so ReleaseBuffer()
     // can hand both handles back to VMA later.
+    // out of memory terminates
+    // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
     auto* handle = new VulkanBufferHandle{
         .buffer = buffer,
         .allocation = allocation,
@@ -1762,6 +1770,8 @@ VulkanRenderDevice::CreateSwapchain(const Surface& surface, const SwapchainDesc&
 
     const auto imageCount = static_cast<std::uint32_t>(resources->images.size());
     const Extent2D extent{.width = resources->extent.width, .height = resources->extent.height};
+    // out of memory terminates
+    // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
     auto* handle = new VulkanSwapchainHandle(std::move(*resources));
     return RenderDevice::MakeSwapchain(this, handle, imageCount, extent);
 }
@@ -2879,6 +2889,8 @@ std::expected<Image, RenderError> VulkanRenderDevice::CreateImage(const ImageDes
                 .detail = "CreateImage: the device does not support this format/usage combination",
             }
         );
+        // "result" is scoped to this if/else chain
+        // NOLINTNEXTLINE(readability-else-after-return)
     } else if (result != VK_SUCCESS) {
         return std::unexpected(
             MakeVkError(RenderErrorCode::InitializationFailed, "vkGetPhysicalDeviceImageFormatProperties", result)
@@ -3442,6 +3454,8 @@ void VulkanRenderDevice::ReleaseShaderModule(void* nativeHandle) noexcept
 }
 
 std::expected<GraphicsPipeline, RenderError>
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const GraphicsPipelineDesc& desc) noexcept
 {
     if (!m_dynamicRendering) {
@@ -3494,6 +3508,8 @@ VulkanRenderDevice::CreateGraphicsPipeline(const Swapchain& swapchain, const Gra
     const std::string vertexEntry(desc.vertex.entryPoint);
     const std::string fragmentEntry(desc.fragment.entryPoint);
 
+    // every element gets its stage right below
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;

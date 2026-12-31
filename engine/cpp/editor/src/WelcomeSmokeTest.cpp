@@ -25,6 +25,8 @@ namespace {
 
 namespace project = cv_ffi::project;
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_failures = 0;
 
 void Check(bool ok, const char* what)

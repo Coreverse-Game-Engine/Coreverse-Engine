@@ -33,10 +33,10 @@ UnsavedChangesGuard::Choice AskWithMessageBox(QWidget* parent, const QStringList
 
 UnsavedChangesGuard::UnsavedChangesGuard(QObject* parent) : QObject(parent), m_prompt(AskWithMessageBox) {}
 
-int UnsavedChangesGuard::addSource(Source source)
+int UnsavedChangesGuard::addSource(const Source& source)
 {
     const int id = m_nextId++;
-    m_sources.insert(id, std::move(source));
+    m_sources.insert(id, source);
     return id;
 }
 

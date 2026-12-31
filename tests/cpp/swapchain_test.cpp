@@ -95,8 +95,8 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #elifdef __linux__
@@ -154,8 +154,8 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #endif
@@ -195,8 +195,8 @@ int RunScenario()
 
         renderer::SwapchainDesc swapchainDesc{};
         swapchainDesc.preferredImageCount = 2;
-        swapchainDesc.width = DummyWindow::width;
-        swapchainDesc.height = DummyWindow::height;
+        swapchainDesc.width = DummyWindow::kWidth;
+        swapchainDesc.height = DummyWindow::kHeight;
 
         auto swapchainResult = device->CreateSwapchain(surface, swapchainDesc);
         if (!swapchainResult) {
@@ -233,10 +233,10 @@ int RunScenario()
         // Resize the window bigger, then smaller than it started, and
         // rebuild the swapchain in place each time.
         const std::pair<std::uint32_t, std::uint32_t> sizes[] = {{400, 300}, {256, 192}};
-        for (const auto& [width, height] : sizes) {
-            window.Resize(width, height);
-            swapchainDesc.width = width;
-            swapchainDesc.height = height;
+        for (const auto& [kWidth, kHeight] : sizes) {
+            window.Resize(kWidth, kHeight);
+            swapchainDesc.width = kWidth;
+            swapchainDesc.height = kHeight;
 
             if (auto recreateResult = swapchain.Recreate(surface, swapchainDesc); !recreateResult) {
                 std::fprintf(stderr, "Recreate failed: %s\n", recreateResult.error().detail.c_str());
@@ -247,9 +247,9 @@ int RunScenario()
             std::printf(
                 "recreated swapchain: %ux%u, %u images\n", extent.width, extent.height, swapchain.GetImageCount()
             );
-            if (!swapchain.IsValid() || swapchain.GetImageCount() == 0 || extent.width != width ||
-                extent.height != height) {
-                std::fprintf(stderr, "Recreate() did not end up at the requested %ux%u\n", width, height);
+            if (!swapchain.IsValid() || swapchain.GetImageCount() == 0 || extent.width != kWidth ||
+                extent.height != kHeight) {
+                std::fprintf(stderr, "Recreate() did not end up at the requested %ux%u\n", kWidth, kHeight);
                 return 1;
             }
         }

@@ -83,6 +83,8 @@ public:
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
+    // only allocation failure can throw here; terminating is acceptable
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ~TempDir()
     {
         std::error_code ignored;
@@ -305,7 +307,11 @@ void TestLifecycle(const TempDir& temp)
     Check(recorder.m_openedHadInfo, "projectOpened sees the new info()");
     Check(service.isOpen() && service.info() && service.info()->name == "My Game", "the project is open");
     Check(service.warnings().isEmpty(), "a fresh project has no warnings");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const QString id = QString::fromStdString(service.info()->id);
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     const std::string root = service.info()->rootDir;
 
     auto* model = service.recentProjects();
@@ -324,6 +330,8 @@ void TestLifecycle(const TempDir& temp)
     const auto failedOpen = service.open(nowhere);
     Check(!failedOpen.has_value(), "opening a folder that is not there fails");
     Check(recorder.Take().isEmpty(), "a failed open signals nothing");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     Check(service.isOpen() && QString::fromStdString(service.info()->id) == id, "and leaves the open project open");
     project::CreateOptions again = options; // the folder exists and is not empty
     Check(!service.create(parent, again).has_value(), "creating over an existing project fails");
@@ -344,6 +352,8 @@ void TestLifecycle(const TempDir& temp)
     Check(service.open(QString::fromStdString(root)).has_value(), "open succeeds");
     const QStringList openKinds = recorder.Take();
     Check(!openKinds.isEmpty() && openKinds.first() == "opened", "open signals opened first");
+    // the test has already established that the value exists
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     Check(service.isOpen() && QString::fromStdString(service.info()->id) == id, "the same project is open again");
     Check(model->rowCount() == 1, "a project appears once in the recent list");
 

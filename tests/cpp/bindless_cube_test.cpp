@@ -119,10 +119,12 @@ struct DummyWindow {
 
     /// Keeps the window responsive while the loop runs.
     // cppcheck-suppress functionStatic
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const
     {
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -186,6 +188,8 @@ struct DummyWindow {
         XSync(display, False); // the surface's extent is read back from the server
     }
 
+    // The other platform variants of this window use member state.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static)
     void Pump() const {}
 
     [[nodiscard]] renderer::NativeWindowHandle ToNativeHandle() const
@@ -214,6 +218,8 @@ bool EnvFlagSet(const char* name)
         return false;
     }
     const bool set = value[0] != '\0' && value[0] != '0';
+    // _dupenv_s allocates with malloc
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
     std::free(value);
     return set;
     #else
@@ -443,7 +449,7 @@ struct Scene {
         sampler = std::move(*samplerResult);
 
         renderer::UniformRingDesc ringDesc;
-        ringDesc.sizePerFrame = 16 * 1024;
+        ringDesc.sizePerFrame = std::size_t{16} * 1024;
         ringDesc.frameCount = sync.GetFramesInFlight();
         auto ringResult = renderer::UniformRing::Create(*device, ringDesc);
         if (!ringResult) {
@@ -839,7 +845,10 @@ bool RunAlternation(
     for (int i = 0; i < 8; ++i) {
         const bool useA = i % 2 == 0;
         const std::string label = std::string(pathName) + " frame " + std::to_string(i) + (useA ? " (A)" : " (B)");
-        Pixels* keep = i == 0 ? &firstA : (i == 1 ? &firstB : nullptr);
+        Pixels* keep = nullptr;
+        if (i < 2) {
+            keep = i == 0 ? &firstA : &firstB;
+        }
         if (!DrawAndVerify(scene, window, path, useA ? a : b, useA ? kTextureA : kTextureB, label, keep, pixelChecks)) {
             return false;
         }
@@ -934,7 +943,7 @@ int RunScenario()
     const renderer::BindlessCapabilities caps = scene.device->GetBindlessCapabilities();
     std::printf(
         "device: %s, validation %s, bindless %s\n",
-        scene.device->GetDeviceName().data(),
+        std::string(scene.device->GetDeviceName()).c_str(),
         scene.device->IsValidationEnabled() ? "ON" : "off",
         caps.supported ? "supported" : "not supported"
     );

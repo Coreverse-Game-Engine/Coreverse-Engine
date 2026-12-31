@@ -20,6 +20,8 @@ class RecentProjectsModel : public QAbstractListModel
     Q_OBJECT
 
 public:
+    // Qt item roles are plain ints
+    // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
     enum Role {
         IdRole = Qt::UserRole + 1, ///< QString: the project's id (a UUID).
         NameRole,                  ///< QString: the name the project had when it was last opened.

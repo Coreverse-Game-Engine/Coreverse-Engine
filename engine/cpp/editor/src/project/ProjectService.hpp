@@ -61,6 +61,8 @@ public:
 
     ProjectService(const ProjectService&) = delete;
     ProjectService& operator=(const ProjectService&) = delete;
+    ProjectService(ProjectService&&) = delete;
+    ProjectService& operator=(ProjectService&&) = delete;
 
     // -- the manager ---------------------------------------------------------------------------------------------
 

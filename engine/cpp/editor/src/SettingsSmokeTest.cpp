@@ -21,6 +21,8 @@ namespace project = cv_ffi::project;
 using project::Platform;
 using Tab = ProjectSettingsDialog::Tab;
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 int g_failures = 0;
 
 void Check(bool ok, const char* what)
@@ -38,6 +40,8 @@ bool OnlyDirty(const ProjectSettingsDialog& dialog, Tab tab)
 
 } // namespace
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int RunSettingsSmokeTest()
 {
     g_failures = 0;

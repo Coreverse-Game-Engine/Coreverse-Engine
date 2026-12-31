@@ -85,6 +85,8 @@ void TestTrackedAllocation()
         // Moving transfers the registration; the moved-from object holds none.
         memory::TrackedAllocation moved(std::move(block));
         // Looking at the moved-from object is the point of this check.
+        // checking the moved-from state is the test
+        // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
         Check(!block.IsActive(), "the moved-from object is inactive"); // NOLINT(bugprone-use-after-move)
         Check(moved.IsActive() && moved.Bytes() == 300, "the moved-to object holds the registration");
         Check(memory::TagStats(tag).currentBytes == before + 300, "a move registers nothing twice");

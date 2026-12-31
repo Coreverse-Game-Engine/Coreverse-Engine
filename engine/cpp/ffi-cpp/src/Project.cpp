@@ -172,6 +172,8 @@ public:
     InfoGuard() = default;
     InfoGuard(const InfoGuard&) = delete;
     InfoGuard& operator=(const InfoGuard&) = delete;
+    InfoGuard(InfoGuard&&) = delete;
+    InfoGuard& operator=(InfoGuard&&) = delete;
     ~InfoGuard()
     {
         ffi_project_info_free(&raw);
@@ -186,6 +188,8 @@ public:
     SettingsGuard() = default;
     SettingsGuard(const SettingsGuard&) = delete;
     SettingsGuard& operator=(const SettingsGuard&) = delete;
+    SettingsGuard(SettingsGuard&&) = delete;
+    SettingsGuard& operator=(SettingsGuard&&) = delete;
     ~SettingsGuard()
     {
         ffi_project_settings_free(&raw);
@@ -200,6 +204,8 @@ public:
     BuildConfigGuard() = default;
     BuildConfigGuard(const BuildConfigGuard&) = delete;
     BuildConfigGuard& operator=(const BuildConfigGuard&) = delete;
+    BuildConfigGuard(BuildConfigGuard&&) = delete;
+    BuildConfigGuard& operator=(BuildConfigGuard&&) = delete;
     ~BuildConfigGuard()
     {
         ffi_project_build_config_free(&raw);
@@ -214,6 +220,8 @@ public:
     RecentGuard() = default;
     RecentGuard(const RecentGuard&) = delete;
     RecentGuard& operator=(const RecentGuard&) = delete;
+    RecentGuard(RecentGuard&&) = delete;
+    RecentGuard& operator=(RecentGuard&&) = delete;
     ~RecentGuard()
     {
         ffi_project_recent_info_free(&raw);
@@ -224,7 +232,11 @@ public:
 
 // -- events -----------------------------------------------------------------------------------------------
 
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::mutex g_handlerMutex;
+// process-wide state, intentionally mutable
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::shared_ptr<const EventHandler> g_handler; // guarded by g_handlerMutex
 
 extern "C" {

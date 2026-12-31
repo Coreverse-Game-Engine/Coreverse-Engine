@@ -69,6 +69,8 @@ void BindlessTable::SlotPool::Recycle(std::uint64_t frame)
 }
 
 std::expected<BindlessTable, RenderError>
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 BindlessTable::Create(RenderDevice& device, const ParameterLayoutDesc& layout, const BindlessTableDesc& desc)
 {
     const BindlessCapabilities capabilities = device.GetBindlessCapabilities();

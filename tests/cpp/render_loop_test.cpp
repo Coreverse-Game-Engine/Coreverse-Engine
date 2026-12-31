@@ -74,8 +74,8 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #elifdef __linux__
@@ -127,8 +127,8 @@ struct DummyWindow {
         return handle;
     }
 
-    static constexpr std::uint32_t width = 320;
-    static constexpr std::uint32_t height = 240;
+    static constexpr std::uint32_t kWidth = 320;
+    static constexpr std::uint32_t kHeight = 240;
 };
 
 #endif
@@ -168,8 +168,8 @@ int RunScenario()
 
         renderer::SwapchainDesc swapchainDesc{};
         swapchainDesc.preferredImageCount = 2;
-        swapchainDesc.width = DummyWindow::width;
-        swapchainDesc.height = DummyWindow::height;
+        swapchainDesc.width = DummyWindow::kWidth;
+        swapchainDesc.height = DummyWindow::kHeight;
 
         auto swapchainResult = device->CreateSwapchain(surface, swapchainDesc);
         if (!swapchainResult) {

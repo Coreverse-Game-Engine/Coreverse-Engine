@@ -35,7 +35,7 @@ std::uint32_t UniformSizeOf(const json::Value& type) noexcept
 
 /// Slang reports a binding either as one object ("binding") or, when a variable occupies several
 /// kinds of slot, as a list ("bindings"). Calls `visit` for every entry.
-template <typename Visit> void ForEachBinding(const json::Value& layout, Visit&& visit)
+template <typename Visit> void ForEachBinding(const json::Value& layout, const Visit& visit)
 {
     if (const json::Value* single = layout.Find("binding"); single != nullptr && single->IsObject()) {
         visit(*single);
@@ -80,6 +80,8 @@ const json::Value* ElementStruct(const json::Value& type)
     return element;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const json::Value& parameter, std::string name)
 {
     const json::Value* binding = parameter.Find("binding");
@@ -117,6 +119,8 @@ std::expected<ParameterBlockReflection, RenderError> ReadParameterBlock(const js
             DescriptorBindingDesc{
                 .binding = block.uniformBinding,
                 .type = DescriptorType::UniformBuffer,
+                // empty stage mask is intended
+                // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
                 .stages = {},
                 .name = block.name,
             }
@@ -224,6 +228,8 @@ const ParameterBlockReflection* ShaderReflection::FindBlockBySet(std::uint32_t s
     return nullptr;
 }
 
+// TODO: split this function
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 std::expected<ShaderReflection, RenderError> ParseShaderReflection(std::string_view jsonText)
 {
     auto document = json::Parse(jsonText);
