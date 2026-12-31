@@ -48,7 +48,9 @@ const QString kErrorStyle = QStringLiteral("border: 1px solid #c0392b;");
 
 QString PlatformLabel(int number)
 {
-    if (const auto* const it = std::ranges::find_if(
+    // Not "auto*": a std::array iterator is a pointer in libstdc++, but a class type in MSVC's STL.
+    // NOLINTNEXTLINE(readability-qualified-auto)
+    if (const auto it = std::ranges::find_if(
             kPlatforms, [&](const auto& entry) { return static_cast<int>(entry.platform) == number; }
         );
         it != std::ranges::end(kPlatforms)) {
