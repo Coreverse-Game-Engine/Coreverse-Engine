@@ -42,18 +42,18 @@ impl<T: Typed> Reflect for Vec<T> {
 }
 
 impl<T: Typed> List for Vec<T> {
+    // `Vec` and slice methods are named explicitly here: a plain `self.get(..)` or `self.iter()`
+    // would pick this trait's own method and recurse.
     fn len(&self) -> usize {
-        self.as_slice().len()
+        Vec::len(self)
     }
 
     fn get(&self, index: usize) -> Option<&dyn Reflect> {
-        self.as_slice().get(index).map(|item| item as &dyn Reflect)
+        <[T]>::get(self, index).map(|item| item as &dyn Reflect)
     }
 
     fn get_mut(&mut self, index: usize) -> Option<&mut dyn Reflect> {
-        self.as_mut_slice()
-            .get_mut(index)
-            .map(|item| item as &mut dyn Reflect)
+        <[T]>::get_mut(self, index).map(|item| item as &mut dyn Reflect)
     }
 
     fn push(&mut self, value: Box<dyn Reflect>) -> Result<(), ReflectError> {
@@ -63,7 +63,7 @@ impl<T: Typed> List for Vec<T> {
     }
 
     fn insert(&mut self, index: usize, value: Box<dyn Reflect>) -> Result<(), ReflectError> {
-        let len = self.as_slice().len();
+        let len = Vec::len(self);
         if index > len {
             return Err(ReflectError::index_out_of_bounds(index, len));
         }
@@ -77,7 +77,7 @@ impl<T: Typed> List for Vec<T> {
     }
 
     fn remove(&mut self, index: usize) -> Option<Box<dyn Reflect>> {
-        if index >= self.as_slice().len() {
+        if index >= Vec::len(self) {
             return None;
         }
         Some(Box::new(Vec::remove(self, index)) as Box<dyn Reflect>)
@@ -88,7 +88,7 @@ impl<T: Typed> List for Vec<T> {
     }
 
     fn iter(&self) -> ReflectIter<'_, &dyn Reflect> {
-        Box::new(self.as_slice().iter().map(|item| item as &dyn Reflect))
+        Box::new(<[T]>::iter(self).map(|item| item as &dyn Reflect))
     }
 }
 
