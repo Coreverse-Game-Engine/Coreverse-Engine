@@ -260,6 +260,10 @@ def sanitizer_env(phase: str, env: dict[str, str]) -> None:
     elif phase == "tsan":
         suppressions = Path(__file__).with_name("tsan-suppressions.txt")
         env["TSAN_OPTIONS"] = f"halt_on_error=1:second_deadlock_stack=1:suppressions='{suppressions}'"
+        # Qt is not instrumented. Its raster engine hands painting to a private thread pool, and TSan
+        # cannot see the synchronisation inside Qt, so data passed between those threads is reported
+        # as a race (seen in editor_settings_smoke). Engine code does not run on that pool.
+        env["QT_NO_GUI_THREADPOOL"] = "1"
 
 
 # --------------------------------------------------------------------------- CMake

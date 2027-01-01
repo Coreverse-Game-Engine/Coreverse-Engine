@@ -1,13 +1,13 @@
-//! Interpolation helpers: [`lerp`](crate::interp::lerp),
-//! [`inverse_lerp`](crate::interp::inverse_lerp),
-//! [`remap`](crate::interp::remap),
-//! [`smoothstep`](crate::interp::smoothstep),
-//! [`step`](crate::interp::step) and [`delta`](crate::interp::delta), plus
-//! (Phase 2.1) [`smootherstep`](crate::interp::smootherstep),
-//! [`move_towards`](crate::interp::move_towards),
-//! [`repeat`](crate::interp::repeat),
-//! [`ping_pong`](crate::interp::ping_pong) and the critically damped
-//! [`smooth_damp`](crate::interp::smooth_damp). Easing curves live in
+//! Interpolation helpers: [`lerp`],
+//! [`inverse_lerp`],
+//! [`remap`],
+//! [`smoothstep`],
+//! [`step`] and [`delta`], plus
+//! (Phase 2.1) [`smootherstep`],
+//! [`move_towards`],
+//! [`repeat`],
+//! [`ping_pong`] and the critically damped
+//! [`smooth_damp`]. Easing curves live in
 //! [`crate::ease`].
 //!
 //! Every function here is written once, generically, against [`Scalar`],
@@ -17,8 +17,8 @@
 //!
 //! Trait methods cannot be `const` on stable Rust, so the generic
 //! functions above cannot be `const fn` either. For use in `const` and
-//! `static` items, [`f32`](crate::interp::f32) and
-//! [`f64`](crate::interp::f64) hold the same functions as
+//! `static` items, [`mod@f32`] and
+//! [`mod@f64`] hold the same functions as
 //! concrete `const fn`s (`math::interp::f32::lerp(..)`), generated from a
 //! single definition so the two families cannot drift apart. The tests in
 //! this file check that they agree with the generic versions. Only the
@@ -236,7 +236,7 @@ pub fn smooth_damp_clamped<T: Scalar>(
 }
 
 /// Generates the `const fn` versions of this module's eight functions for
-/// one concrete float type. Invoked once inside each of [`f32`]/[`f64`].
+/// one concrete float type. Invoked once inside each of [`mod@f32`]/[`mod@f64`].
 macro_rules! const_interp {
     ($t:ty) => {
         /// `const fn` version of [`super::lerp`].
