@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 19.12.2026 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (oop plan, O9: hardening)
+- `engine/rust/crates/oop`: whether an object is active is stored per object instead of walking its ancestors; new `OopScene::destroy_many` (also used for `destroy` commands that follow one another); the world transforms are recomputed only after something may have changed them; new `benches/oop_bench.rs` (new dev-dependency `criterion`) and `tests/hardening.rs`.
+- measured (release, 20 000 objects in one chain, Linux): an update went from about 10 s to 4 ms, disabling the root from 1.3 s to 4 ms.
+- Miri (1.97.1): all tests of `oop` pass.
+- docs: `oop.md`, `introduction.md`, `architecture.md`.
+- not done: phases still visit behaviours that do not override their method.
+
 ## What happened compared to the previous commit? (oop plan, O8: transforms and scenes)
 - `engine/rust/crates/oop`: new `src/scene/transform.rs` (`propagate_transforms`, `global_transform`, `compute_global_transform`, `set_parent_keeping_world_transform`; `update` propagates at its end) and `io.rs` (`save_scene`, `load_scene`); new dependency `math`, test-only dependency `ecs`.
 - `engine/rust/crates/object-system`: `Scene::keeps_component_order` (default `false`) and `GlobalTransform::relative_to`; `capture` no longer sorts the components of a scene that keeps their order. `ecs` uses `relative_to`.

@@ -15,7 +15,7 @@ use reflection::{Reflect, TypeKey};
 
 use super::{OopScene, busy_object};
 use crate::behaviour::{Hook, UpdateContext};
-use crate::commands::{Command, CommandError, Commands};
+use crate::commands::{Command, CommandError, Commands, ObjectTarget};
 
 /// How deep callbacks may nest (an `on_destroy` that destroys an object whose `on_destroy` destroys another)
 /// before a destroy, remove or `on_disable` is put off instead, so that a long chain cannot overflow the call stack.
@@ -116,7 +116,7 @@ impl OopScene {
         self.run.depth = 1;
         while let Some(pending) = self.run.pending.pop_front() {
             match pending {
-                Pending::Destroy(object) if self.contains(object) => self.teardown(object),
+                Pending::Destroy(object) if self.contains(object) => self.teardown(&[object]),
                 Pending::Destroy(_) => {}
                 Pending::Remove(object, serial) => self.remove_now(object, serial),
                 Pending::Deactivate(object) => self.deactivate(object),
@@ -128,11 +128,23 @@ impl OopScene {
         }
         self.run.applying = true;
         while !self.run.commands.is_empty() && !self.run.panicked() {
-            for command in std::mem::take(&mut self.run.commands) {
+            let mut commands = std::mem::take(&mut self.run.commands)
+                .into_iter()
+                .peekable();
+            while let Some(command) = commands.next() {
                 if self.run.panicked() {
                     break;
                 }
-                if let Err(error) = command.apply(self) {
+                if let Command::Destroy(target) = command {
+                    // Destroys that follow one another are done as one.
+                    let mut targets = vec![target];
+                    while let Some(Command::Destroy(target)) =
+                        commands.next_if(|next| matches!(next, Command::Destroy(_)))
+                    {
+                        targets.push(target);
+                    }
+                    self.destroy_targets(&targets);
+                } else if let Err(error) = command.apply(self) {
                     self.run.errors.push(error);
                 }
             }
@@ -141,6 +153,21 @@ impl OopScene {
         if let Some(panic) = self.run.take_panic() {
             self.run.commands.clear();
             resume_unwind(panic);
+        }
+    }
+
+    /// Destroys the targets that are there; one that is gone already is not an error.
+    fn destroy_targets(&mut self, targets: &[ObjectTarget]) {
+        let objects: Vec<ObjectId> = targets
+            .iter()
+            .filter_map(|&target| match target {
+                ObjectTarget::Id(id) => Some(id),
+                ObjectTarget::Uuid(uuid) => self.find_by_uuid(uuid),
+            })
+            .filter(|&id| self.contains(id))
+            .collect();
+        if let Err(error) = self.destroy_many(&objects) {
+            self.run.errors.push(CommandError::Scene(error));
         }
     }
 
@@ -267,25 +294,62 @@ impl OopScene {
             self.run.dying.extend(subtree);
             self.run.pending.push_back(Pending::Destroy(root));
         } else {
-            self.teardown(root);
+            self.teardown(&[root]);
         }
         Ok(())
     }
 
-    /// Ends the lives of the behaviours of a subtree, then removes it.
-    fn teardown(&mut self, root: ObjectId) {
-        let order = self.subtree(root);
-        self.run.dying.extend(order.iter().copied());
-        for &object in order.iter().rev() {
-            for serial in self.serials_reversed(object) {
-                self.end_life(object, serial);
+    /// Ends the lives of the behaviours of some subtrees, then removes them. The roots must be alive.
+    fn teardown(&mut self, roots: &[ObjectId]) {
+        // Every object of the subtrees once, listed subtree by subtree, parents before children. A root below
+        // another one is skipped when its ancestor is walked, or walked first: either way children come first
+        // when a list is read backwards.
+        let mut batch = HashSet::new();
+        let mut tops = Vec::new();
+        let mut groups = Vec::new();
+        for &root in roots {
+            let mut group = Vec::new();
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                let Ok(object) = self.object(id) else {
+                    continue;
+                };
+                if batch.insert(id) {
+                    group.push(id);
+                    stack.extend(object.children.iter().rev().copied());
+                }
+            }
+            if !group.is_empty() {
+                tops.push(root);
+                groups.push(group);
             }
         }
-        let Ok(parent) = self.object(root).map(|object| object.parent) else {
-            return;
-        };
-        self.siblings_mut(parent).retain(|&other| other != root);
-        for &id in order.iter().rev() {
+        self.run.dying.extend(batch.iter().copied());
+        for group in &groups {
+            for &object in group.iter().rev() {
+                for serial in self.serials_reversed(object) {
+                    self.end_life(object, serial);
+                }
+            }
+        }
+
+        // Each list of children is gone through once, however many of them go.
+        let parents: HashSet<Option<ObjectId>> = tops
+            .iter()
+            .filter_map(|&top| self.object(top).ok())
+            .map(|object| object.parent)
+            .filter(|parent| parent.is_none_or(|parent| !batch.contains(&parent)))
+            .collect();
+        for parent in parents {
+            let siblings = self.siblings_mut(parent);
+            if let [only] = tops[..] {
+                // The common case of one root: comparing is far cheaper than looking up every sibling.
+                siblings.retain(|&other| other != only);
+            } else {
+                siblings.retain(|other| !batch.contains(other));
+            }
+        }
+        for &id in groups.iter().flat_map(|group| group.iter().rev()) {
             let slot = &mut self.slots[id.index() as usize];
             let removed = slot.object.take().expect("a dying object stays until here");
             // A slot whose generation cannot grow any more is retired instead of reused.
@@ -301,6 +365,35 @@ impl OopScene {
                 uuid: removed.uuid,
             });
         }
+    }
+
+    /// Destroys many objects and their descendants at once: much faster than one call each when many are
+    /// children of one object.
+    ///
+    /// The behaviours of all of them are told before any is removed. The ids may repeat and may lie below one
+    /// another. Called from a behaviour or a handler of its callbacks, it destroys them one after the other.
+    ///
+    /// # Errors
+    ///
+    /// [`SceneError::UnknownObject`](object_system::SceneError::UnknownObject) if one of them is not alive;
+    /// nothing is destroyed then.
+    pub fn destroy_many(&mut self, objects: &[ObjectId]) -> SceneResult<()> {
+        for &object in objects {
+            self.object(object)?;
+        }
+        self.operation(|scene| {
+            if scene.run.depth > 1 {
+                for &object in objects {
+                    // Gone already if it lay below an earlier one.
+                    if scene.contains(object) {
+                        scene.destroy(object)?;
+                    }
+                }
+            } else {
+                scene.teardown(objects);
+            }
+            Ok(())
+        })
     }
 
     /// `on_disable` and `on_destroy`, as far as they are due.
@@ -361,6 +454,7 @@ impl OopScene {
             return;
         };
         target.components.retain(|slot| slot.serial != serial);
+        self.touched(key);
         self.announce(&ComponentRemoved {
             object,
             component: key,

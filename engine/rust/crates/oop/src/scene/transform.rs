@@ -27,6 +27,9 @@ impl OopScene {
     /// [`Scene::update`](object_system::Scene::update) does this at its end; call it after changing the scene outside an update. It walks the
     /// whole scene.
     pub fn propagate_transforms(&mut self) {
+        if !std::mem::take(&mut self.transforms_dirty) {
+            return;
+        }
         let mut stack: Vec<(ObjectId, Mat4)> = self
             .roots
             .iter()

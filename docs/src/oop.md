@@ -1,11 +1,11 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O8**: the O2 spike, which
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O9**: the O2 spike, which
 tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
 behaviour, a self-check), the life of a behaviour, deferred commands, update phases with fixed steps and
-priorities, and searches, resources and events for behaviours, world transforms, and saving and loading. Hardening comes in a later
-milestone.
+priorities, and searches, resources and events for behaviours, world transforms, and saving and loading. It has been hardened for very deep and very wide scenes
+and is clean under Miri.
 
 The crate depends on `object-system` (and `event`, `reflection`), never on `ecs` (only its tests do, to move scenes between the two). It has no `unsafe` code.
 
@@ -40,6 +40,7 @@ which keeps converting between the models mechanical (`aose`).
 | `find`, `find_all`, `find_in_children`, `find_in_parents`, `find_by_name`, `find_child` | Searches, on `OopScene`. |
 | `insert_resource`, `resource`, `resource_mut`, `remove_resource`, `resource_scope` | Resources, on `OopScene`. |
 | `send_event`, `events`, `receive_bus_events` | Events, on `OopScene`. |
+| `OopScene::destroy_many` | Destroys many objects and their descendants at once. |
 | `Commands`, `ObjectTarget`, `CommandError` | Changes recorded to be made later (`cx.commands()`, `OopScene::commands`). |
 | `UpdateContext` | What a behaviour is given: `object()` (the object it is on), `frame()` (the `FrameContext`), `scene()` (the whole `OopScene`), `commands()` (changes to make later), and short forms `get`, `get_mut` (own object), `resource`, `resource_mut`, `send_event`, `events`. |
 
@@ -79,6 +80,8 @@ them. `spawn` returns the new object's persistent id, which later commands can n
 
 * Recorded during an update, they are applied **after every behaviour has run**, in order. Recorded by a callback of
   an operation outside an update, they are applied before that operation returns.
+* `destroy` commands that follow one another are done as one `destroy_many`: every behaviour of all of them is told
+  before any object is removed.
 * A refused command is skipped; `OopScene::take_command_errors` returns the refusals since the last update started.
   Destroying an object that is already gone is not an error.
 * If a behaviour panics, the commands not yet applied are dropped (as the ECS does with a stage's commands).
@@ -193,13 +196,26 @@ The point of O2 was to find out whether the common surface fits. It does:
    the other model) and back to a fresh `OopScene`, the objects and components are equal, and the behaviours run
    again, continuing from the saved state.
 
-What is still missing: performance work (every phase visits every behaviour, also one that does not have that method,
-and the transforms are recomputed for the whole scene at the end of every update). It belongs to the next milestone.
+## Size and speed
+
+* Whether an object is active is stored, not looked up through its ancestors, so the depth of the hierarchy does not
+  make an update slower. Enabling, disabling and moving an object update the objects below it.
+* `destroy_object` goes through the list of its siblings. To remove many children of one object use `destroy_many`
+  (or `destroy` commands), which goes through each list once. It checks every id first: if one is not alive, nothing
+  is destroyed. Called from inside a behaviour's callback it destroys one object after the other.
+* The world transforms are computed only if a `Transform` or the hierarchy may have changed since the last time;
+  then for the whole scene.
+* Every phase visits every behaviour of the schedule, also one that did not write that method (Rust cannot tell
+  whether a default method was overridden). That costs little per behaviour but is paid again for every fixed step.
+
+The benchmarks (`cargo bench -p oop`) cover an update, disabling and enabling, propagation and `destroy_many` on wide
+and deep hierarchies of 1 000 and 10 000 objects.
 
 ## Tests
 
 ```sh
 cargo test -p oop
+cargo +nightly miri test -p oop
 ```
 
 | File | What it covers |
@@ -213,6 +229,7 @@ cargo test -p oop
 | `tests/mini_game.rs` | A small game written with the public API. |
 | `tests/transforms.rs` | World transforms, moving in place, the order of components after loading. |
 | `tests/cross_model.rs` | Scenes moved to the ECS and back. |
+| `tests/hardening.rs` | Scenes 20 000 objects deep and wide (60 under Miri), `destroy_many`. |
 | `tests/differential.rs` | Random operations on `OopScene` and the reference scene, compared after every step. |
 | `tests/chaos.rs` | Behaviours that change the scene at random and sometimes panic; `check_integrity` after every change. |
 | `src/scene/integrity.rs` | `check_integrity` finds deliberately broken bookkeeping. |

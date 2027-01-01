@@ -22,7 +22,7 @@ use object_system::{
     Component, ComponentRegistrar, FrameContext, GlobalTransform, ObjectDesc, ObjectId,
     ObjectModel, ObjectUuid, Scene, SceneError, SceneExt, SceneResult, Transform,
 };
-use reflection::{Reflect, TypeKey};
+use reflection::{Reflect, TypeKey, Typed};
 
 use self::clock::FixedClock;
 use self::events::EventQueues;
@@ -46,6 +46,9 @@ struct GameObject {
     uuid: ObjectUuid,
     name: String,
     enabled: bool,
+    /// Whether the object and every ancestor are enabled; kept up to date so that asking is cheap however deep
+    /// the hierarchy is.
+    active: bool,
     parent: Option<ObjectId>,
     children: Vec<ObjectId>,
     components: Vec<ComponentSlot>,
@@ -75,6 +78,8 @@ pub struct OopScene {
     serial: u64,
     /// What running behaviours need.
     run: Runtime,
+    /// Whether the world transforms may be out of date.
+    transforms_dirty: bool,
     clock: FixedClock,
     resources: Resources,
     events: EventQueues,
@@ -94,6 +99,7 @@ impl OopScene {
             live: 0,
             serial: 0,
             run: Runtime::default(),
+            transforms_dirty: false,
             clock: FixedClock::default(),
             resources: Resources::default(),
             events: EventQueues::default(),
@@ -154,6 +160,35 @@ impl OopScene {
             .find(|slot| slot.serial == serial)
     }
 
+    /// Brings `active` up to date below `root`, after `root` was enabled, disabled or moved.
+    fn refresh_active(&mut self, root: ObjectId) {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let Ok(object) = self.object(id) else {
+                continue;
+            };
+            let parent_active = object
+                .parent
+                .is_none_or(|parent| self.object(parent).is_ok_and(|parent| parent.active));
+            let active = parent_active && object.enabled;
+            if active == object.active {
+                // Then nothing below changes either.
+                continue;
+            }
+            stack.extend(object.children.iter().copied());
+            if let Ok(object) = self.object_mut(id) {
+                object.active = active;
+            }
+        }
+    }
+
+    /// Notes that a `Transform` may be about to change.
+    fn touched(&mut self, component: TypeKey) {
+        if component == Transform::static_type_info().key() {
+            self.transforms_dirty = true;
+        }
+    }
+
     fn siblings_mut(&mut self, parent: Option<ObjectId>) -> &mut Vec<ObjectId> {
         match parent {
             Some(parent) => {
@@ -200,6 +235,8 @@ impl OopScene {
                 .retain(|&other| other != object);
             scene.siblings_mut(parent).push(object);
             scene.object_mut(object)?.parent = parent;
+            scene.refresh_active(object);
+            scene.transforms_dirty = true;
             if let Some(local) = local {
                 *scene.get_mut::<Transform>(object)? = local;
             }
@@ -264,6 +301,11 @@ impl Scene for OopScene {
     }
 
     fn create_object(&mut self, desc: ObjectDesc) -> SceneResult<ObjectId> {
+        let parent_active = match desc.parent {
+            Some(parent) => self.object(parent)?.active,
+            None => true,
+        };
+        let active = parent_active && desc.enabled;
         let uuid = match desc.uuid {
             Some(uuid) if uuid == ObjectUuid::nil() => return Err(SceneError::NilUuid),
             Some(uuid) if self.by_uuid.contains_key(&uuid) => {
@@ -282,6 +324,7 @@ impl Scene for OopScene {
             uuid,
             name: desc.name,
             enabled: desc.enabled,
+            active,
             parent: desc.parent,
             children: Vec::new(),
             components: Vec::new(),
@@ -346,6 +389,7 @@ impl Scene for OopScene {
             return Ok(());
         }
         target.enabled = enabled;
+        self.refresh_active(object);
         self.operation(|scene| {
             scene.announce(&ObjectEnabledChanged { object, enabled });
             if !enabled {
@@ -369,6 +413,10 @@ impl Scene for OopScene {
 
     fn roots(&self) -> Vec<ObjectId> {
         self.roots.clone()
+    }
+
+    fn is_active(&self, object: ObjectId) -> SceneResult<bool> {
+        Ok(self.object(object)?.active)
     }
 
     fn keeps_component_order(&self) -> bool {
@@ -410,6 +458,7 @@ impl Scene for OopScene {
         object: ObjectId,
         component: TypeKey,
     ) -> SceneResult<&mut dyn Reflect> {
+        self.touched(component);
         let slot = self
             .object_mut(object)?
             .components
@@ -460,6 +509,7 @@ impl Scene for OopScene {
             life: Life::default(),
             removing: false,
         });
+        self.touched(key);
         self.announce(&ComponentAdded {
             object,
             component: key,

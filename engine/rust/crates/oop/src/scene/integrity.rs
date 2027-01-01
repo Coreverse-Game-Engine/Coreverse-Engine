@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use object_system::{ObjectId, Scene};
+use object_system::ObjectId;
 
 use super::OopScene;
 
@@ -79,7 +79,13 @@ impl OopScene {
                     _ => {}
                 }
             }
-            let active = self.is_active(id).unwrap_or(false);
+            // Parents are checked before their children, so the parent's `active` can be relied on.
+            let parent_active =
+                parent.is_none_or(|parent| self.object(parent).is_ok_and(|parent| parent.active));
+            let active = parent_active && object.enabled;
+            if object.active != active {
+                return Err(format!("{id}: whether it is active is out of date"));
+            }
             for slot in &object.components {
                 let life = slot.life;
                 let broken = (life.enabled || life.started) && !life.woken && self.run.depth == 0
@@ -117,7 +123,7 @@ impl OopScene {
 
 #[cfg(test)]
 mod tests {
-    use object_system::{ComponentRegistrar, ObjectDesc, SceneExt, Transform};
+    use object_system::{ComponentRegistrar, ObjectDesc, Scene, SceneExt, Transform};
 
     use super::*;
 
