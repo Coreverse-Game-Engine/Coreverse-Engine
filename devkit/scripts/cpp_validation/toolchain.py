@@ -251,10 +251,17 @@ def sanitizer_env(phase: str, env: dict[str, str]) -> None:
     env.pop("ASAN_OPTIONS", None)
     env.pop("UBSAN_OPTIONS", None)
     env.pop("TSAN_OPTIONS", None)
+    env.pop("LSAN_OPTIONS", None)
     if phase == "asan":
         # detect_leaks=0: LeakSanitizer is not supported on Windows / Apple arm64 and is noisy
         # under the software Vulkan drivers; keep the setting identical on every host.
         env["ASAN_OPTIONS"] = "halt_on_error=1:abort_on_error=1:detect_leaks=0:symbolize=1:print_summary=1"
+    elif phase == "lsan":
+        # fast_unwind_on_malloc=0: full allocation stacks through libraries built without frame
+        # pointers, so that a suppression can match the function that is really responsible.
+        env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1:symbolize=1:print_summary=1:fast_unwind_on_malloc=0"
+        suppressions = Path(__file__).with_name("lsan-suppressions.txt")
+        env["LSAN_OPTIONS"] = f"suppressions='{suppressions}':print_suppressions=1"
     elif phase == "ubsan":
         env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
     elif phase == "tsan":
@@ -338,7 +345,7 @@ def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bo
     # Sanitizers go through the project's CV_SANITIZE option (cmake/Sanitizers.cmake), not
     # through CMAKE_*_FLAGS: with clang-cl CMake links with lld-link, which ignores -fsanitize,
     # and CMAKE_CXX_FLAGS on the command line replaces CMake's defaults (/EHsc).
-    if phase == "asan":
+    if phase in ("asan", "lsan"):
         args.append("-DCV_SANITIZE=address")
     elif phase == "ubsan":
         args.append("-DCV_SANITIZE=undefined")

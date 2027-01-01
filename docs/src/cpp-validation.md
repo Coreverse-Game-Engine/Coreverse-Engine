@@ -1,4 +1,4 @@
-# C++ validation (debugger, AddressSanitizer, UBSan)
+# C++ validation (debugger, AddressSanitizer, LeakSanitizer, UBSan)
 
 `devkit/scripts/run_cpp_validation.py` builds the engine three times and runs the complete CTest suite
 on each build:
@@ -7,6 +7,7 @@ on each build:
 | --- | --- | --- |
 | `debugger` | normal `RelWithDebInfo` | every test executable, one at a time, under lldb (or gdb on Linux) |
 | `asan` | `-DCV_SANITIZE=address` | memory errors (AddressSanitizer) |
+| `lsan` | the `asan` build, run again | memory leaks (LeakSanitizer), Linux only, without `gpu` and `gui` tests |
 | `ubsan` | `-DCV_SANITIZE=undefined` | undefined behavior (UBSan) |
 
 It is plain Python (standard library only) and runs on Windows, Linux and macOS. It replaces the former
@@ -56,7 +57,7 @@ permission the first time (Developer Tools access).
 
 | Option | Meaning |
 | --- | --- |
-| `--phase NAME` | `debugger`, `asan` or `ubsan`; repeatable. `lldb` / `gdb` select the debugger phase with that debugger |
+| `--phase NAME` | `debugger`, `asan`, `lsan`, `ubsan`, `tsan`, `tidy` or `cppcheck`; repeatable. `lldb` / `gdb` select the debugger phase with that debugger |
 | `--debugger auto\|lldb\|gdb\|none` | debugger of the debugger phase |
 | `--compiler auto\|clang\|gcc` | Linux compiler |
 | `--config NAME` | CMake configuration (default `RelWithDebInfo`) |
@@ -146,6 +147,23 @@ are `logs/cppcheck_report.txt` and `logs/cppcheck_{plain,qt}.xml`.
 python devkit/scripts/run_cpp_validation.py --phase cppcheck --update-cppcheck-baseline
 ```
 
+## LeakSanitizer
+
+`--phase lsan` runs the tests of the `asan` build once more with leak detection switched on (the
+`asan` phase itself keeps it off, so a leak does not hide a memory error). It needs no build of its
+own. The `gpu` and `gui` tests are left out: drivers and GUI libraries keep allocations until the
+process exits. On Windows and macOS the summary reports the phase as SKIPPED.
+
+LeakSanitizer stops the threads of the process with `ptrace`. It therefore does not work under a
+debugger, and a container needs the `SYS_PTRACE` capability (the `linux` job has it).
+
+Fix a leak in engine code. Only memory that a third-party library keeps on purpose goes into
+`devkit/scripts/cpp_validation/lsan-suppressions.txt`, with the reason.
+
+```bash
+python3 devkit/scripts/run_cpp_validation.py --phase lsan
+```
+
 ## ThreadSanitizer
 
 `--phase tsan` builds with `CV_SANITIZE=thread` and runs every CTest test except the `gpu` ones (the
@@ -168,7 +186,8 @@ python3 devkit/scripts/run_cpp_validation.py --phase tsan
 
 | Job | Phases | Runs |
 |---|---|---|
-| `linux`, `windows`, `macos` | `debugger`, `asan`, `ubsan` | Linux always, the others nightly |
+| `linux` | `debugger`, `asan`, `lsan`, `ubsan` | always |
+| `windows`, `macos` | `debugger`, `asan`, `ubsan` | nightly |
 | `static` | `tidy`, `cppcheck` | always, on Linux |
 | `tsan` | `tsan` | always, on Linux |
 

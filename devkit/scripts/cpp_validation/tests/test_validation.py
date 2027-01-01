@@ -200,6 +200,20 @@ class ThreadSanitizerTests(unittest.TestCase):
         self.assertIn("tsan-suppressions.txt", env["TSAN_OPTIONS"])
 
 
+class LeakSanitizerTests(unittest.TestCase):
+    def test_environment(self):
+        env: dict[str, str] = {"LSAN_OPTIONS": "stale"}
+        toolchain.sanitizer_env("lsan", env)
+        self.assertIn("detect_leaks=1", env["ASAN_OPTIONS"])
+        self.assertIn("lsan-suppressions.txt", env["LSAN_OPTIONS"])
+
+    def test_other_phases_do_not_look_for_leaks(self):
+        env: dict[str, str] = {"LSAN_OPTIONS": "stale"}
+        toolchain.sanitizer_env("asan", env)
+        self.assertIn("detect_leaks=0", env["ASAN_OPTIONS"])
+        self.assertNotIn("LSAN_OPTIONS", env)
+
+
 class LabelExclusionTests(unittest.TestCase):
     def test_label_exclusion_arguments(self):
         from cpp_validation.ctest_tools import label_exclusion

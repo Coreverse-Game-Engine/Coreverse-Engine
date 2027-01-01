@@ -19,6 +19,7 @@ from .host import CONFIG_DEFAULT, GENERATOR, HostError, build_profile
 PHASES = (
     ("debugger", "Debugger"),
     ("asan", "AddressSanitizer"),
+    ("lsan", "LeakSanitizer"),
     ("ubsan", "UndefinedBehaviorSanitizer"),
     ("tsan", "ThreadSanitizer"),
     ("tidy", "clang-tidy"),
@@ -54,7 +55,7 @@ def repo_root() -> Path:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="run_cpp_validation.py",
-        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, UBSan, TSan, "
+        description="Coreverse Engine C++ validation: tests under a debugger, AddressSanitizer, LeakSanitizer, UBSan, TSan, "
                     "clang-tidy and cppcheck (Windows, Linux, macOS).",
     )
     parser.add_argument("--phase", action="append",
@@ -250,6 +251,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
             continue
 
+        if phase == "lsan" and profile.system != "linux":
+            result.not_applicable = "The LeakSanitizer phase runs on Linux only; run it on Linux (WSL2) or CI."
+            print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
+            continue
+
         print_status("")
         if phase == "cppcheck":
             print_status(f"{position}: analyse the C++ sources")
@@ -294,6 +300,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             # The Vulkan loader, layer and drivers are not instrumented: CPU tests only.
             cpu_only = replace(ctx, exclude_labels=tuple(dict.fromkeys((*ctx.exclude_labels, "gpu"))))
             ok, count, failures, skipped = run_ctest_phase(cpu_only, phase, phase_env)
+        elif phase == "lsan":
+            # CPU tests without a window: Vulkan drivers and GUI libraries keep allocations
+            # until the process exits, which would bury the engine's own leaks.
+            narrowed = replace(ctx, exclude_labels=tuple(dict.fromkeys((*ctx.exclude_labels, "gpu", "gui"))))
+            ok, count, failures, skipped = run_ctest_phase(narrowed, phase, phase_env)
         else:
             ok, count, failures, skipped = run_ctest_phase(ctx, phase, phase_env)
         result.tested = ok
