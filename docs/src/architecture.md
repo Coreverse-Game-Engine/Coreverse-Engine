@@ -58,7 +58,7 @@ engine/
 * **`ffi`** is a C ABI over the Rust core (`cbindgen` generates `ffi.h`; Corrosion builds and links the static
   library from CMake). It exposes logging, the VFS, build info, and platform information and directories; the other
   Rust crates are not exposed to C++.
-* **`cv-ffi`** wraps that ABI in C++ RAII types (`Logger`, `DiagnosticBuilder`, `vfs::*`, `platform::*`).
+* **`cv-ffi`** wraps that ABI in C++ RAII types (`Logger`, `DiagnosticBuilder`, `vfs::*`, `platform::*`, `scene::Scene` for the worlds of both object models).
 * **`renderer`** is deliberately independent of Rust and of Qt. It talks to the GPU through the backend-neutral
   `RenderDevice` interface; only a Vulkan backend exists.
 * **`cv-math`** is header-only and dependency-free, so the renderer, the editor and tests can all use it.

@@ -430,6 +430,8 @@ fn required_out<'a, T>(ptr: *mut T, name: &str) -> Result<&'a mut T, Failure> {
     unsafe { ptr.as_mut() }.ok_or_else(|| Failure::argument(format!("{name} was null")))
 }
 
+use crate::scene::{model_from_number, model_number};
+
 fn platform_from(number: u8) -> Result<Platform, Failure> {
     Platform::ALL
         .get(usize::from(number))
@@ -681,7 +683,8 @@ pub unsafe extern "C" fn ffi_project_open(path: *const c_char, flags: u32) -> bo
 /// `description`, `author` and `engine_version` may be null (no description, no author, this engine). `engine_version`
 /// is `major.minor.patch`. `platforms` is a mask of the platforms that get a `Build/<Platform>/Build.toml`
 /// ([`FFI_PROJECT_PLATFORMS_ALL`] for all, 0 for none). Without `overwrite` a project folder that exists and is not
-/// empty is refused ([`FFI_PROJECT_ERROR_ALREADY_EXISTS`]); nothing is ever deleted.
+/// empty is refused ([`FFI_PROJECT_ERROR_ALREADY_EXISTS`]); nothing is ever deleted. `object_model` is one of the
+/// `FFI_OBJECT_MODEL_*` constants and is fixed from now on.
 ///
 /// # Safety
 /// `parent` and `name` must be valid null-terminated strings; `description`, `author` and `engine_version` must be null
@@ -695,6 +698,7 @@ pub unsafe extern "C" fn ffi_project_create(
     engine_version: *const c_char,
     platforms: u32,
     overwrite: bool,
+    object_model: u8,
 ) -> bool {
     run(|| {
         // SAFETY: forwarded from the caller's contract.
@@ -709,7 +713,10 @@ pub unsafe extern "C" fn ffi_project_create(
         };
         let mut options = CreateOptions::new(name)
             .with_platforms(platforms_from_mask(platforms)?)
-            .with_overwrite(overwrite);
+            .with_overwrite(overwrite)
+            .with_object_model(model_from_number(object_model).ok_or_else(|| {
+                Failure::argument(format!("{object_model} is not an object model"))
+            })?);
         if let Some(description) = description {
             options = options.with_description(description);
         }
@@ -779,6 +786,8 @@ pub struct ProjectInfo {
     pub stored_format_version: u32,
     /// How many warnings [`ffi_project_warnings`] gives.
     pub warning_count: usize,
+    /// The object model of the project, one of the `FFI_OBJECT_MODEL_*` constants.
+    pub object_model: u8,
 }
 
 /// Fills `out` with what is known about the current project ([`FFI_PROJECT_ERROR_NO_PROJECT_OPEN`] if none is open).
@@ -807,6 +816,7 @@ pub unsafe extern "C" fn ffi_project_info(out: *mut ProjectInfo) -> bool {
                 manifest_migrated: report.manifest_migrated,
                 stored_format_version: report.stored_format_version,
                 warning_count: report.warnings.len(),
+                object_model: model_number(manifest.object_model()),
             };
             Ok(())
         })
@@ -1395,6 +1405,7 @@ pub unsafe extern "C" fn ffi_project_build_config_save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::FFI_OBJECT_MODEL_ECS;
 
     fn c(text: &str) -> CString {
         CString::new(text).unwrap()
@@ -1570,7 +1581,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 FFI_PROJECT_PLATFORMS_ALL,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert_eq!(error_code(), FFI_PROJECT_ERROR_INVALID_FIELD);
             assert!(!ffi_project_create(
@@ -1580,7 +1592,8 @@ mod tests {
                 std::ptr::null(),
                 c("1.2").as_ptr(),
                 FFI_PROJECT_PLATFORMS_ALL,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert_eq!(error_code(), FFI_PROJECT_ERROR_INVALID_FIELD);
             assert!(!ffi_project_create(
@@ -1590,7 +1603,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 1 << 9,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert_eq!(error_code(), FFI_PROJECT_ERROR_INVALID_ARGUMENT);
             assert!(events().is_empty(), "failed calls publish nothing");
@@ -1603,6 +1617,7 @@ mod tests {
                 version.as_ptr(),
                 0b11, // Windows and Linux
                 false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert!(ffi_project_is_open());
             let seen = events();
@@ -1626,7 +1641,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert_eq!(error_code(), FFI_PROJECT_ERROR_ALREADY_EXISTS);
             assert_eq!(error_diagnostic().as_deref(), Some("CV-PROJ-CREATE-0001"));
@@ -1856,7 +1872,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             let kinds: Vec<u8> = events().iter().map(|e| e.0).collect();
             assert_eq!(
@@ -1952,7 +1969,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                false
+                false,
+                FFI_OBJECT_MODEL_ECS,
             ));
             assert!(events().is_empty());
             ffi_project_shutdown();

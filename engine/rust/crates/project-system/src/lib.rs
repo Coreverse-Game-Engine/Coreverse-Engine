@@ -9,7 +9,7 @@
 //! # What is here today
 //!
 //! * [`ProjectManifest`] ([`manifest`]): the validated identity of a project: [`ProjectId`], name, description,
-//!   engine version, author and creation time. A manifest cannot hold a value a project cannot have; see
+//!   engine version, author, creation time and [`ObjectModel`] (ECS or OOP). A manifest cannot hold a value a project cannot have; see
 //!   [`validate_name`] for what a name may be.
 //! * The [`file`](mod@crate::file) module: the `.coreproject` file. Plain pretty JSON that the files of `project-generator` already
 //!   are; [`read_manifest`] and [`write_manifest`] work on any `fs::FileSystem`, [`manifest_from_str`] and
@@ -83,6 +83,8 @@ pub mod settings;
 pub mod start;
 mod textio;
 pub mod user_settings;
+
+pub use object_system::ObjectModel;
 
 pub use build_config::{BUILD_CONFIG_FILE_NAME, BuildConfig, OptimizationLevel};
 pub use create::CreateOptions;

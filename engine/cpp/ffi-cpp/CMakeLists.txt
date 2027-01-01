@@ -27,6 +27,7 @@ add_library(cv-ffi STATIC
         src/Memory.cpp
         src/Keys.cpp
         src/Window.cpp
+        src/Scene.cpp
 )
 
 add_library(cv-ffi::cv-ffi ALIAS cv-ffi)

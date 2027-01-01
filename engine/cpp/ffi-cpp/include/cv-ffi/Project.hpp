@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "cv-ffi/Platform.hpp"
+#include "cv-ffi/Scene.hpp"
 #include "cv-ffi/Vfs.hpp"
 
 /// C++ wrapper over the `ffi_project_*` functions (engine/rust/crates/ffi/src/project.rs, backed by the
@@ -38,6 +39,9 @@ namespace cv_ffi::project {
 /// The platforms of a project. Same type and numbering as `cv_ffi::platform::Platform` (and the
 /// `FFI_PROJECT_PLATFORM_*` constants); "no platform" is `std::nullopt` in the optional fields below.
 using cv_ffi::platform::Platform;
+
+/// ECS or OOP; the same type `cv_ffi::scene::Scene::Create` takes.
+using cv_ffi::scene::ObjectModel;
 
 /// A set of platforms: bit *n* is the platform with number *n* (`Windows` = bit 0 ... `IOS` = bit 4).
 using PlatformMask = std::uint32_t;
@@ -170,6 +174,8 @@ struct Info {
     std::uint32_t storedFormatVersion = 0;
     /// How many warnings `Warnings()` gives.
     std::size_t warningCount = 0;
+    /// Chosen when the project was created.
+    ObjectModel objectModel = ObjectModel::Ecs;
 };
 
 /// The values `Create()` needs and their defaults (those of `project_system::CreateOptions`).
@@ -184,6 +190,8 @@ struct CreateOptions {
     PlatformMask platforms = kAllPlatforms;
     /// Allow a non-empty folder (nothing is deleted; the files the scaffold writes are replaced).
     bool overwrite = false;
+    /// Cannot be changed later.
+    ObjectModel objectModel = ObjectModel::Ecs;
 };
 
 /// The settings of a project (`SettingsKind::Project` / `User`) or the two put together (`Effective`).

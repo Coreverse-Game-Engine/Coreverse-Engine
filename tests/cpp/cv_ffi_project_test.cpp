@@ -233,6 +233,7 @@ void TestCreateAndInfo(const TempDir& temp, Recorder& recorder)
     options.description = "A test project";
     options.author = "Ada";
     options.platforms = project::ToMask(Platform::Windows) | project::ToMask(Platform::Linux);
+    options.objectModel = project::ObjectModel::Oop;
     const auto created = project::Create(Utf8(temp.Path()), options);
     Check(created.has_value(), "Create succeeds");
     if (!created) {
@@ -257,6 +258,7 @@ void TestCreateAndInfo(const TempDir& temp, Recorder& recorder)
     }
     Check(info->name == "My Game", "name");
     Check(info->description == "A test project", "description");
+    Check(info->objectModel == project::ObjectModel::Oop, "the object model chosen at creation");
     Check(info->author == std::optional<std::string>("Ada"), "author");
     Check(!info->engineVersion.empty(), "engine version");
     Check(info->createdAt.has_value(), "a created project has a creation time");

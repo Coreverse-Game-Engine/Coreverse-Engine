@@ -22,6 +22,7 @@ ccore = { path = "../ccore" }
 event = { path = "../event", optional = true }
 fs = { path = "../fs" }
 log-core = { path = "../log-core", optional = true }
+object-system = { path = "../object-system" }
 platform = { path = "../platform", optional = true }
 reflection = { path = "../reflection" }
 root = { path = "../../common/root" }

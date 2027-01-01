@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use camino::Utf8PathBuf;
 use clap::{Parser, Subcommand};
-use project_generator::{Platform, ProjectOptions, generate};
+use project_generator::{ObjectModel, Platform, ProjectOptions, generate};
 
 /// Creates Coreverse projects.
 #[derive(Parser)]
@@ -41,6 +41,9 @@ enum Command {
         /// Use the project folder even if it exists and is not empty (nothing is deleted).
         #[arg(long)]
         overwrite: bool,
+        /// The object model of the project: `ecs` or `oop`. It cannot be changed later.
+        #[arg(long, default_value = "ecs")]
+        object_model: ObjectModel,
     },
 }
 
@@ -58,8 +61,11 @@ fn main() -> Result<()> {
             engine_version,
             platforms,
             overwrite,
+            object_model,
         } => {
-            let mut options = ProjectOptions::new(&name).overwrite(overwrite);
+            let mut options = ProjectOptions::new(&name)
+                .overwrite(overwrite)
+                .with_object_model(object_model);
             if let Some(description) = description {
                 options = options.with_description(description);
             }

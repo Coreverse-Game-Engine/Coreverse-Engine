@@ -12,6 +12,7 @@ Corrosion links the static library. The C++ side never calls the raw functions d
 | Window event loop and input                   | `platform` (`window`, `input`) | `cv_ffi::window::Run()`, `Context`, `Event` (see [Runtime](runtime.md))    |
 | Memory counters, budgets and leak report      | `memory`                       | `cv_ffi::memory::*`, `TrackedAllocation`, `TrackingResource`               |
 | Projects (open, create, settings, builds, recents) | `project-system`          | `cv_ffi::project::*`, see [Project functions](#project-functions)          |
+| Scenes of either object model                 | `object-system`, `ecs`, `oop`  | `cv_ffi::scene::Scene`, see [Scene functions](#scene-functions)            |
 | Build info                                    | `ffi`                          | `cv_ffi::BuildInfoString()`                                                |
 
 ## Platform functions
@@ -129,8 +130,28 @@ messages (including Vulkan validation output) to the Rust logger.
 memory layout, so matrices can cross the boundary as plain floats. The golden test keeps both in sync
 (see [Math](math.md)).
 
-## The ECS world is not exposed
+## Scene functions
 
-The `ecs` crate has no C interface. The C++ side will reach worlds through a model-neutral C ABI over the `Scene`
-trait of `object-system`, built once when `oop` exists, not through ECS types; queries, systems and change ticks stay
-Rust-only. The reasons and the constraints for that API are in [ECS](ecs.md), "The FFI decision".
+`ffi_scene_*` (module `ffi::scene`) is one C ABI over the `Scene` trait of `object-system`, so C++ works with an ECS and
+an OOP project in the same way; `cv_ffi::scene::Scene` (`cv-ffi/Scene.hpp`) wraps it. ECS queries, systems, change
+ticks and OOP behaviours stay Rust-only (see [ECS](ecs.md), "The FFI decision").
+
+* **Handle.** `Scene::Create(ObjectModel)` makes an empty scene with the standard components. Rust game code makes a
+  scene with its own component types, registers them in a `TypeRegistry`, and hands both over with
+  `ffi::scene::SceneHandle::new(scene, registry).into_raw()`; C++ takes it with `Scene::Adopt`. The handle is owned and
+  **not** thread safe.
+* **Objects** are `ObjectId`s (`uint64_t` on the C side, `FFI_OBJECT_NONE` for "none"). They are valid in their scene
+  only; `Uuid` / `FindByUuid` give the persistent id.
+* **Hierarchy and flags:** `CreateObject`, `DestroyObject` (with descendants), `Roots`, `Children`, `Parent`,
+  `SetParent`, `Name`, `SetName`, `IsEnabled`, `IsActive`, `SetEnabled`.
+* **Components** are named by type path and cross as JSON: `ComponentTypes`, `GetComponent`, `AddComponent`,
+  `SetComponent` (replaces the whole value in place, so the order of components does not change), `RemoveComponent`.
+  Unknown types give `NotRegistered`; unknown or missing fields give `InvalidData` and change nothing.
+* **Whole scene:** `Update(deltaSeconds)`, `SaveJson`, `LoadJson` (a document of either model, all or nothing).
+* **Errors:** `std::expected<T, cv_ffi::scene::Error>` with an `ErrorKind` (the `FFI_SCENE_ERROR_*` numbers).
+
+The model of a project is `object_model` in its `.coreproject` manifest (`"ecs"` or `"oop"`, missing means `"ecs"`).
+It is chosen at creation (`cv_ffi::project::CreateOptions::objectModel`, `project-generator --object-model`) and read
+with `cv_ffi::project::Info::objectModel`.
+
+Test: `cv_ffi_scene_test` runs the same cases on both models.

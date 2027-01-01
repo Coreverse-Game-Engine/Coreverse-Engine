@@ -1,5 +1,13 @@
 # PROGRESS.md
-Last changed 19.12.2026 by KING-MASTER2012.
+Last changed 01.01.2027 by KING-MASTER2012.
+
+## What happened compared to the previous commit? (oop plan, O10: project and editor connection)
+- `engine/rust/crates/project-system`: the manifest has `object_model` (`"ecs"` / `"oop"`, missing means `ecs`), set at creation (`CreateOptions::with_object_model`); `tools/project-generator` has `--object-model`.
+- `engine/rust/crates/ffi`: new `src/scene.rs` (`ffi_scene_*`, a model-neutral C ABI over `Scene`); `ffi_project_create` takes an `object_model` and `ProjectInfo` returns it (ABI change).
+- `engine/cpp/ffi-cpp`: new `cv_ffi::scene::Scene`; `CreateOptions::objectModel`, `Info::objectModel`.
+- tests: `tests/cpp/cv_ffi_scene_test.cpp` (both models); additions to the Rust tests and `cv_ffi_project_test`.
+- docs: `ffi.md`, `introduction.md`, `architecture.md`, `oop.md`.
+- not in O10: choosing the model in the editor's New Project dialog, a scene panel in the editor.
 
 ## What happened compared to the previous commit? (oop plan, O9: hardening)
 - `engine/rust/crates/oop`: whether an object is active is stored per object instead of walking its ancestors; new `OopScene::destroy_many` (also used for `destroy` commands that follow one another); the world transforms are recomputed only after something may have changed them; new `benches/oop_bench.rs` (new dev-dependency `criterion`) and `tests/hardening.rs`.
