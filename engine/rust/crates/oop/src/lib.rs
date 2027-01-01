@@ -1,4 +1,4 @@
-//! `oop` — the classic object model of the Coreverse Engine (plan milestone O8: transforms and scenes).
+//! `oop` — the classic object model of the Coreverse Engine (plan milestone O9: hardening).
 //!
 //! In this model the world is a tree of **objects**; an object has a name, a persistent id, an enabled flag, and
 //! **components**; a component that also implements [`Behaviour`] is updated every frame and told when it starts, is

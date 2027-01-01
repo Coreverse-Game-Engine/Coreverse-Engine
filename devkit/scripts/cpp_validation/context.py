@@ -36,4 +36,5 @@ class Context:
         return self.root / "vcpkg_installed" / self.profile.triplet
 
     def build_dir(self, phase: str) -> Path:
-        return self.build_root / f"validation-{phase}"
+        # LeakSanitizer is part of the AddressSanitizer runtime: same build, other run options.
+        return self.build_root / f"validation-{'asan' if phase == 'lsan' else phase}"

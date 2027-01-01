@@ -133,12 +133,14 @@ jobs:
                       . -> build/validation-ubsan/cargo/build
                   save-if: ${{ github.ref_name == github.event.repository.default_branch }}
 
-            - name: Validation (debugger, AddressSanitizer, UBSan)
+            # lsan re-runs the asan build with leak detection on; it needs the ptrace right
+            # that this job already has for gdb.
+            - name: Validation (debugger, AddressSanitizer, LeakSanitizer, UBSan)
               shell: bash
               run: |
                   xvfb-run -a --server-args="-screen 0 1280x800x24" \
                       python3 devkit/scripts/run_cpp_validation.py --debugger gdb \
-                          --phase debugger --phase asan --phase ubsan $VALIDATION_ARGS
+                          --phase debugger --phase asan --phase lsan --phase ubsan $VALIDATION_ARGS
 
             - name: Save vcpkg binary cache
               if: ${{ !cancelled() && steps.vcpkg-cache.outputs.hit != 'true' && github.ref_name == github.event.repository.default_branch }}

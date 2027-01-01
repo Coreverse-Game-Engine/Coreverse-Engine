@@ -1,0 +1,5 @@
+# LeakSanitizer suppressions for the "lsan" phase (docs/src/cpp-validation.md).
+#
+# Only for memory that a third-party library keeps on purpose. Never suppress a leak in
+# engine code: fix it. Format: "leak:<substring of a function, file or module name>".
+# Qt is linked statically in CI, so a module name does not match it; name the function.
