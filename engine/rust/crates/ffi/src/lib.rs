@@ -97,6 +97,11 @@ pub mod platform_run;
 /// last-error convention as `vfs`; see the module docs.
 pub mod project;
 
+/// Scene FFI surface: a model-neutral C ABI over `object_system::Scene`, the same for ECS and OOP projects:
+/// hierarchy, names, flags, components as JSON, update, save and load. Its own thread-local last error; see the
+/// module docs.
+pub mod scene;
+
 /// The Android entry point (`android_main`) that starts the C++ application's
 /// `cv_android_main` and lends it the `AndroidApp` for `ffi_platform_run`.
 #[cfg(target_os = "android")]

@@ -191,6 +191,14 @@ target_link_libraries(cv_ffi_window_test PRIVATE cv-ffi::cv-ffi compiler_warning
 target_link_libraries(cv_ffi_window_test PRIVATE GTest::gtest_main)
 cv_discover_gtests(cv_ffi_window_test ffi)
 
+# OOP plan milestone O10 proof: cv_ffi::scene against the real Rust library -- hierarchy and components of an ECS
+# and of an OOP scene through the same calls, and a scene moved from one model to the other.
+add_executable(cv_ffi_scene_test cv_ffi_scene_test.cpp)
+target_link_libraries(cv_ffi_scene_test PRIVATE cv-ffi::cv-ffi compiler_warnings)
+
+target_link_libraries(cv_ffi_scene_test PRIVATE GTest::gtest_main)
+cv_discover_gtests(cv_ffi_scene_test ffi)
+
 # Renderer M7 proof, part 1: the `.cvtex` texture file format and the built-in checker texture
 # (renderer/TextureFile.hpp) - round trips, every way a file can be damaged, a header that lies about a
 # huge size. Pure CPU: links the renderer library but never creates a device, so it needs no Vulkan

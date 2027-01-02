@@ -13,9 +13,12 @@
 //!   "description": "",
 //!   "engine_version": "0.1.0",
 //!   "author": "Ada",
-//!   "created_at": "2026-12-12T09:30:00Z"
+//!   "created_at": "2026-12-12T09:30:00Z",
+//!   "object_model": "ecs"
 //! }
 //! ```
+//!
+//! `object_model` is `"ecs"` or `"oop"`; a file without it is an ECS project.
 //!
 //! The file is *not* wrapped in the versioned envelope of `serialization`. Its own `format_version` field is the
 //! version of the format, and the reader puts the envelope around the data in memory, so the migrations of the
@@ -72,6 +75,8 @@ struct ManifestFile {
     author: Option<String>,
     #[reflect(default)]
     created_at: String,
+    #[reflect(default)]
+    object_model: String,
 }
 
 impl ManifestFile {
@@ -84,6 +89,7 @@ impl ManifestFile {
             engine_version: manifest.engine_version().to_string(),
             author: manifest.author().map(str::to_owned),
             created_at: manifest.created_at().unwrap_or_default().to_owned(),
+            object_model: manifest.object_model().as_str().to_owned(),
         }
     }
 
@@ -95,6 +101,7 @@ impl ManifestFile {
             &self.engine_version,
             self.author.as_deref(),
             &self.created_at,
+            &self.object_model,
         )
     }
 }
@@ -268,6 +275,7 @@ mod tests {
     use camino::Utf8PathBuf;
     use ccore::Version;
     use fs::MemoryFileSystem;
+    use object_system::ObjectModel;
     use reflection::Typed;
 
     const ID: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
@@ -335,7 +343,7 @@ mod tests {
     fn writes_the_documented_shape() {
         let text = manifest_to_string(&sample()).unwrap();
         let expected = format!(
-            "{{\n  \"format_version\": 1,\n  \"id\": \"{ID}\",\n  \"name\": \"My Game\",\n  \"description\": \"A game.\\nWith two lines.\",\n  \"engine_version\": \"0.1.0\",\n  \"author\": \"Ada\",\n  \"created_at\": \"2026-12-12T09:30:00Z\"\n}}\n"
+            "{{\n  \"format_version\": 1,\n  \"id\": \"{ID}\",\n  \"name\": \"My Game\",\n  \"description\": \"A game.\\nWith two lines.\",\n  \"engine_version\": \"0.1.0\",\n  \"author\": \"Ada\",\n  \"created_at\": \"2026-12-12T09:30:00Z\",\n  \"object_model\": \"ecs\"\n}}\n"
         );
         assert_eq!(text, expected);
     }
@@ -390,6 +398,27 @@ mod tests {
         assert!(read.is_clean());
         assert_eq!(read.manifest.description(), "");
         assert_eq!(read.manifest.created_at(), None);
+    }
+
+    #[test]
+    fn a_file_without_object_model_is_an_ecs_project() {
+        assert_eq!(
+            read(GENERATOR_OUTPUT).unwrap().manifest.object_model(),
+            ObjectModel::Ecs
+        );
+    }
+
+    #[test]
+    fn the_object_model_round_trips_and_is_checked() {
+        let oop = sample().with_object_model(ObjectModel::Oop);
+        let text = manifest_to_string(&oop).unwrap();
+        assert!(text.contains("\"object_model\": \"oop\""));
+        assert_eq!(read(&text).unwrap().manifest, oop);
+
+        match read(&text.replace("\"oop\"", "\"actors\"")) {
+            Err(ProjectError::InvalidField { field, .. }) => assert_eq!(field, "object_model"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

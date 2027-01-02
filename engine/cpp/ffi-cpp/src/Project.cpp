@@ -325,7 +325,8 @@ Result<void> Create(std::string_view parent, const CreateOptions& options)
             options.author ? options.author->c_str() : nullptr,
             options.engineVersion ? options.engineVersion->c_str() : nullptr,
             options.platforms,
-            options.overwrite
+            options.overwrite,
+            static_cast<std::uint8_t>(options.objectModel)
         )) {
         return std::unexpected(LastError());
     }
@@ -385,6 +386,7 @@ Result<Info> GetInfo()
     info.manifestMigrated = raw.manifest_migrated;
     info.storedFormatVersion = raw.stored_format_version;
     info.warningCount = static_cast<std::size_t>(raw.warning_count);
+    info.objectModel = static_cast<ObjectModel>(raw.object_model);
     return info;
 }
 

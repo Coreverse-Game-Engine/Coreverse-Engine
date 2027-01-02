@@ -26,6 +26,11 @@ platform-crate = { package = "platform", path = "../platform" }
 # own `memory` FFI module (src/memory.rs).
 memory-crate = { package = "memory", path = "../memory" }
 camino.workspace = true
+ecs = { path = "../ecs" }
+object-system = { path = "../object-system" }
+oop = { path = "../oop" }
+reflection = { path = "../reflection" }
+serialization = { path = "../serialization" }
 event = { path = "../event" }
 fs = { path = "../fs" }
 project-system = { path = "../project-system", features = [

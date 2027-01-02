@@ -1,7 +1,7 @@
 # Classic object model (`oop`)
 
 `engine/rust/crates/oop` is the classic object model of the engine, the one a project chooses with
-`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O9**: the O2 spike, which
+`object_model = "oop"` (see [Object system](object-system.md)). It is at milestone **O10** (the project manifest and the [C ABI](ffi.md#scene-functions)); the crate itself is at **O9**: the O2 spike, which
 tested the surface of `object-system`, now has a solid core (fixed update rules, safety against a panicking
 behaviour, a self-check), the life of a behaviour, deferred commands, update phases with fixed steps and
 priorities, and searches, resources and events for behaviours, world transforms, and saving and loading. It has been hardened for very deep and very wide scenes

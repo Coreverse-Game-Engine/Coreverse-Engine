@@ -6,7 +6,7 @@
 mod error;
 
 pub use error::ProjectGeneratorError;
-pub use project_system::{BuildConfig, OptimizationLevel, Platform};
+pub use project_system::{BuildConfig, ObjectModel, OptimizationLevel, Platform};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use fs::OsFileSystem;
@@ -28,6 +28,8 @@ pub struct ProjectOptions {
     pub platforms: Vec<Platform>,
     /// Whether a project folder that exists and is not empty is used anyway.
     pub overwrite: bool,
+    /// The object model of the project.
+    pub object_model: ObjectModel,
 }
 
 impl ProjectOptions {
@@ -40,6 +42,7 @@ impl ProjectOptions {
             engine_version: project_system::engine_version().to_string(),
             platforms: Platform::ALL.to_vec(),
             overwrite: false,
+            object_model: ObjectModel::Ecs,
         }
     }
 
@@ -67,6 +70,12 @@ impl ProjectOptions {
         self
     }
 
+    /// Sets the object model (ECS unless said otherwise).
+    pub fn with_object_model(mut self, object_model: ObjectModel) -> Self {
+        self.object_model = object_model;
+        self
+    }
+
     /// Sets whether a non-empty project folder may be used.
     pub fn overwrite(mut self, overwrite: bool) -> Self {
         self.overwrite = overwrite;
@@ -87,7 +96,8 @@ impl ProjectOptions {
             .with_description(&self.description)
             .with_engine_version(engine_version)
             .with_platforms(self.platforms.clone())
-            .with_overwrite(self.overwrite);
+            .with_overwrite(self.overwrite)
+            .with_object_model(self.object_model);
         if let Some(author) = &self.author {
             options = options.with_author(author);
         }

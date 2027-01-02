@@ -9,6 +9,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use ccore::Version;
+use object_system::ObjectModel;
 use uuid::Uuid;
 
 use crate::error::{ProjectError, ProjectResult};
@@ -283,6 +284,15 @@ pub fn parse_engine_version(text: &str) -> ProjectResult<Version> {
         .map_err(|err| ProjectError::field("engine_version", err.to_string()))
 }
 
+/// The object model named in a manifest; empty (the field is missing) means ECS.
+fn parse_object_model(text: &str) -> ProjectResult<ObjectModel> {
+    if text.is_empty() {
+        return Ok(ObjectModel::Ecs);
+    }
+    text.parse::<ObjectModel>()
+        .map_err(|err| ProjectError::field("object_model", err.to_string()))
+}
+
 /// What a project is: its identity, name and the engine version it was made for.
 ///
 /// The fields are private so that a manifest is always valid; build one with [`ProjectManifest::new`] and the
@@ -308,10 +318,11 @@ pub struct ProjectManifest {
     engine_version: Version,
     author: Option<String>,
     created_at: Option<String>,
+    object_model: ObjectModel,
 }
 
 impl ProjectManifest {
-    /// A manifest with a new random id, no description, no author and no creation time.
+    /// A manifest with a new random id, no description, no author, no creation time and the ECS object model.
     ///
     /// # Errors
     ///
@@ -326,6 +337,7 @@ impl ProjectManifest {
             engine_version,
             author: None,
             created_at: None,
+            object_model: ObjectModel::Ecs,
         })
     }
 
@@ -337,6 +349,7 @@ impl ProjectManifest {
         engine_version: &str,
         author: Option<&str>,
         created_at: &str,
+        object_model: &str,
     ) -> ProjectResult<Self> {
         validate_name(name)?;
         validate_description(description)?;
@@ -350,6 +363,7 @@ impl ProjectManifest {
                 None => None,
             },
             created_at: normalize_created_at(created_at)?,
+            object_model: parse_object_model(object_model)?,
         })
     }
 
@@ -411,6 +425,21 @@ impl ProjectManifest {
     pub fn with_created_at(mut self, created_at: impl AsRef<str>) -> ProjectResult<Self> {
         self.created_at = normalize_created_at(created_at.as_ref())?;
         Ok(self)
+    }
+
+    /// The same manifest with another object model.
+    ///
+    /// The model is chosen when a project is created. Changing it afterwards converts nothing: the code of the
+    /// project was written for one model.
+    #[must_use]
+    pub fn with_object_model(mut self, object_model: ObjectModel) -> Self {
+        self.object_model = object_model;
+        self
+    }
+
+    /// The object model of the project; [`ObjectModel::Ecs`] if the manifest file does not say.
+    pub const fn object_model(&self) -> ObjectModel {
+        self.object_model
     }
 
     /// The id, which stays the same when the project is renamed or moved.
@@ -627,9 +656,11 @@ mod tests {
             "0.1.0",
             Some("  "),
             "",
+            "",
         )
         .unwrap();
         assert_eq!(m.author(), None);
         assert_eq!(m.created_at(), None);
+        assert_eq!(m.object_model(), ObjectModel::Ecs);
     }
 }

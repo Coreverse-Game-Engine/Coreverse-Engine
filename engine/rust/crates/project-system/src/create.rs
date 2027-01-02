@@ -14,6 +14,7 @@ use crate::settings::{ProjectSettings, SETTINGS_FILE_NAME, settings_to_string};
 use camino::{Utf8Path, Utf8PathBuf};
 use ccore::Version;
 use fs::FileSystem;
+use object_system::ObjectModel;
 
 const GITIGNORE: &str = include_str!("templates/gitignore.tmpl");
 const README_TEMPLATE: &str = include_str!("templates/readme.md.tmpl");
@@ -47,6 +48,8 @@ pub struct CreateOptions {
     pub overwrite: bool,
     /// The creation time as an RFC 3339 timestamp. `None` (the default) is now.
     pub created_at: Option<String>,
+    /// The object model of the project, fixed from now on. Default [`ObjectModel::Ecs`].
+    pub object_model: ObjectModel,
 }
 
 impl CreateOptions {
@@ -60,6 +63,7 @@ impl CreateOptions {
             platforms: Platform::ALL.to_vec(),
             overwrite: false,
             created_at: None,
+            object_model: ObjectModel::Ecs,
         }
     }
 
@@ -81,6 +85,13 @@ impl CreateOptions {
     #[must_use]
     pub const fn with_engine_version(mut self, engine_version: Version) -> Self {
         self.engine_version = engine_version;
+        self
+    }
+
+    /// The same options with another object model.
+    #[must_use]
+    pub const fn with_object_model(mut self, object_model: ObjectModel) -> Self {
+        self.object_model = object_model;
         self
     }
 
@@ -198,7 +209,8 @@ impl Project {
     ) -> ProjectResult<Project> {
         // 1. Check everything that can be checked without touching the file system.
         let mut manifest = ProjectManifest::new(&options.name, options.engine_version)?
-            .with_description(&options.description)?;
+            .with_description(&options.description)?
+            .with_object_model(options.object_model);
         if let Some(author) = &options.author {
             manifest = manifest.with_author(author)?;
         }
