@@ -474,6 +474,15 @@ jobs:
               shell: bash
               run: python3 devkit/scripts/run_cpp_validation.py --phase coverage --exclude-label gpu --no-validation
 
+            # The job log only shows the end of each file.
+            - name: Upload the complete logs
+              if: failure()
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: coverage-logs
+                  path: logs/
+                  if-no-files-found: ignore
+
             - name: Compiler cache statistics
               if: ${{ !cancelled() }}
               shell: bash

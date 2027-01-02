@@ -359,6 +359,8 @@ def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bo
         args.append("-DCV_SANITIZE=thread")
     elif phase == "coverage":
         args.append("-DCV_COVERAGE=ON")
+        # Makes Qt say why it was not found; its own message only names the component.
+        args.append("-DQT_DEBUG_FIND_PACKAGE=ON")
     elif phase == "tidy":
         # No C++ module scanning: its compiler flags in compile_commands.json are not clang-tidy's.
         args.append("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF")

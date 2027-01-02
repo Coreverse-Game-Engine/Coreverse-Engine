@@ -1,12 +1,28 @@
 [package]
 name = "profiler"
-description = "Placeholder for the engine's runtime profiling and instrumentation; not yet implemented"
+description = "Coreverse's runtime profiler: zones, instant events and counters recorded into per-thread buffers (see docs/src/profiler.md once M7 is done)"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["enabled"]
+# Without this feature every recording call is a no-op that the compiler removes.
+enabled = []
+
 [dependencies]
+memory = { path = "../memory" }
+platform = { path = "../platform" }
+serde_json.workspace = true
+threading = { path = "../threading" }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "profiler_bench"
+harness = false
 
 [lints]
 workspace = true

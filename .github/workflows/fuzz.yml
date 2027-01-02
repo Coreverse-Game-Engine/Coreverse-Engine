@@ -1,0 +1,60 @@
+name: Fuzz
+
+# A short round on pull requests, a long one every night. docs/src/fuzzing.md
+on:
+    pull_request:
+        paths:
+            - "engine/rust/**"
+            - "engine/cpp/renderer/**"
+            - "fuzz/**"
+            - "devkit/scripts/run_fuzz.py"
+            - ".github/workflows/fuzz.yml"
+    schedule:
+        - cron: "17 2 * * *"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: fuzz-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    fuzz:
+        name: ${{ matrix.language }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                language: [rust, cpp]
+        env:
+            SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && '60' || '900' }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Nightly Rust and cargo-fuzz
+              if: matrix.language == 'rust'
+              run: |
+                  rustup toolchain install nightly-2026-12-15 --profile minimal
+                  echo "RUSTUP_TOOLCHAIN=nightly-2026-12-15" >> "$GITHUB_ENV"
+                  cargo +nightly-2026-12-15 install --locked cargo-fuzz --version 0.13.2
+
+            - name: Clang 20
+              if: matrix.language == 'cpp'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-rt-20-dev ninja-build
+                  echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+
+            - name: Fuzz
+              run: python3 devkit/scripts/run_fuzz.py --only ${{ matrix.language }} --seconds "$SECONDS_PER_TARGET"
+
+            - name: Upload crashing inputs
+              if: failure()
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: fuzz-crashes-${{ matrix.language }}
+                  path: logs/fuzz/
+                  if-no-files-found: ignore

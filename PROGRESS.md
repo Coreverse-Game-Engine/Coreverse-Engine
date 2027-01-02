@@ -1,5 +1,34 @@
 # PROGRESS.md
-Last changed 01.01.2027 by KING-MASTER2012.
+Last changed 02.01.2027 by KING-MASTER2012.
+
+## What happened compared to the previous commit? (profiler crate, M4: threading and memory)
+- `engine/rust/crates/profiler`: new `src/jobs.rs` (`PoolObserver`: a `JobObserver` per pool with zones `<label> job` / `(high)` / `(low)` and `<label> sleep`, instants `<label> steal`; `PoolSampler`: jobs, steals, busy ms and slept ms since the previous sample) and `src/memory_counters.rs` (`MemorySampler`: bytes in use, total and per tag). New `Profiler::record_zone(name, started, duration)`; a profiler made with `new` places an `Instant` exactly. New dependencies: `threading`, `memory`. `threading` is not changed and does not know about `profiler`.
+- `examples/sample_trace.rs` uses a compute and an IO pool and the samplers.
+- note: sleep zones usually lead the self time statistics; `PoolObserver::with_sleeps(false)` leaves them out.
+- tests: new `tests/jobs.rs` (4), one more in `tests/recording.rs`.
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; `tests/jobs.rs` 30 times in a row; Miri (1.97): the integration tests pass, file system tests ignored. Not run: Windows, macOS, the rest of the workspace.
+- next: M5 (C ABI and C++ wrapper).
+
+## What happened compared to the previous commit? (profiler crate, M3: export)
+- `engine/rust/crates/profiler`: new `src/trace.rs` (`write_chrome_trace` / `save_chrome_trace` on `Capture` and `FrameHistory`: one named track per thread, a `frames` track, counter tracks, a mark for dropped events; a save goes through a temporary file) and `src/slow.rs` (`SlowFrameCapture`: saves the history when a frame is longer than a threshold; waits as many frames as the history holds, at most 8 files by default). New dependency: `serde_json`. New `examples/sample_trace.rs`.
+- tests: new `tests/trace.rs` (6; the output is parsed back with `serde_json`).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; Miri (1.97) ran before the last change of the waiting time, with the file system tests ignored. Not run: opening a trace in Perfetto, Windows, macOS, the rest of the workspace.
+- next: M4 (`threading` observer and `memory` counters).
+
+## What happened compared to the previous commit? (profiler crate, M2: frames and statistics)
+- `engine/rust/crates/profiler`: `Profiler::end_frame()` -> `Option<Frame>` (number, start, end, capture); new `src/frame.rs` (`Frame`, `FrameHistory`: the last N frames, `frame_time()`, `zone_stats()`) and `src/stats.rs` (`Distribution`: min/mean/max/p50/p95/p99, nearest rank; `ZoneStats`: calls, total, self time, per call and per frame).
+- rules: an event belongs to the frame it was recorded in (a zone: where it ends); self time is found from the times, per thread, and a parent that ends in a later frame than its children counts their time as its own; statistics are computed on demand from the stored events.
+- tests: new `tests/frames.rs` (10, exact values on a `ManualClock`).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; Miri (1.97): the integration tests pass. Not run: Windows, macOS, the rest of the workspace.
+- next: M3 (Chrome Trace JSON export).
+
+## What happened compared to the previous commit? (profiler crate, M1: the recording core)
+- `engine/rust/crates/profiler` (was a placeholder): `Profiler` (an explicit object, no global one), zones (`ZoneGuard`, `zone!`), instant events and counters, interned names (`NameId`, shared by all profilers, kept until the process ends), one fixed-capacity buffer per thread (default 16384 events; a full buffer drops the new event and counts it), `drain()` -> `Capture`. A zone is one event, written when it ends. No `unsafe`.
+- recording is off by default (`set_recording`); the cargo feature `enabled` (default) compiles it out when disabled. Dependency: `platform` (time source, so tests use `ManualClock`); dev: `criterion`.
+- tests: `tests/recording.rs` (11), `tests/disabled.rs` (1), doc tests; `benches/profiler_bench.rs`.
+- measured (`--quick`, single-core Linux container): recording off about 0.5 ns per zone; on about 70 ns per zone and 42 ns per counter (without contention).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature, rustdoc `-D warnings`. Miri (1.97): the integration tests pass. Not run: Windows, macOS, the rest of the workspace.
+- next: M2 (frames and statistics).
 
 ## What happened compared to the previous commit? (oop plan, O10: project and editor connection)
 - `engine/rust/crates/project-system`: the manifest has `object_model` (`"ecs"` / `"oop"`, missing means `ecs`), set at creation (`CreateOptions::with_object_model`); `tools/project-generator` has `--object-model`.

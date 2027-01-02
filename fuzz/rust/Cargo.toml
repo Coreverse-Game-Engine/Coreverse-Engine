@@ -1,0 +1,47 @@
+# cargo-fuzz targets for the Rust parsers and the FFI (docs/src/fuzzing.md). A workspace of its
+# own: it needs nightly, and must not be built by `cargo build --workspace`.
+[package]
+name = "coreverse-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+camino = "1.2.6"
+ffi = { path = "../../engine/rust/crates/ffi" }
+project-system = { path = "../../engine/rust/crates/project-system" }
+serialization = { path = "../../engine/rust/crates/serialization" }
+
+[workspace]
+
+[[bin]]
+name = "project_documents"
+path = "fuzz_targets/project_documents.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serialization_json"
+path = "fuzz_targets/serialization_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serialization_binary"
+path = "fuzz_targets/serialization_binary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffi_vfs_path"
+path = "fuzz_targets/ffi_vfs_path.rs"
+test = false
+doc = false
+bench = false
