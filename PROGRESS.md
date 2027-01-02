@@ -1,6 +1,12 @@
 # PROGRESS.md
 Last changed 02.01.2027 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (profiler crate, M3: export)
+- `engine/rust/crates/profiler`: new `src/trace.rs` (`write_chrome_trace` / `save_chrome_trace` on `Capture` and `FrameHistory`: one named track per thread, a `frames` track, counter tracks, a mark for dropped events; a save goes through a temporary file) and `src/slow.rs` (`SlowFrameCapture`: saves the history when a frame is longer than a threshold; waits as many frames as the history holds, at most 8 files by default). New dependency: `serde_json`. New `examples/sample_trace.rs`.
+- tests: new `tests/trace.rs` (6; the output is parsed back with `serde_json`).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; Miri (1.97) ran before the last change of the waiting time, with the file system tests ignored. Not run: opening a trace in Perfetto, Windows, macOS, the rest of the workspace.
+- next: M4 (`threading` observer and `memory` counters).
+
 ## What happened compared to the previous commit? (profiler crate, M2: frames and statistics)
 - `engine/rust/crates/profiler`: `Profiler::end_frame()` -> `Option<Frame>` (number, start, end, capture); new `src/frame.rs` (`Frame`, `FrameHistory`: the last N frames, `frame_time()`, `zone_stats()`) and `src/stats.rs` (`Distribution`: min/mean/max/p50/p95/p99, nearest rank; `ZoneStats`: calls, total, self time, per call and per frame).
 - rules: an event belongs to the frame it was recorded in (a zone: where it ends); self time is found from the times, per thread, and a parent that ends in a later frame than its children counts their time as its own; statistics are computed on demand from the stored events.

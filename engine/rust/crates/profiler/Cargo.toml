@@ -13,6 +13,7 @@ enabled = []
 
 [dependencies]
 platform = { path = "../platform" }
+serde_json.workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true }

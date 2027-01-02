@@ -17,6 +17,9 @@
 //! frame times and per zone the call count, total and self time and
 //! [percentiles](Distribution).
 //!
+//! [`FrameHistory`] and [`Capture`] can be saved as a Chrome trace ([`trace`]),
+//! and [`SlowFrameCapture`] does that by itself when a frame is too slow.
+//!
 //! Recording is **off** until it is switched on ([`Profiler::set_recording`] or
 //! [`ProfilerConfig::with_recording`]). Without the cargo feature `enabled`
 //! (on by default) it cannot be switched on and the calls compile to nothing.
@@ -42,13 +45,16 @@ mod event;
 mod frame;
 mod name;
 mod profiler;
+mod slow;
 mod stats;
+pub mod trace;
 
 pub use config::ProfilerConfig;
 pub use event::{Capture, Event, EventKind, ThreadCapture};
 pub use frame::{Frame, FrameHistory};
 pub use name::NameId;
 pub use profiler::{Profiler, ZoneGuard};
+pub use slow::SlowFrameCapture;
 pub use stats::{Distribution, ZoneStats};
 
 /// Starts a zone with a fixed name and returns its [`ZoneGuard`].
