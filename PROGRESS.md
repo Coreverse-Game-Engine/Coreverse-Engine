@@ -1,6 +1,14 @@
 # PROGRESS.md
 Last changed 02.01.2027 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (profiler crate, M4: threading and memory)
+- `engine/rust/crates/profiler`: new `src/jobs.rs` (`PoolObserver`: a `JobObserver` per pool with zones `<label> job` / `(high)` / `(low)` and `<label> sleep`, instants `<label> steal`; `PoolSampler`: jobs, steals, busy ms and slept ms since the previous sample) and `src/memory_counters.rs` (`MemorySampler`: bytes in use, total and per tag). New `Profiler::record_zone(name, started, duration)`; a profiler made with `new` places an `Instant` exactly. New dependencies: `threading`, `memory`. `threading` is not changed and does not know about `profiler`.
+- `examples/sample_trace.rs` uses a compute and an IO pool and the samplers.
+- note: sleep zones usually lead the self time statistics; `PoolObserver::with_sleeps(false)` leaves them out.
+- tests: new `tests/jobs.rs` (4), one more in `tests/recording.rs`.
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; `tests/jobs.rs` 30 times in a row; Miri (1.97): the integration tests pass, file system tests ignored. Not run: Windows, macOS, the rest of the workspace.
+- next: M5 (C ABI and C++ wrapper).
+
 ## What happened compared to the previous commit? (profiler crate, M3: export)
 - `engine/rust/crates/profiler`: new `src/trace.rs` (`write_chrome_trace` / `save_chrome_trace` on `Capture` and `FrameHistory`: one named track per thread, a `frames` track, counter tracks, a mark for dropped events; a save goes through a temporary file) and `src/slow.rs` (`SlowFrameCapture`: saves the history when a frame is longer than a threshold; waits as many frames as the history holds, at most 8 files by default). New dependency: `serde_json`. New `examples/sample_trace.rs`.
 - tests: new `tests/trace.rs` (6; the output is parsed back with `serde_json`).

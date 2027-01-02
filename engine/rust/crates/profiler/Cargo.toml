@@ -12,8 +12,10 @@ default = ["enabled"]
 enabled = []
 
 [dependencies]
+memory = { path = "../memory" }
 platform = { path = "../platform" }
 serde_json.workspace = true
+threading = { path = "../threading" }
 
 [dev-dependencies]
 criterion = { workspace = true }

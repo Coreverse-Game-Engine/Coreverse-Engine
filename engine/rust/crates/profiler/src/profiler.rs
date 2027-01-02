@@ -6,9 +6,9 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use platform::time::{Clock, TimeSource};
+use platform::time::TimeSource;
 
 use crate::buffer::ThreadBuffer;
 use crate::config::ProfilerConfig;
@@ -45,6 +45,16 @@ fn nanos(time: Duration) -> u64 {
     u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// The monotonic clock of the system, with an origin the profiler knows, so
+/// that an [`Instant`] can be turned into its time exactly.
+struct Monotonic(Instant);
+
+impl TimeSource for Monotonic {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
 /// The next frame boundary: its number and where its frame started.
 struct FrameMark {
     number: u64,
@@ -59,13 +69,16 @@ pub struct Profiler {
     events_per_thread: usize,
     time: Box<dyn TimeSource + Send + Sync>,
     frame: Mutex<FrameMark>,
+    /// One moment both as an `Instant` and as a reading of `time`.
+    anchor: (Instant, u64),
 }
 
 impl Profiler {
     /// A profiler that reads the monotonic clock of the system.
     #[must_use]
     pub fn new(config: ProfilerConfig) -> Self {
-        Self::with_time_source(config, Clock::new())
+        let origin = Instant::now();
+        Self::build(config, Box::new(Monotonic(origin)), (origin, 0))
     }
 
     /// A profiler that reads `time`, for example a
@@ -74,6 +87,15 @@ impl Profiler {
     pub fn with_time_source(
         config: ProfilerConfig,
         time: impl TimeSource + Send + Sync + 'static,
+    ) -> Self {
+        let anchor = (Instant::now(), nanos(time.now()));
+        Self::build(config, Box::new(time), anchor)
+    }
+
+    fn build(
+        config: ProfilerConfig,
+        time: Box<dyn TimeSource + Send + Sync>,
+        anchor: (Instant, u64),
     ) -> Self {
         let frame = Mutex::new(FrameMark {
             number: 0,
@@ -84,7 +106,8 @@ impl Profiler {
             registry: Arc::default(),
             recording: AtomicBool::new(config.recording()),
             events_per_thread: config.events_per_thread(),
-            time: Box::new(time),
+            time,
+            anchor,
         }
     }
 
@@ -118,6 +141,29 @@ impl Profiler {
                 start_ns: nanos(self.time.now()),
             }),
             not_send: PhantomData,
+        }
+    }
+
+    /// Records a zone that was timed elsewhere, on the calling thread.
+    ///
+    /// For a profiler made with [`Self::new`] `started` is placed exactly. With
+    /// [`Self::with_time_source`] it is placed relative to the moment the
+    /// profiler was made, which is only meaningful for a source that runs like
+    /// the system clock. A `started` before the origin counts as the origin.
+    pub fn record_zone(&self, name: NameId, started: Instant, duration: Duration) {
+        if self.is_recording() {
+            let (anchor, anchor_ns) = self.anchor;
+            let time_ns = match started.checked_duration_since(anchor) {
+                Some(after) => anchor_ns.saturating_add(nanos(after)),
+                None => anchor_ns.saturating_sub(nanos(anchor.duration_since(started))),
+            };
+            self.record(Event {
+                name,
+                time_ns,
+                kind: EventKind::Zone {
+                    duration_ns: nanos(duration),
+                },
+            });
         }
     }
 

@@ -20,6 +20,10 @@
 //! [`FrameHistory`] and [`Capture`] can be saved as a Chrome trace ([`trace`]),
 //! and [`SlowFrameCapture`] does that by itself when a frame is too slow.
 //!
+//! [`PoolObserver`] puts the jobs of a `threading` pool on the timeline,
+//! [`PoolSampler`] and [`MemorySampler`] add pool statistics and memory use as
+//! counters.
+//!
 //! Recording is **off** until it is switched on ([`Profiler::set_recording`] or
 //! [`ProfilerConfig::with_recording`]). Without the cargo feature `enabled`
 //! (on by default) it cannot be switched on and the calls compile to nothing.
@@ -43,6 +47,8 @@ mod buffer;
 mod config;
 mod event;
 mod frame;
+mod jobs;
+mod memory_counters;
 mod name;
 mod profiler;
 mod slow;
@@ -52,6 +58,8 @@ pub mod trace;
 pub use config::ProfilerConfig;
 pub use event::{Capture, Event, EventKind, ThreadCapture};
 pub use frame::{Frame, FrameHistory};
+pub use jobs::{PoolObserver, PoolSampler};
+pub use memory_counters::MemorySampler;
 pub use name::NameId;
 pub use profiler::{Profiler, ZoneGuard};
 pub use slow::SlowFrameCapture;

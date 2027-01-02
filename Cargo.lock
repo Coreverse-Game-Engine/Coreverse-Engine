@@ -1472,8 +1472,10 @@ name = "profiler"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "memory",
  "platform",
  "serde_json",
+ "threading",
 ]
 
 [[package]]

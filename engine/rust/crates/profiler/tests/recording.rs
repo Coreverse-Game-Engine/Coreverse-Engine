@@ -204,3 +204,21 @@ fn draining_while_threads_record_loses_nothing() {
     assert_eq!(last.dropped_count(), 0);
     assert_eq!(seen + last.event_count(), THREADS * EVENTS);
 }
+
+#[test]
+fn a_zone_timed_elsewhere_is_placed_by_its_instant() {
+    let profiler = Profiler::new(ProfilerConfig::new().with_recording(true));
+    let name = NameId::intern("elsewhere");
+    let outer = profiler.zone(NameId::intern("around"));
+    let started = std::time::Instant::now();
+    std::thread::sleep(Duration::from_millis(1));
+    profiler.record_zone(name, started, started.elapsed());
+    drop(outer);
+    let events = profiler.drain().threads[0].events.clone();
+    let span = |i: usize| match events[i].kind {
+        EventKind::Zone { duration_ns } => (events[i].time_ns, events[i].time_ns + duration_ns),
+        other => panic!("not a zone: {other:?}"),
+    };
+    let (inner, around) = (span(0), span(1));
+    assert!(around.0 <= inner.0 && inner.1 <= around.1);
+}
