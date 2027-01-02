@@ -5,6 +5,7 @@
 - [Architecture](architecture.md)
 - [Building and testing](building.md)
 - [C++ validation](cpp-validation.md)
+- [Fuzzing](fuzzing.md)
 - [Rust and C++ FFI](ffi.md)
 - [Platform layer](platform.md)
 - [Runtime](runtime.md)
