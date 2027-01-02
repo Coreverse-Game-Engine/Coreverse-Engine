@@ -1,6 +1,13 @@
 # PROGRESS.md
 Last changed 02.01.2027 by KING-MASTER2012.
 
+## What happened compared to the previous commit? (profiler crate, M2: frames and statistics)
+- `engine/rust/crates/profiler`: `Profiler::end_frame()` -> `Option<Frame>` (number, start, end, capture); new `src/frame.rs` (`Frame`, `FrameHistory`: the last N frames, `frame_time()`, `zone_stats()`) and `src/stats.rs` (`Distribution`: min/mean/max/p50/p95/p99, nearest rank; `ZoneStats`: calls, total, self time, per call and per frame).
+- rules: an event belongs to the frame it was recorded in (a zone: where it ends); self time is found from the times, per thread, and a parent that ends in a later frame than its children counts their time as its own; statistics are computed on demand from the stored events.
+- tests: new `tests/frames.rs` (10, exact values on a `ManualClock`).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature `enabled`, rustdoc `-D warnings`; Miri (1.97): the integration tests pass. Not run: Windows, macOS, the rest of the workspace.
+- next: M3 (Chrome Trace JSON export).
+
 ## What happened compared to the previous commit? (profiler crate, M1: the recording core)
 - `engine/rust/crates/profiler` (was a placeholder): `Profiler` (an explicit object, no global one), zones (`ZoneGuard`, `zone!`), instant events and counters, interned names (`NameId`, shared by all profilers, kept until the process ends), one fixed-capacity buffer per thread (default 16384 events; a full buffer drops the new event and counts it), `drain()` -> `Capture`. A zone is one event, written when it ends. No `unsafe`.
 - recording is off by default (`set_recording`); the cargo feature `enabled` (default) compiles it out when disabled. Dependency: `platform` (time source, so tests use `ManualClock`); dev: `criterion`.

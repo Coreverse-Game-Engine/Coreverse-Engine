@@ -13,6 +13,7 @@ use platform::time::{Clock, TimeSource};
 use crate::buffer::ThreadBuffer;
 use crate::config::ProfilerConfig;
 use crate::event::{Capture, Event, EventKind};
+use crate::frame::Frame;
 use crate::name::NameId;
 
 const ENABLED: bool = cfg!(feature = "enabled");
@@ -44,6 +45,12 @@ fn nanos(time: Duration) -> u64 {
     u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// The next frame boundary: its number and where its frame started.
+struct FrameMark {
+    number: u64,
+    start_ns: u64,
+}
+
 /// Records zones, instant events and counters from any thread. See the
 /// [crate documentation](crate).
 pub struct Profiler {
@@ -51,6 +58,7 @@ pub struct Profiler {
     recording: AtomicBool,
     events_per_thread: usize,
     time: Box<dyn TimeSource + Send + Sync>,
+    frame: Mutex<FrameMark>,
 }
 
 impl Profiler {
@@ -67,7 +75,12 @@ impl Profiler {
         config: ProfilerConfig,
         time: impl TimeSource + Send + Sync + 'static,
     ) -> Self {
+        let frame = Mutex::new(FrameMark {
+            number: 0,
+            start_ns: nanos(time.now()),
+        });
         Self {
+            frame,
             registry: Arc::default(),
             recording: AtomicBool::new(config.recording()),
             events_per_thread: config.events_per_thread(),
@@ -157,6 +170,34 @@ impl Profiler {
         });
         capture.threads.sort_by_key(|thread| thread.thread);
         capture
+    }
+
+    /// Ends the current frame: drains like [`Self::drain`] and returns what was
+    /// recorded since the previous boundary. Call it once per frame, from one
+    /// place, **after** the zones that should belong to the frame have ended.
+    ///
+    /// Returns `None` when recording is off and there is nothing left to hand
+    /// out. The boundary moves all the same, so the first frame after recording
+    /// is switched on does not stretch over the time it was off.
+    ///
+    /// `end_frame` and `drain` take the events out, so a profiler whose frames
+    /// are collected should not also be drained directly.
+    #[must_use]
+    pub fn end_frame(&self) -> Option<Frame> {
+        // Held while draining, so concurrent calls give frames in order.
+        let mut mark = self.frame.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = mark.number;
+        let start_ns = mark.start_ns;
+        let end_ns = nanos(self.time.now());
+        mark.number += 1;
+        mark.start_ns = end_ns;
+        let capture = self.drain();
+        (self.is_recording() || !capture.threads.is_empty()).then_some(Frame {
+            number,
+            start_ns,
+            end_ns,
+            capture,
+        })
     }
 
     fn record(&self, event: Event) {

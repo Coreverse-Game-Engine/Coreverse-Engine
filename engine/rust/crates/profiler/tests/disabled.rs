@@ -13,5 +13,6 @@ fn recording_cannot_be_switched_on() {
         profiler.instant(NameId::intern("disabled"));
         profiler.set_thread_name("disabled");
     }
+    assert!(profiler.end_frame().is_none());
     assert!(profiler.drain().threads.is_empty());
 }
