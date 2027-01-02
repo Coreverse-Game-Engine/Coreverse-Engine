@@ -1,5 +1,13 @@
 # PROGRESS.md
-Last changed 01.01.2027 by KING-MASTER2012.
+Last changed 02.01.2027 by KING-MASTER2012.
+
+## What happened compared to the previous commit? (profiler crate, M1: the recording core)
+- `engine/rust/crates/profiler` (was a placeholder): `Profiler` (an explicit object, no global one), zones (`ZoneGuard`, `zone!`), instant events and counters, interned names (`NameId`, shared by all profilers, kept until the process ends), one fixed-capacity buffer per thread (default 16384 events; a full buffer drops the new event and counts it), `drain()` -> `Capture`. A zone is one event, written when it ends. No `unsafe`.
+- recording is off by default (`set_recording`); the cargo feature `enabled` (default) compiles it out when disabled. Dependency: `platform` (time source, so tests use `ManualClock`); dev: `criterion`.
+- tests: `tests/recording.rs` (11), `tests/disabled.rs` (1), doc tests; `benches/profiler_bench.rs`.
+- measured (`--quick`, single-core Linux container): recording off about 0.5 ns per zone; on about 70 ns per zone and 42 ns per counter (without contention).
+- verification: rustc 1.91.1: fmt, clippy `-D warnings` and tests with and without the feature, rustdoc `-D warnings`. Miri (1.97): the integration tests pass. Not run: Windows, macOS, the rest of the workspace.
+- next: M2 (frames and statistics).
 
 ## What happened compared to the previous commit? (oop plan, O10: project and editor connection)
 - `engine/rust/crates/project-system`: the manifest has `object_model` (`"ecs"` / `"oop"`, missing means `ecs`), set at creation (`CreateOptions::with_object_model`); `tools/project-generator` has `--object-model`.

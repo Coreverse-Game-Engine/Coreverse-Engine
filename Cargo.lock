@@ -1470,6 +1470,10 @@ dependencies = [
 [[package]]
 name = "profiler"
 version = "0.1.0"
+dependencies = [
+ "criterion",
+ "platform",
+]
 
 [[package]]
 name = "project-generator"
