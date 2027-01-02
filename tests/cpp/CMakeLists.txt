@@ -591,8 +591,9 @@ if(BUILD_RENDERER)
                 set_tests_properties(${name} PROPERTIES RESOURCE_LOCK "${ARG_LOCK}")
             endif()
             # ThreadSanitizer: these tests render nothing, and Qt's offscreen platform keeps the
-            # uninstrumented X11 libraries (each a source of false reports) out of the process.
-            if(CV_SANITIZE MATCHES "thread")
+            # uninstrumented X11 libraries (each a source of false reports) out of the process. The
+            # coverage run uses it too, so that it needs no display.
+            if(CV_SANITIZE MATCHES "thread" OR CV_COVERAGE)
                 set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
             elseif(UNIX AND NOT APPLE)
                 set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=xcb")

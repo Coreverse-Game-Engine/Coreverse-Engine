@@ -190,9 +190,9 @@ if(WIN32)
     cv_deploy_qt_plugin(Qt6::QModernWindowsStylePlugin styles)
 endif()
 
-# The TSan run of the editor tests uses Qt's offscreen platform (tests/cpp/CMakeLists.txt). A static Qt
+# The TSan and coverage runs of the editor tests use Qt's offscreen platform (tests/cpp/CMakeLists.txt). A static Qt
 # (vcpkg's default on Linux) only contains the platform plugins that are imported explicitly.
-if(CV_SANITIZE MATCHES "thread" AND TARGET Qt6::QOffscreenIntegrationPlugin)
+if((CV_SANITIZE MATCHES "thread" OR CV_COVERAGE) AND TARGET Qt6::QOffscreenIntegrationPlugin)
     get_target_property(_cv_offscreen_type Qt6::QOffscreenIntegrationPlugin TYPE)
     if(_cv_offscreen_type STREQUAL "STATIC_LIBRARY")
         qt_import_plugins(editor INCLUDE Qt6::QOffscreenIntegrationPlugin)

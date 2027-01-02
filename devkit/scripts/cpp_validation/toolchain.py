@@ -8,12 +8,14 @@ import shutil
 import sys
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from .common import (
     append_path, find_on_path, path_arg, prepend_path, print_status, remove_tree, run_capture,
     tail_text, which_tool,
 )
+from . import coverage
 from .context import Context
 
 LAYER_MANIFEST = "VkLayer_khronos_validation.json"
@@ -111,6 +113,8 @@ def required_tools(ctx: Context, phases: set[str]) -> list[str]:
         tools.append("clang-tidy")
     if "cppcheck" in phases:
         tools.append("cppcheck")
+    if "coverage" in phases:
+        tools += [name for name in ("clang", "clang++", *coverage.TOOLS) if name not in tools]
     return tools
 
 
@@ -341,6 +345,8 @@ def cmake_common_args(ctx: Context, build_dir: Path) -> list[str]:
 
 def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bool:  # type: ignore[no-untyped-def]
     build_dir = ctx.build_dir(phase)
+    if phase == "coverage":   # source-based coverage is Clang's, whatever the other phases use
+        ctx = replace(ctx, profile=replace(ctx.profile, cc="clang", cxx="clang++", compiler_label="clang"))
     args = [ctx.tools.get("cmake", "cmake"), *cmake_common_args(ctx, build_dir)]
     # Sanitizers go through the project's CV_SANITIZE option (cmake/Sanitizers.cmake), not
     # through CMAKE_*_FLAGS: with clang-cl CMake links with lld-link, which ignores -fsanitize,
@@ -351,6 +357,8 @@ def configure_phase(ctx: Context, phase: str, env: dict[str, str], runner) -> bo
         args.append("-DCV_SANITIZE=undefined")
     elif phase == "tsan":
         args.append("-DCV_SANITIZE=thread")
+    elif phase == "coverage":
+        args.append("-DCV_COVERAGE=ON")
     elif phase == "tidy":
         # No C++ module scanning: its compiler flags in compile_commands.json are not clang-tidy's.
         args.append("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF")
