@@ -87,6 +87,7 @@ endif()
 # Optional sanitizers: -DCV_SANITIZE=address / undefined (see cmake/Sanitizers.cmake)
 # ------------------------------------------------------------------
 include(Sanitizers)
+include(Coverage)
 
 include(Ccache)
 

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from cpp_validation import cppcheck, findings, host, tidy, toolchain
+from cpp_validation import cli, coverage, cppcheck, findings, host, tidy, toolchain
 from cpp_validation.common import find_on_path
 from cpp_validation.context import Context
 from cpp_validation.debugger import Backend, as_int_set, run_tests_under_debugger, session_timeout_seconds
@@ -212,6 +212,30 @@ class LeakSanitizerTests(unittest.TestCase):
         toolchain.sanitizer_env("asan", env)
         self.assertIn("detect_leaks=0", env["ASAN_OPTIONS"])
         self.assertNotIn("LSAN_OPTIONS", env)
+
+
+class CoverageTests(unittest.TestCase):
+    def test_coverage_only_runs_when_asked_for(self):
+        default, _ = cli.selected_phases(cli.parse_args([]))
+        self.assertNotIn("coverage", [name for name, _ in default])
+        asked, _ = cli.selected_phases(cli.parse_args(["--phase", "coverage"]))
+        self.assertEqual([name for name, _ in asked], ["coverage"])
+
+    def test_modules_are_summed_and_listed_least_covered_first(self):
+        root = Path(tempfile.gettempdir())
+
+        def entry(path: str, covered: int, count: int):
+            return {"filename": str(root / path), "summary": {"lines": {"covered": covered, "count": count}}}
+
+        export = {"data": [{"files": [
+            entry("engine/cpp/math/include/a.hpp", 9, 10), entry("engine/rust/crates/ecs/src/lib.rs", 1, 10),
+            entry("engine/rust/crates/ecs/src/world.rs", 1, 10)]}]}
+        modules = coverage.aggregate(export, root)
+        self.assertEqual(modules["engine/rust/crates/ecs"]["lines"], (2, 20))
+        self.assertEqual(modules["engine/cpp/math"]["lines"], (9, 10))
+        table = coverage.format_table("All", modules).splitlines()
+        self.assertIn("36.7%", table[0])
+        self.assertIn("engine/rust/crates/ecs", table[1])
 
 
 class LabelExclusionTests(unittest.TestCase):

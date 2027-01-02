@@ -57,7 +57,7 @@ permission the first time (Developer Tools access).
 
 | Option | Meaning |
 | --- | --- |
-| `--phase NAME` | `debugger`, `asan`, `lsan`, `ubsan`, `tsan`, `tidy` or `cppcheck`; repeatable. `lldb` / `gdb` select the debugger phase with that debugger |
+| `--phase NAME` | `debugger`, `asan`, `lsan`, `ubsan`, `tsan`, `coverage`, `tidy` or `cppcheck`; repeatable. `lldb` / `gdb` select the debugger phase with that debugger |
 | `--debugger auto\|lldb\|gdb\|none` | debugger of the debugger phase |
 | `--compiler auto\|clang\|gcc` | Linux compiler |
 | `--config NAME` | CMake configuration (default `RelWithDebInfo`) |
@@ -164,6 +164,26 @@ Fix a leak in engine code. Only memory that a third-party library keeps on purpo
 python3 devkit/scripts/run_cpp_validation.py --phase lsan
 ```
 
+## Coverage
+
+`--phase coverage` measures which code the tests run. It is not part of a run without `--phase`.
+
+* C++: built with Clang and `-DCV_COVERAGE=ON` (`cmake/Coverage.cmake`), then `llvm-profdata` and
+  `llvm-cov`.
+* Rust: `cargo llvm-cov --workspace --all-features`. Rust code that only a C++ test reaches through
+  the FFI is not counted.
+
+Linux only. It needs `clang`, `llvm-profdata` and `llvm-cov` of the same LLVM (19 or newer) on
+`PATH`, plus `cargo install cargo-llvm-cov` and `rustup component add llvm-tools-preview`.
+
+`logs/summary.txt` and `logs/coverage_report.txt` list line, function and branch coverage per
+module, least covered first (stable Rust reports no branches: `n/a`). Third-party code and test
+files are left out. There is no threshold.
+
+```bash
+python3 devkit/scripts/run_cpp_validation.py --phase coverage --exclude-label gpu --no-validation
+```
+
 ## ThreadSanitizer
 
 `--phase tsan` builds with `CV_SANITIZE=thread` and runs every CTest test except the `gpu` ones (the
@@ -186,8 +206,10 @@ python3 devkit/scripts/run_cpp_validation.py --phase tsan
 
 | Job | Phases | Runs |
 |---|---|---|
-| `linux` | `debugger`, `asan`, `lsan`, `ubsan` | always |
+| `linux` | `debugger`, `asan`, `ubsan` | Linux always |
 | `windows`, `macos` | `debugger`, `asan`, `ubsan` | nightly |
+| `lsan` | `lsan` | always, on Linux |
+| `coverage` | `coverage` | always, on Linux |
 | `static` | `tidy`, `cppcheck` | always, on Linux |
 | `tsan` | `tsan` | always, on Linux |
 

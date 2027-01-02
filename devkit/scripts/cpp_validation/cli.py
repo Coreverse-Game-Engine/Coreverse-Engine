@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 
-from . import cppcheck, tidy, toolchain
+from . import coverage, cppcheck, tidy, toolchain
 from .common import print_status, remove_tree, run_logged, which_tool
 from .context import Context
 from .ctest_tools import discover_tests, run_ctest_phase
@@ -22,9 +22,12 @@ PHASES = (
     ("lsan", "LeakSanitizer"),
     ("ubsan", "UndefinedBehaviorSanitizer"),
     ("tsan", "ThreadSanitizer"),
+    ("coverage", "Coverage"),
     ("tidy", "clang-tidy"),
     ("cppcheck", "cppcheck"),
 )
+# Not part of "all phases": they need tools that the other phases do not.
+OPT_IN_PHASES = {"coverage"}
 PHASE_ALIASES = {"lldb": "debugger", "gdb": "debugger"}   # --phase lldb is the old spelling
 
 
@@ -60,7 +63,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--phase", action="append",
                         choices=[name for name, _ in PHASES] + sorted(PHASE_ALIASES),
-                        help="run only this phase (repeatable); default: all phases. "
+                        help="run only this phase (repeatable); default: all phases except coverage. "
                              "'lldb' and 'gdb' select the debugger phase")
     parser.add_argument("--debugger", choices=("auto", "lldb", "gdb", "none"), default="auto",
                         help="debugger of the debugger phase (default: auto; gdb is Linux only)")
@@ -97,7 +100,7 @@ def selected_phases(args: argparse.Namespace) -> tuple[list[tuple[str, str]], st
     """(phases in canonical order, debugger forced by --phase lldb/gdb or None)."""
     forced: str | None = None
     names: set[str] = set()
-    for item in args.phase or [name for name, _ in PHASES]:
+    for item in args.phase or [name for name, _ in PHASES if name not in OPT_IN_PHASES]:
         if item in PHASE_ALIASES:
             forced = item
             item = PHASE_ALIASES[item]
@@ -219,7 +222,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Clean only this runner's build trees and logs; regular build presets stay untouched.
     if not ctx.keep_build:
         for path in [ctx.build_dir("debugger"), ctx.build_dir("lldb"), ctx.build_dir("asan"), ctx.build_dir("ubsan"),
-                     ctx.build_dir("tidy"), ctx.build_dir("tsan")]:
+                     ctx.build_dir("tidy"), ctx.build_dir("tsan"), ctx.build_dir("coverage")]:
             if path.exists():
                 print_status(f"Cleaning: {path}")
                 if not ctx.dry_run:
@@ -256,6 +259,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
             continue
 
+        if phase == "coverage" and profile.system != "linux":
+            result.not_applicable = "The coverage phase runs on Linux only; run it on Linux (WSL2) or CI."
+            print_status(f"\n{position}: SKIPPED. {result.not_applicable}")
+            continue
+
         print_status("")
         if phase == "cppcheck":
             print_status(f"{position}: analyse the C++ sources")
@@ -288,6 +296,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             result.failures = outcome.new_findings
             if not outcome.ran or outcome.new_findings:
                 result.detail = outcome.detail
+            continue
+
+        if phase == "coverage":
+            print_status(f"{position}: run the tests and measure C++ and Rust coverage")
+            coverage_env = env.copy()
+            toolchain.apply_validation_layer_env(ctx, coverage_env, phase)
+            toolchain.sanitizer_env(phase, coverage_env)
+            measured = coverage.run_coverage_phase(ctx, coverage_env)
+            result.tested = measured.ok
+            result.test_count = measured.tests
+            result.failures = measured.failures
+            result.skipped = measured.skipped
+            result.detail = "\n".join(filter(None, [
+                "" if measured.ok else "Tests or coverage tools failed; see coverage_*.log.", measured.summary]))
             continue
 
         print_status(f"{position}: execute the complete CTest suite")
